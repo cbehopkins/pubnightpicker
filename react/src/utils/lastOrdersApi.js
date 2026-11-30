@@ -1,6 +1,7 @@
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 import { auth } from "../firebase";
 import { LastOrdersApiError, lastOrdersApiURL } from "./lastOrdersApiURL";
+import { forgetGroupMembership, rememberGroupMembership } from "./defaultGroupMembershipCache";
 
 export { LastOrdersApiError, lastOrdersApiURL } from "./lastOrdersApiURL";
 
@@ -63,6 +64,7 @@ export async function requestLastOrders(path, {
     ifMatch = null,
     query = null,
     allowAnonymous = false,
+    groupId = null,
     signal = new AbortController().signal,
 } = {}) {
     const url = lastOrdersApiURL(path, query);
@@ -80,91 +82,113 @@ export async function requestLastOrders(path, {
             throw new LastOrdersApiError("signed_out", "Your sign-in session changed. Please try again.");
         }
     };
-    return new Promise((resolve, reject) => {
-        const abort = () => reject(signal.reason);
-        signal.addEventListener("abort", abort, { once: true });
-        const execute = async () => {
-            /** @type {Record<string, string>} */
-            let headers = {};
-            if (user) {
-                let token;
+    const execute = async () => {
+        /** @type {Record<string, string>} */
+        let headers = {};
+        if (user) {
+            let token;
+            try {
+                token = await user.getIdToken();
+            } catch {
+                ensureCurrentSession();
+                throw new LastOrdersApiError("token_error", "Unable to obtain a sign-in token. Please sign in again.");
+            }
+            ensureCurrentSession();
+            headers = { Authorization: `Bearer ${token}` };
+        }
+        ensureCurrentSession();
+        const hasBody = body !== null || method === "POST";
+        if (ifMatch !== null) {
+            headers["If-Match"] = `"${ifMatch}"`;
+        }
+        if (hasBody) {
+            headers["Content-Type"] = contentType;
+        }
+        let response;
+        try {
+            response = await fetch(url, {
+                method,
+                headers,
+                ...(hasBody ? { body: JSON.stringify(body) } : {}),
+                credentials: "omit",
+                cache: "no-store",
+                redirect: "error",
+                signal,
+            });
+        } catch {
+            ensureCurrentSession();
+            throw new LastOrdersApiError("connection_error", "Unable to connect to Last Orders. Check the backend URL, connection and allowed origins.");
+        }
+        ensureCurrentSession();
+        if (!response.ok) {
+            let errorData = null;
+            const errorContentType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+            if (errorContentType === "application/json") {
                 try {
-                    token = await user.getIdToken();
+                    errorData = await response.json();
                 } catch {
                     ensureCurrentSession();
-                    throw new LastOrdersApiError("token_error", "Unable to obtain a sign-in token. Please sign in again.");
                 }
-                ensureCurrentSession();
-                headers = { Authorization: `Bearer ${token}` };
             }
-            ensureCurrentSession();
-            const hasBody = body !== null || method === "POST";
-            if (ifMatch !== null) {
-                headers["If-Match"] = `"${ifMatch}"`;
-            }
-            if (hasBody) {
-                headers["Content-Type"] = contentType;
-            }
-            let response;
-            try {
-                response = await fetch(url, {
-                    method,
-                    headers,
-                    ...(hasBody ? { body: JSON.stringify(body) } : {}),
-                    credentials: "omit",
-                    cache: "no-store",
-                    redirect: "error",
-                    signal,
-                });
-            } catch {
-                ensureCurrentSession();
-                throw new LastOrdersApiError("connection_error", "Unable to connect to Last Orders. Check the backend URL, connection and allowed origins.");
-            }
-            ensureCurrentSession();
+            const apiError = errorData?.error;
+            const code = typeof apiError?.code === "string" ? apiError.code : null;
             if (response.status === 401) {
-                throw new LastOrdersApiError("unauthenticated", "Last Orders refused your sign-in token. Please sign in again.");
+                throw new LastOrdersApiError("unauthenticated", "Last Orders refused your sign-in token. Please sign in again.", { status: 401 });
             }
-            if (response.status === 403) {
-                throw new LastOrdersApiError("forbidden", "Last Orders refused access to this request.");
-            }
-            if (!response.ok) {
-                let errorData = null;
-                const errorContentType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-                if (errorContentType === "application/json") {
-                    try {
-                        errorData = await response.json();
-                    } catch {
-                        ensureCurrentSession();
-                    }
-                }
-                const apiError = errorData?.error;
-                throw new LastOrdersApiError(
-                    typeof apiError?.code === "string" ? apiError.code : "backend_error",
-                    typeof apiError?.message === "string" ? apiError.message : "Last Orders could not complete the request. Please try again.",
-                    {
-                        status: response.status,
-                        fields: Array.isArray(apiError?.fields) ? apiError.fields : undefined,
-                        currentVenue: errorData?.current_venue,
-                    },
-                );
-            }
-            if (response.status === 204) {
-                return undefined;
-            }
-            const responseContentType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
-            if (responseContentType !== "application/json") {
-                throw new LastOrdersApiError("invalid_response", "Last Orders returned an unexpected response.");
-            }
-            let data;
-            try {
-                data = await response.json();
-            } catch {
-                ensureCurrentSession();
-                throw new LastOrdersApiError("invalid_response", "Last Orders returned an unexpected response.");
-            }
+            throw new LastOrdersApiError(
+                code || (response.status === 403 ? "forbidden" : "backend_error"),
+                typeof apiError?.message === "string" ? apiError.message : "Last Orders could not complete the request. Please try again.",
+                {
+                    status: response.status,
+                    fields: Array.isArray(apiError?.fields) ? apiError.fields : undefined,
+                    currentVenue: errorData?.current_venue,
+                },
+            );
+        }
+        if (response.status === 204) {
+            return undefined;
+        }
+        const responseContentType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+        if (responseContentType !== "application/json") {
+            throw new LastOrdersApiError("invalid_response", "Last Orders returned an unexpected response.");
+        }
+        let data;
+        try {
+            data = await response.json();
+        } catch {
             ensureCurrentSession();
-            return data;
-        };
-        execute().then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-    });
+            throw new LastOrdersApiError("invalid_response", "Last Orders returned an unexpected response.");
+        }
+        ensureCurrentSession();
+        return data;
+    };
+
+    const withAbort = async (operation) => {
+        signal.throwIfAborted();
+        let abort;
+        const aborted = new Promise((_, reject) => {
+            abort = () => reject(signal.reason);
+            signal.addEventListener("abort", abort, { once: true });
+        });
+        try {
+            return await Promise.race([operation, aborted]);
+        } finally {
+            signal.removeEventListener("abort", abort);
+        }
+    };
+
+    try {
+        return await withAbort(execute());
+    } catch (error) {
+        if (error?.code !== "group_membership_required" || !groupId || !user) throw error;
+
+        forgetGroupMembership(user.uid, groupId);
+        await withAbort(requestLastOrders(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(user.uid)}`, {
+            method: "PUT",
+            signal,
+        }));
+        ensureCurrentSession();
+        rememberGroupMembership(user.uid, groupId);
+        return withAbort(execute());
+    }
 }

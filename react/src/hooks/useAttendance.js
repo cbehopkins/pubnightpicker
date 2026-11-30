@@ -327,6 +327,7 @@ function useAttendance(meetId, enabled = true) {
         try {
             await requestLastOrders(`/api/meet/${encodeURIComponent(meetId)}/attendance/${encodeURIComponent(venueId)}`, {
                 ...options,
+                groupId,
                 signal: controller.signal,
             });
         } catch (error) {
