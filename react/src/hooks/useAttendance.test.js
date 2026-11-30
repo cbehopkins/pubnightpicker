@@ -153,10 +153,12 @@ describe("useAttendance", () => {
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/meet-1/attendance/venue-1", {
             method: "PUT",
             body: { status: "attending" },
+            groupId: "group-a",
             signal: expect.any(AbortSignal),
         });
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/meet-1/attendance/venue-1", {
             method: "DELETE",
+            groupId: "group-a",
             signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
@@ -190,14 +192,14 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
 
         await act(async () => {
             await result.current[2]("pub-1", "user-1");
         });
 
-        expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/pub-1", { method: "DELETE", signal: expect.any(AbortSignal) });
+        expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/pub-1", { method: "DELETE", groupId: "group-a", signal: expect.any(AbortSignal) });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
 
@@ -219,7 +221,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "not_attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "not_attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -240,7 +242,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -255,10 +257,10 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-2", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -285,7 +287,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/any", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -300,7 +302,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/meet/poll-1/attendance/any", {
-            method: "DELETE", signal: expect.any(AbortSignal),
+            method: "DELETE", groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -435,7 +437,7 @@ describe("useAttendance", () => {
             await result.current[2]("pub-1", "user-1");
         });
 
-        expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", { method: "DELETE", signal: expect.any(AbortSignal) });
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", { method: "DELETE", groupId: "group-a", signal: expect.any(AbortSignal) });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
 
@@ -449,7 +451,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "not_attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "not_attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -464,7 +466,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PUT", body: { status: "attending" }, signal: expect.any(AbortSignal),
+            method: "PUT", body: { status: "attending" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -479,7 +481,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PATCH", body: { eta: "18:30" }, signal: expect.any(AbortSignal),
+            method: "PATCH", body: { eta: "18:30" }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });
@@ -494,7 +496,7 @@ describe("useAttendance", () => {
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/meet/poll-1/attendance/pub-1", {
-            method: "PATCH", body: { eta: null }, signal: expect.any(AbortSignal),
+            method: "PATCH", body: { eta: null }, groupId: "group-a", signal: expect.any(AbortSignal),
         });
         expect(updateDocMock).not.toHaveBeenCalled();
     });

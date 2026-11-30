@@ -106,4 +106,43 @@ describe("requestLastOrders", () => {
         expect(fetchMock).toHaveBeenCalledOnce();
         expect(new Headers(fetchMock.mock.calls[0][1].headers).has("Authorization")).toBe(false);
     });
+
+    it("rejoins and retries once after an explicit membership denial", async () => {
+        authMock.currentUser = { uid: "user-1", getIdToken: vi.fn().mockResolvedValue("token") };
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "group_membership_required" } }), {
+                status: 403,
+                headers: { "Content-Type": "application/json" },
+            }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(requestLastOrders("/api/meet/meet-a/attendance/any", {
+            method: "DELETE",
+            groupId: "group-a",
+        })).resolves.toBeUndefined();
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+            "/api/meet/meet-a/attendance/any",
+            "/api/groups/group-a/members/user-1",
+            "/api/meet/meet-a/attendance/any",
+        ]);
+    });
+
+    it("does not rejoin after a generic permission denial", async () => {
+        authMock.currentUser = { uid: "user-1", getIdToken: vi.fn().mockResolvedValue("token") };
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: { code: "forbidden" } }), {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+        }));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(requestLastOrders("/api/meet/meet-a/attendance/any", {
+            method: "DELETE",
+            groupId: "group-a",
+        })).rejects.toMatchObject({ code: "forbidden" });
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
 });

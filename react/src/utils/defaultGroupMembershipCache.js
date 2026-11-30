@@ -23,7 +23,13 @@ export function hasFreshGroupMembership(uid, groupId, now = Date.now()) {
     try {
         const raw = storage.getItem(key);
         if (!raw) return false;
-        const entry = JSON.parse(raw);
+        let entry;
+        try {
+            entry = JSON.parse(raw);
+        } catch {
+            storage.removeItem(key);
+            return false;
+        }
         if (entry?.version !== CACHE_VERSION || !Number.isFinite(entry?.succeededAt)) {
             storage.removeItem(key);
             return false;
