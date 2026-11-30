@@ -133,6 +133,9 @@ Both operations require a Firebase ID token and a `true` membership entry for
 the Meet's Group. Public Group visibility and global administrator status do
 not substitute for membership, and no voting permission is required. The
 verified token UID is the only identity used; requests cannot name another user.
+When membership is missing, mutations return HTTP `403` with error code
+`group_membership_required`. Other permission failures retain their own error
+codes and must not be treated as a membership failure.
 
 `PUT` accepts exactly one JSON field, `status`, with value `attending` or
 `not_attending`, and returns `204 No Content`. `DELETE` withdraws the caller's

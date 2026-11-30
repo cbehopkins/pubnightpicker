@@ -274,7 +274,7 @@ Then("Bob and Claire automatically join the default Group", async function () {
     this.actorUids.set("Claire", claireUid);
 });
 
-Then("Bob's existing session repairs missing Group membership on reload", async function () {
+Then("Bob's existing session rejoins after its local membership cache is cleared", async function () {
     assert.equal(process.env.GOOGLE_CLOUD_PROJECT, "demo-pubnightpicker-journey");
     const uid = this.actorUids.get("Bob");
     const membershipPath = "members.`" + uid + "`";
@@ -288,6 +288,9 @@ Then("Bob's existing session repairs missing Group membership on reload", async 
     assert.equal(group.fields?.members?.mapValue?.fields?.[uid], undefined, "Bob must start the reload without membership");
     assert.equal(group.fields?.members?.mapValue?.fields?.[this.actorUids.get("Claire")]?.booleanValue, true);
     const page = this.actors.get("Bob");
+    await page.evaluate(({ userID, groupID }) => {
+        localStorage.removeItem(`pubnightpicker:group-membership:v1:${encodeURIComponent(userID)}:${encodeURIComponent(groupID)}`);
+    }, { userID: uid, groupID: this.defaultGroupID });
     const joined = page.waitForResponse((result) => result.request().method() === "PUT"
         && new URL(result.url()).pathname === `/api/groups/${this.defaultGroupID}/members/${uid}`);
     await page.reload();

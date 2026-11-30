@@ -83,9 +83,9 @@ the emulator bootstrap; their discovery requests are never intercepted.
 
 The poll-lifecycle journey asserts that Bob and Claire acquire membership
 through the frontend without privileged membership seeding. It also removes
-only Bob's membership as a missing-membership fixture, reloads his existing
-signed-in browser, and verifies that the frontend rejoins through Last Orders
-before continuing to voting and attendance.
+only Bob's membership, clears his local membership-success entry to simulate a
+cache miss, reloads his signed-in browser, and verifies that the frontend
+rejoins through Last Orders before continuing to voting and attendance.
 
 Both standard groups must discover scenarios. A build, startup, scenario or cleanup
 failure fails the command rather than skipping a group. Select

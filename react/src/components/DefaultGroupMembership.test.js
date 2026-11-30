@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DefaultGroupMembership from "./DefaultGroupMembership";
 import { requestLastOrders } from "../utils/lastOrdersApi";
+import { rememberGroupMembership } from "../utils/defaultGroupMembershipCache";
 
 vi.mock("../utils/lastOrdersApi", () => ({ requestLastOrders: vi.fn() }));
+
+const membershipCacheEntries = new Map();
+const testLocalStorage = {
+    getItem: (key) => membershipCacheEntries.get(key) ?? null,
+    setItem: (key, value) => membershipCacheEntries.set(key, value),
+    removeItem: (key) => membershipCacheEntries.delete(key),
+    clear: () => membershipCacheEntries.clear(),
+};
 
 function boundary(uid = "caller", groupId = "default-group", loading = false) {
     return <DefaultGroupMembership key={`${groupId}:${uid}`} groupId={groupId} uid={uid} loading={loading}>
@@ -14,7 +23,11 @@ function boundary(uid = "caller", groupId = "default-group", loading = false) {
 }
 
 describe("default Group membership", () => {
+    afterEach(() => vi.unstubAllGlobals());
+
     beforeEach(() => {
+        membershipCacheEntries.clear();
+        vi.stubGlobal("localStorage", testLocalStorage);
         vi.mocked(requestLastOrders).mockReset();
         vi.mocked(requestLastOrders).mockResolvedValue(undefined);
     });
@@ -39,6 +52,15 @@ describe("default Group membership", () => {
         expect(requestLastOrders).toHaveBeenCalledWith("/api/groups/default-group/members/caller", expect.objectContaining({ method: "PUT" }));
         complete();
         expect(await screen.findByText("Application content")).toBeTruthy();
+    });
+
+    it("skips self-join while a successful membership cache entry is fresh", () => {
+        rememberGroupMembership("caller", "default-group");
+
+        render(boundary());
+
+        expect(screen.getByText("Application content")).toBeTruthy();
+        expect(requestLastOrders).not.toHaveBeenCalled();
     });
 
     it("offers retry without exposing Group actions after a failed join", async () => {

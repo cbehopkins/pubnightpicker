@@ -156,7 +156,18 @@ Failed or timed-out enrolment shows a retry option rather than allowing Group
 actions to fail later. Automatic enrolment applies only to the discovered
 default Group, not to all public Groups.
 
-Deploy the Last Orders self-join endpoint before deploying this frontend.
+After a successful enrolment, this browser remembers it for 30 days, scoped to
+the signed-in user and discovered Group ID. A fresh entry skips the startup
+membership request; missing, expired, or unavailable browser storage follows
+the normal enrolment flow. If an attendance change is rejected specifically
+because Group membership is missing, the frontend clears that entry, attempts
+to rejoin once, and retries the change once. Other permission denials are not
+retried. The cache is only a startup optimization: Last Orders continues to
+authorize protected operations. Clearing browser data or using another
+browser/device causes normal enrolment on that browser.
+
+Deploy the Last Orders self-join endpoint and its
+`group_membership_required` attendance error before deploying this frontend.
 Existing users acquire membership on their next authenticated application
 load; no bulk membership migration is required. Self-join grants membership
 only and does not change existing role or permission grants.

@@ -16,7 +16,7 @@ Feature: Members organise and chat about a meet
     When Claire creates an account
     Then Claire is logged in
     And Bob and Claire automatically join the default Group
-    And Bob's existing session repairs missing Group membership on reload
+    And Bob's existing session rejoins after its local membership cache is cleared
     When the journey admin logs in through a separate browser context
     And the admin grants Bob the following permissions:
       | permission               |

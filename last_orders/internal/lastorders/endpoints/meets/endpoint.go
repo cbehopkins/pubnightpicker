@@ -801,7 +801,7 @@ func (e *Endpoint) authorizeAttendanceMember(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	if !allowed {
-		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Only Group members can change attendance.")
+		firebaseauth.WriteError(w, http.StatusForbidden, "group_membership_required", "Only Group members can change attendance.")
 		return false
 	}
 	return true
