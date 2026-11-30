@@ -13,6 +13,7 @@ const meetStreams = {
   current: new Map(),
   open: new Map(),
 };
+const STREAM_ERROR_GRACE_MS = 15_000;
 const noCurrentGroup = {
   meetData: new MeetData({}),
   isLoading: false,
@@ -53,6 +54,8 @@ function createMeetStream(kind, groupId) {
     subscribers: new Set(),
     hasSnapshot: false,
     hasLoggedError: false,
+    errorTimer: null,
+    wasHidden: false,
     state: {
       meetData: new MeetData({}),
       isLoading: true,
@@ -107,8 +110,19 @@ function meetCollectionName(kind) {
   return kind === "open" ? "open-Meets" : "current-Meets";
 }
 
-function markMeetStreamError(stream, message, controller) {
+function markMeetStreamError(stream, message, controller, immediate = false) {
   if (controller && stream.controller !== controller) return;
+  if (!immediate && stream.hasSnapshot) {
+    if (stream.errorTimer === null) {
+      stream.errorTimer = setTimeout(() => {
+        stream.errorTimer = null;
+        if (!controller || stream.controller === controller) markMeetStreamError(stream, message, controller, true);
+      }, STREAM_ERROR_GRACE_MS);
+    }
+    return;
+  }
+  clearTimeout(stream.errorTimer);
+  stream.errorTimer = null;
   if (!stream.hasLoggedError) {
     console.error(`${meetCollectionName(stream.kind)} stream failed`, { groupId: stream.groupId, message });
     stream.hasLoggedError = true;
@@ -173,6 +187,8 @@ function startMeetStream(stream) {
         }
         stream.hasSnapshot = true;
         stream.hasLoggedError = false;
+        clearTimeout(stream.errorTimer);
+        stream.errorTimer = null;
         publishCurrentMeetState(stream, { meetData, isLoading: false, isStale: false, errorMessage: null });
       },
       onclose: () => {
@@ -180,8 +196,9 @@ function startMeetStream(stream) {
       },
       onerror: (error) => {
         if (controller.signal.aborted || stream.controller !== controller) return;
-        markMeetStreamError(stream, error?.message || `${collectionName} are temporarily unavailable.`, controller);
-        if (error instanceof LastOrdersApiError && ["signed_out", "unauthenticated", "forbidden", "not_found"].includes(error.code)) {
+        const permanentError = error instanceof LastOrdersApiError && ["signed_out", "unauthenticated", "forbidden", "not_found"].includes(error.code);
+        markMeetStreamError(stream, error?.message || `${collectionName} are temporarily unavailable.`, controller, permanentError);
+        if (permanentError) {
           throw error;
         }
         return 5000;
@@ -205,12 +222,30 @@ function subscribeMeetCollection(kind, groupId, streamKey, subscriber) {
     collectionStreams.set(streamKey, stream);
   }
   stream.subscribers.add(subscriber);
-  if (stream.subscribers.size === 1) startMeetStream(stream);
+  if (stream.subscribers.size === 1) {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stream.wasHidden = true;
+      } else if (stream.wasHidden) {
+        stream.wasHidden = false;
+        retryMeetCollection(kind, streamKey);
+      }
+    };
+    const onPageShow = () => retryMeetCollection(kind, streamKey);
+    stream.onVisibilityChange = onVisibilityChange;
+    stream.onPageShow = onPageShow;
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pageshow", onPageShow);
+    startMeetStream(stream);
+  }
   return () => {
     stream.subscribers.delete(subscriber);
     if (stream.subscribers.size === 0) {
       stream.controller?.abort();
       stream.controller = null;
+      clearTimeout(stream.errorTimer);
+      document.removeEventListener("visibilitychange", stream.onVisibilityChange);
+      window.removeEventListener("pageshow", stream.onPageShow);
       collectionStreams.delete(streamKey);
     }
   };
@@ -221,6 +256,8 @@ function retryMeetCollection(kind, streamKey) {
   if (!stream) return;
   stream.controller?.abort();
   stream.controller = null;
+  clearTimeout(stream.errorTimer);
+  stream.errorTimer = null;
   stream.hasLoggedError = false;
   publishCurrentMeetState(stream, {
     ...stream.state,
