@@ -56,6 +56,7 @@ import (
 	venuecachelistener "last_orders/internal/lastorders/database/listeners/venuecache"
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
+	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
@@ -1304,6 +1305,24 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
 	groupEndpoint.Register(apiMux)
 	if application.firestoreClient != nil {
+		chatAuthorizer, err := chatendpoint.NewFirestoreAuthorizer(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatProfiles, err := chatendpoint.NewFirestoreProfiles(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatMeets, err := chatendpoint.NewFirestoreMeets(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatWriter, err := chatendpoint.NewFirestoreWriter(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter}).Register(apiMux)
+
 		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
 		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
 		if err != nil {

@@ -1,0 +1,240 @@
+package chat
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"last_orders/internal/lastorders/components/firebaseauth"
+)
+
+type testVerifier struct{}
+
+func (testVerifier) Verify(_ context.Context, token string) (firebaseauth.Principal, error) {
+	if token != "valid" {
+		return firebaseauth.Principal{}, firebaseauth.ErrUnauthenticated
+	}
+	return firebaseauth.Principal{UID: "verified-user"}, nil
+}
+
+type testAuthorizer struct {
+	allowed bool
+}
+
+func (a testAuthorizer) CanPost(context.Context, string) (bool, error) {
+	return a.allowed, nil
+}
+
+type testProfiles struct {
+	name  string
+	found bool
+}
+
+func (p testProfiles) PublicName(context.Context, string) (string, bool, error) {
+	return p.name, p.found, nil
+}
+
+type testWriter struct {
+	input   CreateInput
+	message Message
+}
+
+func (w *testWriter) Create(_ context.Context, input CreateInput) (Message, error) {
+	w.input = input
+	w.message = Message{
+		ID:           "message-1",
+		AuthorUserID: input.AuthorUserID,
+		Text:         input.Text,
+		DisplayName:  input.DisplayName,
+		CreatedAt:    time.Date(2026, time.December, 1, 12, 30, 0, 0, time.UTC),
+	}
+	return w.message, nil
+}
+
+type testMeetChecker struct {
+	exists bool
+}
+
+func (c testMeetChecker) Exists(context.Context, string) (bool, error) {
+	return c.exists, nil
+}
+
+func TestPostGlobalMessageUsesVerifiedAuthorAndProfile(t *testing.T) {
+	writer := &testWriter{}
+	endpoint := &Endpoint{
+		Auth:       testVerifier{},
+		Authorizer: testAuthorizer{allowed: true},
+		Profiles:   testProfiles{name: "Caller Name", found: true},
+		Writer:     writer,
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+	want := `{"id":"message-1","author_user_id":"verified-user","text":"hello","display_name":"Caller Name","created_at":"2026-12-01T12:30:00Z"}`
+	if got := strings.TrimSpace(response.Body.String()); got != want {
+		t.Fatalf("body=%s, want %s", got, want)
+	}
+	if writer.message.AuthorUserID != "verified-user" {
+		t.Fatalf("stored author=%q, want verified principal", writer.message.AuthorUserID)
+	}
+}
+
+func TestPostMeetMessageMapsToStoredEventScope(t *testing.T) {
+	writer := &testWriter{}
+	endpoint := &Endpoint{
+		Auth:       testVerifier{},
+		Authorizer: testAuthorizer{allowed: true},
+		Profiles:   testProfiles{name: "Caller Name", found: true},
+		Meets:      testMeetChecker{exists: true},
+		Writer:     writer,
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/meet/meet-1/messages", strings.NewReader(`{"text":"meet hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if writer.input.ScopeType != "event" || writer.input.ScopeID != "meet-1" {
+		t.Fatalf("stored scope=(%q,%q), want (event,meet-1)", writer.input.ScopeType, writer.input.ScopeID)
+	}
+}
+
+func TestPostRejectsInvalidScopeTextAndSpoofedIdentity(t *testing.T) {
+	endpoint := &Endpoint{
+		Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true},
+		Profiles: testProfiles{name: "Caller Name", found: true}, Meets: testMeetChecker{exists: true}, Writer: &testWriter{},
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	for _, test := range []struct {
+		name   string
+		path   string
+		body   string
+		status int
+	}{
+		{name: "unsupported scope", path: "/api/chat/team/main/messages", body: `{"text":"hello"}`, status: http.StatusBadRequest},
+		{name: "blank text", path: "/api/chat/global/main/messages", body: `{"text":"   "}`, status: http.StatusBadRequest},
+		{name: "over utf8 limit", path: "/api/chat/global/main/messages", body: `{"text":"` + strings.Repeat("é", 2049) + `"}`, status: http.StatusBadRequest},
+		{name: "identity spoof", path: "/api/chat/global/main/messages", body: `{"text":"hello","author_user_id":"spoofed"}`, status: http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer valid")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != test.status {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, test.status)
+			}
+			if got := response.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control=%q, want no-store", got)
+			}
+		})
+	}
+}
+
+func TestPostMissingMeetAndProfileFallbackAndFailure(t *testing.T) {
+	missing := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Profiles: testProfiles{name: "Caller", found: true}, Meets: testMeetChecker{exists: false}, Writer: &testWriter{}}
+	missingMux := http.NewServeMux()
+	missing.Register(missingMux)
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/meet/absent/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	missingMux.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("missing Meet status=%d body=%s", response.Code, response.Body)
+	}
+
+	fallbackWriter := &testWriter{}
+	fallback := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Profiles: testProfiles{name: "", found: false}, Writer: fallbackWriter}
+	fallbackMux := http.NewServeMux()
+	fallback.Register(fallbackMux)
+	request = httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response = httptest.NewRecorder()
+	fallbackMux.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || fallbackWriter.input.DisplayName != fallbackDisplayName {
+		t.Fatalf("fallback status=%d name=%q body=%s", response.Code, fallbackWriter.input.DisplayName, response.Body)
+	}
+
+	failing := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Profiles: failingProfiles{}, Writer: &testWriter{}}
+	failingMux := http.NewServeMux()
+	failing.Register(failingMux)
+	request = httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response = httptest.NewRecorder()
+	failingMux.ServeHTTP(response, request)
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("profile failure status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+type failingProfiles struct{}
+
+func (failingProfiles) PublicName(context.Context, string) (string, bool, error) {
+	return "", false, context.DeadlineExceeded
+}
+
+func TestPostRequiresCanChat(t *testing.T) {
+	endpoint := &Endpoint{
+		Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: false},
+		Profiles: testProfiles{name: "Caller", found: true}, Writer: &testWriter{},
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status=%d body=%s, want 403", response.Code, response.Body)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestPostAcceptsTextAtUtf8ByteLimit(t *testing.T) {
+	writer := &testWriter{}
+	endpoint := &Endpoint{
+		Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true},
+		Profiles: testProfiles{name: "Caller", found: true}, Writer: writer,
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	text := strings.Repeat("é", 2048)
+	body := `{"text":"` + text + `"}`
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201", response.Code, response.Body)
+	}
+	if len([]byte(writer.input.Text)) != 4096 {
+		t.Fatalf("text bytes=%d, want 4096", len([]byte(writer.input.Text)))
+	}
+}
