@@ -156,6 +156,8 @@ const ChatBox = ({ scope }) => {
         let streamController = null;
         let active = true;
         let streamCursor = null;
+        let reconnecting = false;
+        let backfillActive = false;
 
         const applySnapshot = (payload, isStreamSnapshot = false, event = null) => {
             if (!active || payload?.scope_type !== publicScopeType || payload?.scope_id !== publicScopeId) return;
@@ -177,6 +179,10 @@ const ChatBox = ({ scope }) => {
                 const displaced = newestMessages.current.filter((message) => !mappedMessages.some((nextMessage) => nextMessage.id === message.id));
                 historyMessages.current = reconcileMessages(historyMessages.current, displaced)
                     .filter((message) => !deletedIds.has(message.id));
+                if ((reconnecting || displaced.length > 0) && !backfillActive) {
+                    reconnecting = false;
+                    void recoverHistory();
+                }
                 setHistoryStatus((current) => historyPageCount.current === 0 && !nextHistoryCursor.current
                     ? (current === "failed" ? current : "idle")
                     : current);
@@ -199,6 +205,71 @@ const ChatBox = ({ scope }) => {
                 streamCursor = typeof event?.id === "string" && event.id.length > 0
                     ? event.id
                     : payload.cursor;
+            }
+        };
+
+        const recoverHistory = async (firstPage = null) => {
+            if (!active || backfillActive) return;
+            backfillActive = true;
+            setHistoryStatus("loading");
+            setHistoryError("");
+            try {
+                let newestPage = firstPage;
+                if (!newestPage) {
+                    newestPage = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                        method: "GET",
+                        signal: controller.signal,
+                    });
+                }
+                if (!active) return;
+                if (newestPage?.scope_type !== publicScopeType || newestPage?.scope_id !== publicScopeId || !Array.isArray(newestPage.messages)) {
+                    throw new Error("The chat response was not for the requested scope.");
+                }
+
+                const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+                newestMessages.current = newestPage.messages
+                    .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                    .map(mapMessage);
+                let cursor = typeof newestPage.next_cursor === "string" && newestPage.next_cursor.length > 0
+                    ? newestPage.next_cursor
+                    : null;
+                let reconciled = [];
+                let pagesFetched = 0;
+
+                while (active && cursor && pagesFetched < 5) {
+                    const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                        method: "GET",
+                        signal: controller.signal,
+                        query: { cursor },
+                    });
+                    if (!active) return;
+                    if (page?.scope_type !== publicScopeType || page?.scope_id !== publicScopeId || !Array.isArray(page.messages)) {
+                        throw new Error("The chat response was not for the requested scope.");
+                    }
+                    const pageMessages = page.messages
+                        .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                        .map(mapMessage);
+                    reconciled = reconcileMessages(reconciled, pageMessages);
+                    cursor = typeof page.next_cursor === "string" && page.next_cursor.length > 0
+                        ? page.next_cursor
+                        : null;
+                    pagesFetched += 1;
+                }
+
+                historyMessages.current = reconciled;
+                nextHistoryCursor.current = cursor;
+                historyPageCount.current = pagesFetched;
+                loadedHistoryCursors.current = [];
+                setHistoryStatus(cursor ? "idle" : "exhausted");
+                setHistoryError("");
+                setMessages(reconcileMessages(reconciled, newestMessages.current).filter((message) => !deletedIds.has(message.id)));
+                reconnecting = false;
+            } catch (error) {
+                if (!active || controller.signal.aborted) return;
+                setHistoryStatus("failed");
+                setHistoryError(error?.message || "Unable to reconcile chat history.");
+            } finally {
+                backfillActive = false;
             }
         };
 
@@ -235,7 +306,10 @@ const ChatBox = ({ scope }) => {
                         setHistoryError("");
                         setViewState("loading");
                         setStatusMessage("Chat changed. Reconnecting...");
-                        queueMicrotask(() => {
+                        reconnecting = true;
+                        queueMicrotask(async () => {
+                            if (!active) return;
+                            await recoverHistory();
                             if (active) startStream();
                         });
                         return;
@@ -260,6 +334,8 @@ const ChatBox = ({ scope }) => {
                         setStatusMessage("You do not have permission to view chat.");
                         throw error;
                     }
+                    reconnecting = true;
+                    void recoverHistory();
                     if (code === "chat_capacity_exhausted") {
                         setViewState("capacity");
                         setStatusMessage("Chat is temporarily at capacity. Reconnecting automatically.");
