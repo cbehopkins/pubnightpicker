@@ -58,12 +58,11 @@ describe("account deletion cleanup", () => {
         expect(deleteDocMock).not.toHaveBeenCalled();
     });
 
-    it("preserves direct admin deletion without sending a message target UID", async () => {
+    it("uses the backend message cleanup regardless of legacy options", async () => {
         const result = await deleteUserAppData("user", { removeRoles: true });
-        expect(requestLastOrdersMock).not.toHaveBeenCalledWith("api/account/messages/cleanup", expect.anything());
-        expect(collectionMock.mock.calls.some((parts) => parts.includes("messages"))).toBe(true);
-        expect(deleteDocMock).toHaveBeenCalled();
-        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Messages anonymized: 0");
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/account/messages/cleanup", { method: "POST" });
+        expect(collectionMock.mock.calls.some((parts) => parts.includes("messages"))).toBe(false);
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Messages anonymized: 2");
     });
 
     it("waits for the self-service backend cleanup and reports its count", async () => {
@@ -73,11 +72,11 @@ describe("account deletion cleanup", () => {
         expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance docs updated: 2");
     });
 
-    it("marks admin attendance cleanup as queued without accessing it directly", async () => {
+    it("ignores legacy admin options and uses backend attendance cleanup", async () => {
         const result = await deleteUserAppData("user", { removeRoles: true });
-        expect(requestLastOrdersMock).not.toHaveBeenCalled();
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/account/attendance/cleanup", { method: "POST" });
         expect(collectionMock.mock.calls.some((parts) => parts.includes("attendance"))).toBe(false);
-        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance cleanup: queued for trusted backend");
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance docs updated: 2");
     });
 
     it("does not delete profiles when backend attendance cleanup fails", async () => {

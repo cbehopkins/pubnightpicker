@@ -37,7 +37,7 @@ function useDeleteMyAccount() {
         setIsDeleting(true);
         setDeleteProgress("Removing profile and participation data...");
         try {
-            const deletionResult = await deleteUserAppData(uid, { removeRoles: false });
+            const deletionResult = await deleteUserAppData(uid);
             const summary = summarizeDeletionResult(deletionResult);
             setDeleteSummary(summary);
 
