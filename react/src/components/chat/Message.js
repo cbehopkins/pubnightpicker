@@ -1,11 +1,11 @@
 // @ts-check
 
+import { useState } from "react";
 import { useSelector } from "react-redux";
-import { doc, deleteDoc } from "firebase/firestore";
-import { db } from "../../firebase";
 import DeleteIcon from "../../img/x-close-delete.svg";
 import useRole from "../../hooks/useRole";
 import { getUserFacingErrorMessage } from "../../permissions";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 import { notifyError } from "../../utils/notify";
 import styles from "./chat.module.css"
 
@@ -25,9 +25,10 @@ import styles from "./chat.module.css"
  */
 
 /**
- * @param {{ message: ChatMessage, users: Record<string, ChatUser | undefined> }} props
+ * @param {{ message: ChatMessage, users: Record<string, ChatUser | undefined>, scope?: import("./ChatBox").ChatScope, onDeleted?: (messageId: string) => void }} props
  */
-const Message = ({ message, users }) => {
+const Message = ({ message, users, scope, onDeleted }) => {
+    const [deletePending, setDeletePending] = useState(false);
     const canDeleteAnyMessage = useRole("canDeleteAnyMessage");
     const uid = useSelector(/** @param {RootState} state */(state) => state.auth.uid);
     const avatar = users[message.uid]?.photoUrl || "/unknown_user.webp";
@@ -35,13 +36,27 @@ const Message = ({ message, users }) => {
     const messageFromMe = message.uid === uid
     const deleteAllowed = canDeleteAnyMessage || messageFromMe
     const deleteMessage = async () => {
-        if (!deleteAllowed) {
+        if (!deleteAllowed || deletePending) {
             return
         }
+
+        const publicScopeType = scope?.scopeType === "event" || scope?.scopeType === "meet" ? "meet" : "global";
+        const scopeId = publicScopeType === "meet" ? scope?.scopeId : "main";
+        if (!scopeId) {
+            notifyError(getUserFacingErrorMessage(new Error("Missing chat scope"), "Unable to delete this message."));
+            return;
+        }
+        setDeletePending(true);
         try {
-            await deleteDoc(doc(db, "messages", message.id));
+            await requestLastOrders(
+                `/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(scopeId)}/messages/${encodeURIComponent(message.id)}`,
+                { method: "DELETE" }
+            );
+            onDeleted?.(message.id);
         } catch (error) {
             notifyError(getUserFacingErrorMessage(error, "Unable to delete this message."));
+        } finally {
+            setDeletePending(false);
         }
     }
 
@@ -68,7 +83,8 @@ const Message = ({ message, users }) => {
                                 onClick={deleteMessage}
                                 type="button"
                                 aria-label="Delete Message"
-                                title="Delete Message"
+                                title={deletePending ? "Deleting Message" : "Delete Message"}
+                                disabled={deletePending}
                             >
                                 <img src={DeleteIcon} alt="" aria-hidden="true" />
                             </button>
