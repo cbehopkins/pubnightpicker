@@ -141,6 +141,28 @@ temporarily older snapshot and must not treat projection lag as a failed write
 or restore a just-deleted message. Changes visible in the newest-page projection
 produce live replacement snapshots.
 
+## Account Message Cleanup
+
+`POST /api/account/messages/cleanup` is a self-service account cleanup operation.
+It requires a verified Firebase principal but does not require `canChat` or any
+other chat permission. The target UID is always the authenticated principal UID;
+the browser cannot supply or select another target UID.
+
+The operation scans authoritative `messages` documents for the target UID and
+anonymises each message as the administrator deletion worker does: set `uid` to
+`__deleted_user__`, `name` to `Deleted User`, `text` to `{user deleted}`, retain
+`deletedUserUid` as the target UID, and set `deletedAt` to a server timestamp.
+The scan is not atomic across documents and must not claim success after a
+partial scan or write failure. A retry is safe because already-anonymised
+messages no longer match the target UID. Concurrent or later writes by the
+account are outside the cleanup snapshot and may create more messages.
+
+The successful response reports only the number of messages updated by that
+attempt and returns `Cache-Control: no-store`. Empty and fully retried scans
+return a successful zero count. Authentication uses the existing 401 response;
+cleanup infrastructure failures use the stable `cleanup_failed` or
+`cleanup_unavailable` error codes and never expose internal details.
+
 ## 6. Live Updates
 
 The stream delivers one explicit chat scope and uses the existing authenticated

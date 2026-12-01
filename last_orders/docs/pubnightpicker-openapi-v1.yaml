@@ -1686,6 +1686,50 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /account/messages/cleanup:
+    post:
+      tags: [Account]
+      operationId: cleanupMyMessages
+      summary: Anonymise the authenticated user's chat messages
+      description: |
+        Anonymises chat messages attributable to the Firebase principal.
+        The target UID is derived solely from the bearer token; no target UID or
+        chat scope may be supplied. Authentication alone is sufficient; this
+        operation does not require canChat. The scan and writes are not atomic.
+        Partial failures return an error rather than a success count, and retries
+        are safe because already-anonymised messages no longer match the caller.
+        The result uses the same anonymisation fields and attribution compatible
+        with administrator deletion. Later or concurrent writes are not prevented.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Number of message documents anonymised by this successful attempt.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updatedDocuments]
+                properties:
+                  updatedDocuments:
+                    type: integer
+                    minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Message cleanup or authentication is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /account/attendance/cleanup:
     post:
       tags: [Attendance]
