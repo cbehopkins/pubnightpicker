@@ -1,0 +1,26 @@
+name: Coordinated production release
+
+on:
+  push:
+    tags:
+      - "release-v*"
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: coordinated-production-release
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend:
+    name: Build and deploy Last Orders
+    uses: ./.github/workflows/last-orders-image.yml
+    secrets: inherit
+
+  deploy-frontend:
+    name: Deploy frontend and Firestore configuration
+    needs: deploy-backend
+    uses: ./.github/workflows/firebase-hosting-merge.yml
+    secrets: inherit
