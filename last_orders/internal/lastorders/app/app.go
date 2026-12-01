@@ -56,6 +56,7 @@ import (
 	venuecachelistener "last_orders/internal/lastorders/database/listeners/venuecache"
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
+	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
@@ -1418,6 +1419,13 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
+	}
+	if application.firestoreClient != nil {
+		chatStore, err := chatendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: writeAuthorizer, Store: chatStore}).Register(apiMux)
 	}
 	(&meetsendpoint.Endpoint{
 		Reader: application.meetCacheService, Venues: application.venueCacheService,
