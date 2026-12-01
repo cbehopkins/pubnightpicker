@@ -148,7 +148,11 @@ export async function deleteUserAppData(targetUid, options = {}) {
         removeRoles
             ? Promise.resolve({ updatedDocuments: 0, backendPending: true })
             : requestLastOrders("api/account/attendance/cleanup", { method: "POST" }),
-        anonymizeUserMessages(targetUid),
+        removeRoles
+            ? anonymizeUserMessages(targetUid)
+            : requestLastOrders("api/account/messages/cleanup", { method: "POST" }).then((result) => ({
+                updatedDocs: Number(result?.updatedDocuments || 0),
+            })),
         deleteUserPushEndpoints(targetUid),
     ]);
 
