@@ -293,8 +293,8 @@ const ChatBox = ({ scope }) => {
                     if (response.ok && contentType === "text/event-stream") return;
                     const code = response.status === 401 ? "unauthenticated" :
                         response.status === 403 ? "forbidden" :
-                        response.status === 404 ? "not_found" :
-                        response.status === 503 ? "chat_capacity_exhausted" : "stream_unavailable";
+                            response.status === 404 ? "not_found" :
+                                response.status === 503 ? "chat_capacity_exhausted" : "stream_unavailable";
                     throw new LastOrdersApiError(code, code === "not_found" ? "This chat is unavailable." : "Chat is temporarily unavailable.", { status: response.status });
                 },
                 onmessage: (event) => {
