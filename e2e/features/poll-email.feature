@@ -40,5 +40,6 @@ Feature: Last Orders submits eligible poll emails through the dummy client
       | recipient |
       | Soren     |
       | Uma       |
+    And Uma unsubscribes from poll emails using her received email link
     And Uma sees the notification journey event at "Email First Pub" without voting
     And the poll email members disable email notifications

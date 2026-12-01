@@ -133,6 +133,37 @@ Then("Last Orders submits the journey poll's {string} personal email only to:", 
     expectedRows.forEach((value, index) => assert.equal(actualRows[index], value, `Unexpected poll email at index ${index}`));
 });
 
+Then("{word} unsubscribes from poll emails using her received email link", async function (recipient) {
+    const uid = this.actorUids.get(recipient);
+    const email = this.actorNotificationEmails.get(recipient);
+    const records = await readBackendRecords();
+    const sent = records.find((record) => record.msg === "dummy email sent" && record.recipient === email &&
+        record.message?.includes(`Unsubscribe at ${BASE_URL}/preferences/${uid}`));
+    assert.ok(sent, `No rendered personal email with an unsubscribe link was sent to ${recipient}`);
+    const link = sent.message.split("Unsubscribe at ")[1]?.split(/\s/, 1)[0];
+    assert.equal(link, `${BASE_URL}/preferences/${uid}`, `Unexpected unsubscribe link for ${recipient}`);
+
+    const otherActor = [...this.actorUids.keys()].find((name) => name !== recipient);
+    const otherPage = this.actors.get(otherActor);
+    await otherPage.goto(link);
+    await otherPage.getByText(/You attempted to unsubscribe a user that you are not logged in as/).waitFor();
+    await withEmulatorAdmin((db) => waitForValue(async () =>
+        (await getDocFromServer(doc(db, "users", uid))).data(),
+    (user) => user?.notificationEmailEnabled === true,
+    `${recipient}'s preference remains enabled when another account opens the link`));
+
+    const page = this.actors.get(recipient);
+    await page.goto(link);
+    await page.waitForURL(`${BASE_URL}/`);
+    await withEmulatorAdmin((db) => waitForValue(async () =>
+        (await getDocFromServer(doc(db, "users", uid))).data(),
+    (user) => user?.notificationEmailEnabled === false, `${recipient}'s email preference disabled by unsubscribe link`));
+    await page.getByRole("link", { name: "My Preferences", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Email Me", exact: true }).waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: "Email Me", exact: true }).isChecked(), false,
+        `${recipient}'s preferences page should show email notifications disabled`);
+});
+
 Then("the poll email members disable email notifications", { timeout: 120_000 }, async function () {
     for (const [actor, address] of this.actorNotificationEmails) {
         await saveEmailPreferences(this, actor, false, false, address);
