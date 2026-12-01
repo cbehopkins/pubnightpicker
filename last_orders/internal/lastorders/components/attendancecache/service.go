@@ -42,6 +42,7 @@ type entry struct {
 	available  bool
 	retired    bool
 	watch      *sourcewatch.Watch
+	lifecycle  *sourcewatch.Lifecycle
 }
 
 func NewService(store *Store, source Source, logger *slog.Logger, now func() time.Time) (*Service, error) {
@@ -130,7 +131,7 @@ func (s *Service) admit(meetID string) (*entry, error) {
 		return nil, fmt.Errorf("%w: persist attendance projection admission: %v", ErrUnavailable, err)
 	}
 	watchCtx, cancel := context.WithCancel(context.Background())
-	current := &entry{id: meetID, owner: owner, validUntil: validUntil, ctx: watchCtx, cancel: cancel, changed: make(chan struct{})}
+	current := &entry{id: meetID, owner: owner, validUntil: validUntil, ctx: watchCtx, cancel: cancel, changed: make(chan struct{}), lifecycle: sourcewatch.NewLifecycle()}
 	s.entries[meetID] = current
 	go s.observe(current)
 	return current, nil
@@ -216,7 +217,7 @@ func (s *Service) apply(current *entry, projection Projection, sourceVersion tim
 
 func (s *Service) setStream(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
-	if s.entries[current.id] != current || current.retired {
+	if s.entries[current.id] != current || current.retired || !current.lifecycle.AttachWatch(watch) {
 		s.mu.Unlock()
 		watch.Stop()
 		return
@@ -227,6 +228,7 @@ func (s *Service) setStream(current *entry, watch *sourcewatch.Watch) {
 
 func (s *Service) clearStream(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
+	current.lifecycle.ClearWatch(watch)
 	if current.watch == watch {
 		current.watch = nil
 	}
@@ -271,10 +273,10 @@ func (s *Service) EvictExpired(ctx context.Context, now time.Time) error {
 			delete(s.entries, expired.ID)
 			current.retired = true
 			current.cancel()
-			if current.watch != nil {
-				watches = append(watches, current.watch)
-				current.watch = nil
+			if watch := current.lifecycle.Retire(); watch != nil {
+				watches = append(watches, watch)
 			}
+			current.watch = nil
 			signal(current)
 		}
 	}
@@ -302,10 +304,10 @@ func (s *Service) Close() {
 		delete(s.entries, meetID)
 		current.retired = true
 		current.cancel()
-		if current.watch != nil {
-			watches = append(watches, current.watch)
-			current.watch = nil
+		if watch := current.lifecycle.Retire(); watch != nil {
+			watches = append(watches, watch)
 		}
+		current.watch = nil
 		signal(current)
 	}
 	s.mu.Unlock()
