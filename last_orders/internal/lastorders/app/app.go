@@ -467,7 +467,7 @@ func New(cfg Config) (application *App, err error) {
 		if err != nil {
 			return nil, err
 		}
-		meetCacheService, err = meetcache.NewServiceWithHubs(meetCacheStore, meetSource, cfg.Logger, cfg.Clock.Now, votingStreamHub, venueStreamHub)
+		meetCacheService, err = meetcache.NewServiceWithHubs(meetCacheStore, meetSource, cfg.Logger, cfg.Clock.Now, votingStreamHub, venueStreamHub, chatStreamHub)
 		if err != nil {
 			return nil, err
 		}

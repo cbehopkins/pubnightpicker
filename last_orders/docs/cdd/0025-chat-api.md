@@ -1,7 +1,7 @@
 # CDD: Chat API
 
-**Status:** Proposed; implementation pending  
-**Date:** 2026-12-01  
+**Status:** Implemented
+**Date:** 2026-12-01
 **Related:** [API Architecture](../adr/0012-api-architecture.md);
 [Global Change Tracking and Opaque SSE Cursors](0014-sse-cursors.md);
 [Reusable SSE Stream Prototype](0017-sse-stream-prototype.md);
@@ -279,4 +279,6 @@ Verification should cover:
 - React API use and coordinated Firestore rules denial, while preserving
   explicitly retained account and admin operations.
 
-No implementation or tests are included in this proposed design document.
+The implementation includes Last Orders chat endpoints and scoped SSE streams,
+bounded history and recovery reconciliation in React, and focused Go and React
+coverage for the implemented behaviour.

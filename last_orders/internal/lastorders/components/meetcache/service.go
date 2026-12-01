@@ -30,6 +30,7 @@ type Service struct {
 	diagnostics   bool
 	hub           *sse.Hub
 	attendanceHub *sse.Hub
+	chatHub       *sse.Hub
 	mu            sync.Mutex
 	entries       map[string]*entry
 	closed        bool
@@ -85,6 +86,9 @@ func NewServiceWithHubs(store *Store, source Source, logger *slog.Logger, now fu
 	}
 	if len(hubs) > 1 {
 		service.attendanceHub = hubs[1]
+	}
+	if len(hubs) > 2 {
+		service.chatHub = hubs[2]
 	}
 	return service, nil
 }
@@ -361,6 +365,9 @@ func (s *Service) retireMissing(current *entry) {
 	}
 	s.mu.Unlock()
 	watch.Stop()
+	if s.chatHub != nil {
+		s.chatHub.ResetView("chat:meet:" + current.id)
+	}
 	_ = s.store.DeleteIfOwner(context.Background(), current.id, current.owner)
 }
 

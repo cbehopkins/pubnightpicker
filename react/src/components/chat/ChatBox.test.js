@@ -155,7 +155,14 @@ describe("ChatBox — live API snapshots", () => {
     });
 
     it("clears and reconnects after view_reset", async () => {
-        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+        let recoveryCall = false;
+        requestMock.mockImplementation(() => {
+            if (!recoveryCall) {
+                recoveryCall = true;
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        });
         render(<ChatBox />);
         await waitFor(() => expect(streamOptions.length).toBe(1));
 
@@ -252,6 +259,29 @@ describe("ChatBox — live API snapshots", () => {
 
         await waitFor(() => expect(screen.queryByText("own old message")).not.toBeInTheDocument());
         expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "older-cursor" } }));
+    });
+
+    it("keeps history beyond the five-page recovery limit visibly unreconciled", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m100", author_user_id: "u1", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "cursor-1" });
+            }
+            const pageNumber = Number(options.query.cursor.replace("cursor-", ""));
+            if (pageNumber <= 5) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m${pageNumber}`, author_user_id: "u1", text: `page ${pageNumber}`, created_at: `2026-12-01T11:0${pageNumber}:00Z` }], next_cursor: pageNumber === 5 ? "cursor-6" : `cursor-${pageNumber + 1}` });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m-old", text: "older unreconciled" }], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "view_reset", data: "{}" });
+        });
+
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        expect(screen.getByRole("status")).toHaveTextContent("Unreconciled older history");
+        expect(screen.queryByText("No older messages.")).not.toBeInTheDocument();
     });
 
     it("shows capacity and unavailable states", async () => {
