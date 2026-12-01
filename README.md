@@ -142,16 +142,16 @@ Push a release tag on a commit that belongs to `main`:
 
 | Tag | Result |
 |-----|--------|
-| `release-v1.2.3` | Deploy production frontend, Firestore rules/indexes, and publish Last Orders image |
+| `release-v1.2.3` | Deploy Last Orders to Scaleway and wait for readiness, then deploy the production frontend and Firestore rules/indexes |
 | `frontend-v1.2.3` | Deploy production frontend and Firestore rules/indexes only |
-| `last_orders-v1.2.3` | Publish Last Orders image only |
+| `last_orders-v1.2.3` | Deploy Last Orders to Scaleway only |
 | `v1.2.3` | Legacy backend image alias; also triggers the separate Python notifier image workflow |
 
 Versions must contain three non-negative integers without leading zeroes,
 prerelease suffixes or build metadata. Matching prefixes with invalid versions
 fail validation before deployment/publication. There is no manual workflow
-dispatch bypass for these two release workflows. The Python notifier workflow
-is unchanged and can still publish images independently.
+dispatch bypass for these release workflows. The Python notifier workflow is
+unchanged and can still publish images independently.
 
 For example, after all required PR/main checks have passed for the chosen commit:
 
@@ -163,20 +163,22 @@ git push origin release-v1.2.3
 
 Frontend releases run the existing build/typecheck gates; backend image releases
 run vet and tests for all four Go modules. Tag validation checks ancestry, not
-whether every independent CI workflow has passed. Do not tag an unverified commit.
+whether every CI workflow has passed. Do not tag an unverified commit.
 Protect `main` with required CI checks, and use GitHub tag rulesets to restrict
 creation, updates and deletion of release tags. Never move or reuse a release tag.
 Configure the GitHub `production` environment with required reviewers and tag
 deployment restrictions if approval is required. Frontend production deployments
 are serialised and are not cancelled by subsequent releases.
 
-A shared tag starts two independent workflows, not an atomic deployment. The
-frontend can become live before the backend image is ready or activated. Use it
-only for backwards-compatible changes. For breaking changes, prepare Firestore
-indexes first and wait for them to become ready, then publish and activate a
-backwards-compatible backend using a component tag before releasing its frontend.
-Rules deployed with the frontend must also support the previous frontend while
-existing browser sessions remain open.
+The `release-v` tag starts a coordinated workflow: the frontend production
+deployment waits until the Last Orders image has been deployed and Scaleway
+reports the container ready. If backend validation, publication, deployment, or
+readiness fails, the frontend is not deployed. The deployments are ordered but
+not atomic; a frontend deployment failure can leave the new backend running
+while the previous frontend remains live. Rules deployed with the frontend
+must also support the previous frontend while existing browser sessions remain
+open. Use `last_orders-v` and `frontend-v` when releasing either component on
+its own.
 
 ### Scaleway Container Registry
 

@@ -4,8 +4,8 @@ name: Release to Firebase Hosting
 on:
   push:
     tags:
-      - "release-v*"
       - "frontend-v*"
+  workflow_call:
 
 permissions:
   contents: read

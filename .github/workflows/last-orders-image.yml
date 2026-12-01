@@ -5,7 +5,7 @@ on:
     tags:
       - "v*"
       - "last_orders-v*"
-      - "release-v*"
+  workflow_call:
 
 permissions:
   contents: read
@@ -143,8 +143,8 @@ jobs:
   deploy:
     name: Deploy tagged image to Scaleway
     needs: build-and-push
-    # Only an explicitly versioned Last Orders release tag deploys production.
-    if: startsWith(github.ref, 'refs/tags/last_orders-v')
+    # Standalone Last Orders releases and coordinated product releases deploy.
+    if: startsWith(github.ref, 'refs/tags/last_orders-v') || startsWith(github.ref, 'refs/tags/release-v')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
