@@ -19,7 +19,7 @@ import { setEventChatMuted } from "../../push/webPush";
 export default function MeetChatModal({ meetId, onClose }) {
     const uid = useSelector(/** @param {RootState} state */(state) => state.auth.uid);
     const scope = useMemo(
-        () => ({ scopeType: /** @type {"event"} */ ("event"), scopeId: meetId }),
+        () => ({ scopeType: /** @type {"meet"} */ ("meet"), scopeId: meetId }),
         [meetId]
     );
     const [meetChatMuted, setMeetChatMuted] = useState(false);

@@ -14,7 +14,7 @@ import useUsers from "../../hooks/useUsers";
 import styles from "./chat.module.css"
 
 
-/** @typedef {{ scopeType: "global" | "event", scopeId: string }} ChatScope */
+/** @typedef {{ scopeType: "global" | "meet" | "event", scopeId: string }} ChatScope */
 
 /** @param {{ scope?: ChatScope }} props */
 const ChatBox = ({ scope }) => {
@@ -27,7 +27,7 @@ const ChatBox = ({ scope }) => {
 
     useEffect(() => {
         let q;
-        if (scopeType === "event") {
+        if (scopeType === "meet" || scopeType === "event") {
             q = query(
                 collection(db, "messages"),
                 where("scopeType", "==", "event"),

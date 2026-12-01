@@ -102,7 +102,7 @@ describe("ChatPage", () => {
         );
     });
 
-    it("renders Meet Chat with the existing event scope", async () => {
+    it("renders Meet Chat with the public meet scope", async () => {
         useParamsMock.mockReturnValue({ meetId: "poll-42" });
 
         render(<ChatPage />);
@@ -110,7 +110,7 @@ describe("ChatPage", () => {
         expect(screen.getByText("Meet Chat")).toBeTruthy();
         expect(screen.getByRole("link", { name: "Back to current meets" }).getAttribute("href")).toBe("/current_meets");
         expect(chatBoxMock).toHaveBeenCalledWith(
-            { scope: { scopeType: "event", scopeId: "poll-42" } },
+            { scope: { scopeType: "meet", scopeId: "poll-42" } },
             expect.anything(),
         );
         await waitFor(() => {
