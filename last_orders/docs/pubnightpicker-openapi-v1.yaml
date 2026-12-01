@@ -35,7 +35,7 @@ tags:
   - name: Voting
   - name: Attendance
   - name: Chat
-    description: Proposed chat API; these operations are not yet implemented.
+    description: Chat API operations implemented by Last Orders.
   - name: Account
 security:
   - bearerAuth: []
@@ -49,8 +49,8 @@ paths:
       operationId: listChatMessages
       summary: List a page of chat messages
       description: |
-        Proposed; not yet implemented. Requires authentication and `canChat`,
-        including inherited global-administrator permission. A Meet scope must
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. A Meet scope must
         identify an existing Meet; Group membership is not required.
 
         Each page contains at most 50 messages in chronological display order.
@@ -100,8 +100,8 @@ paths:
       operationId: createChatMessage
       summary: Post a chat message
       description: |
-        Proposed; not yet implemented. Requires authentication and `canChat`,
-        including inherited global-administrator permission. The server derives
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. The server derives
         the author from the verified principal, resolves the public display name
         and assigns the creation time and scope. A missing public name uses
         `Name not set`; an unavailable profile is an error. The accepted message
@@ -143,8 +143,8 @@ paths:
       operationId: deleteChatMessage
       summary: Delete a chat message
       description: |
-        Proposed; not yet implemented. Requires authentication and `canChat`.
-        A caller may delete their own message; deleting another user's message
+        Requires authentication and `canChat`. A caller may delete their own
+        message; deleting another user's message
         additionally requires `canDeleteAnyMessage`. Global administrators
         inherit both permissions. Missing messages and messages outside the
         requested scope return 404. The newest-page view may temporarily lag
@@ -172,8 +172,8 @@ paths:
       operationId: streamChatMessages
       summary: Stream the newest chat messages
       description: |
-        Proposed; not yet implemented. Requires authentication and `canChat`,
-        including inherited global-administrator permission. Each connection
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. Each connection
         receives a complete replacement snapshot of the newest 50 messages,
         then further replacements for relevant changes; intermediate states may
         be coalesced. Older pages are not live subscriptions.

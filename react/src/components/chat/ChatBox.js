@@ -260,9 +260,12 @@ const ChatBox = ({ scope }) => {
                 nextHistoryCursor.current = cursor;
                 historyPageCount.current = pagesFetched;
                 loadedHistoryCursors.current = [];
-                setHistoryStatus(cursor ? "idle" : "exhausted");
+                setHistoryStatus(cursor ? "unreconciled" : "exhausted");
                 setHistoryError("");
-                setMessages(reconcileMessages(reconciled, newestMessages.current).filter((message) => !deletedIds.has(message.id)));
+                const recoveredMessages = reconcileMessages(reconciled, newestMessages.current).filter((message) => !deletedIds.has(message.id));
+                setMessages(recoveredMessages);
+                setViewState(recoveredMessages.length === 0 ? "empty" : "ready");
+                setStatusMessage("");
                 reconnecting = false;
             } catch (error) {
                 if (!active || controller.signal.aborted) return;
@@ -460,8 +463,11 @@ const ChatBox = ({ scope }) => {
             {viewState !== "loading" && viewState !== "permission" && viewState !== "unavailable" && viewState !== "capacity" && (
                 <div className="mt-2 text-center">
                     {historyStatus === "loading" && <div role="status" className="text-body-secondary">Loading older messages...</div>}
-                    {historyStatus === "idle" && (
-                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadOlderMessages}>Load older messages</button>
+                    {(historyStatus === "idle" || historyStatus === "unreconciled") && (
+                        <>
+                            {historyStatus === "unreconciled" && <div role="status" className="text-body-secondary mb-1">Unreconciled older history</div>}
+                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadOlderMessages}>Load older messages</button>
+                        </>
                     )}
                     {historyStatus === "failed" && (
                         <div>
