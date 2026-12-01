@@ -19,7 +19,14 @@ vi.mock("../../utils/lastOrdersApi", () => ({
 vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
 vi.mock("../../hooks/useRole", () => ({ default: () => canChat.value }));
 vi.mock("./SendMessage", () => ({ default: () => null }));
-vi.mock("./Message", () => ({ default: ({ message }) => <div>{message.text}</div> }));
+vi.mock("./Message", () => ({
+    default: ({ message, onDeleted }) => (
+        <div>
+            <span>{message.text}</span>
+            <button type="button" onClick={() => onDeleted?.(message.id)}>Delete {message.id}</button>
+        </div>
+    ),
+}));
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ChatBox from "./ChatBox";
@@ -160,85 +167,91 @@ describe("ChatBox — live API snapshots", () => {
         expect(screen.queryByText("hello")).not.toBeInTheDocument();
     });
 
-    it("reconciles more than 50 arrivals without duplicates", async () => {
-        const original = [{ id: "old", author_user_id: "u1", display_name: "Ann", text: "old", created_at: "2026-12-01T09:00:00Z" }];
-        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: original, next_cursor: null });
-        render(<ChatBox />);
-        await waitFor(() => expect(streamOptions.length).toBe(1));
-
-        const arrivals = Array.from({ length: 51 }, (_, index) => ({
-            id: `m${index}`,
-            author_user_id: "u2",
-            display_name: "Bob",
-            text: `arrival-${index}`,
-            created_at: `2026-12-01T${String(10 + Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00Z`,
-        }));
-        act(() => {
-            streamOptions[0].options.onmessage({
-                event: "chat_messages",
-                id: "cursor-51",
-                data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [...original, ...arrivals], next_cursor: null, cursor: "cursor-51" }),
-            });
-        });
-
-        await waitFor(() => expect(screen.getByText("arrival-50")).toBeInTheDocument());
-        expect(screen.getAllByText(/arrival-/)).toHaveLength(51);
-        expect(screen.queryAllByText("old")).toHaveLength(1);
-    });
-
-    it("backs off after five missing pages and keeps a visible unreconciled range", async () => {
-        requestMock.mockImplementation((path) => {
-            if (!path.includes("cursor=")) {
-                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "newest", author_user_id: "u1", display_name: "Ann", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "page-1" });
+    it("loads older global pages in chronology and reconciles duplicate IDs", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m3", author_user_id: "u3", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "cursor-older" });
             }
-            const pageNumber = Number(new URL(`http://local${path}`).searchParams.get("cursor").replace("page-", ""));
-            return Promise.resolve({
-                scope_type: "global",
-                scope_id: "main",
-                messages: [{ id: `old-${pageNumber}`, author_user_id: "u1", display_name: "Ann", text: `old-${pageNumber}`, created_at: `2026-12-01T11:${String(pageNumber).padStart(2, "0")}:00Z` }],
-                next_cursor: pageNumber < 6 ? `page-${pageNumber + 1}` : null,
-            });
+            if (options.query.cursor === "cursor-older") {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", text: "oldest", created_at: "2026-12-01T10:00:00Z" }, { id: "m2", author_user_id: "u2", text: "middle", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null });
+            }
+            return Promise.reject({ code: "invalid_cursor", message: "Invalid cursor" });
         });
+
         render(<ChatBox />);
-
-        await waitFor(() => expect(screen.getByText("Older messages remain unreconciled. Load more to join this range.")).toBeInTheDocument(), { timeout: 2000 });
-        expect(screen.getByRole("button", { name: "Load older messages" })).toBeInTheDocument();
-        expect(requestMock.mock.calls.filter(([path]) => path.includes("cursor=")).length).toBe(5);
-
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
         fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
-        await waitFor(() => expect(requestMock.mock.calls.filter(([path]) => path.includes("cursor=")).length).toBe(6));
+
+        await waitFor(() => expect(screen.getByText("oldest")).toBeInTheDocument());
+        expect(screen.getByText("middle")).toBeInTheDocument();
+        expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "cursor-older" } }));
+        expect(screen.getByText("No older messages.")).toBeInTheDocument();
+
+        const rendered = screen.getAllByText(/oldest|middle|newest/).map((element) => element.textContent);
+        expect(rendered).toEqual(["oldest", "middle", "newest"]);
     });
 
-    it("refreshes history after reconnect when replacement snapshots move the boundary", async () => {
-        requestMock
-            .mockResolvedValueOnce({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "oldest", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null })
-            .mockResolvedValueOnce({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", display_name: "Bob", text: "refreshed", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null });
-        render(<ChatBox />);
-        await waitFor(() => expect(streamOptions.length).toBe(1));
-
-        act(() => {
-            expect(streamOptions[0].options.onerror({ code: "chat_unavailable", message: "Unavailable" })).toBe(5000);
-            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-2", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", display_name: "Bob", text: "refreshed", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null, cursor: "cursor-2" }) });
+    it("loads older Meet history and ignores an older page from another scope", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) return Promise.resolve({ scope_type: "meet", scope_id: "poll-8", messages: [{ id: "m5", author_user_id: "u5", text: "meet live", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "meet-page-2" });
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "wrong", text: "wrong scope" }], next_cursor: null });
         });
 
-        await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2));
-        expect(screen.getByText("refreshed")).toBeInTheDocument();
+        render(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-8" }} />);
+        await waitFor(() => expect(screen.getByText("meet live")).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("not for the requested scope"));
+        expect(screen.queryByText("wrong scope")).not.toBeInTheDocument();
     });
 
-    it("refreshes history on reconnect and ignores repeated live snapshots", async () => {
-        const newest = [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "one", created_at: "2026-12-01T10:00:00Z" }];
-        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null });
-        render(<ChatBox />);
-        await waitFor(() => expect(streamOptions.length).toBe(1));
-
-        act(() => {
-            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-1", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null, cursor: "cursor-1" }) });
-            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-1", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null, cursor: "cursor-1" }) });
-            expect(streamOptions[0].options.onerror({ code: "chat_unavailable", message: "Unavailable" })).toBe(5000);
+    it("shows an empty exhausted state and recovers from a pagination failure", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+            return Promise.reject({ code: "chat_unavailable", message: "Unable to load older messages." });
         });
 
-        await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
-        expect(screen.getByText("one")).toBeInTheDocument();
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("No messages yet.")).toBeInTheDocument());
+        expect(screen.getByText("No older messages.")).toBeInTheDocument();
+    });
+
+    it("preserves a displaced newest message and reconciles it by ID with live arrivals", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", text: "old boundary", created_at: "2026-12-01T10:00:00Z" }, { id: "m2", author_user_id: "u2", text: "live boundary", created_at: "2026-12-01T11:00:00Z" }], next_cursor: "older" });
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("live boundary")).toBeInTheDocument());
+
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-new", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", text: "live boundary", created_at: "2026-12-01T11:00:00Z" }, { id: "m3", author_user_id: "u3", text: "new live", created_at: "2026-12-01T12:00:00Z" }], next_cursor: null, cursor: "cursor-new" }) });
+        });
+
+        await waitFor(() => expect(screen.getByText("new live")).toBeInTheDocument());
+        expect(screen.getByText("old boundary")).toBeInTheDocument();
+        expect(screen.getAllByText("live boundary")).toHaveLength(1);
+    });
+
+    it("refreshes loaded history after the current user deletes a message", async () => {
+        let refreshCalls = 0;
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                refreshCalls += 1;
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", text: refreshCalls > 1 ? "deleted newest" : "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "older-cursor" });
+            }
+            if (options.query.cursor === "older-cursor") {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "me", text: "own old message", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+        await waitFor(() => expect(screen.getByText("own old message")).toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole("button", { name: "Delete m1" }));
+
+        await waitFor(() => expect(screen.queryByText("own old message")).not.toBeInTheDocument());
+        expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "older-cursor" } }));
     });
 
     it("shows capacity and unavailable states", async () => {

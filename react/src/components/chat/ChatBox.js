@@ -8,7 +8,7 @@ import styles from "./chat.module.css"
 
 /** @typedef {{ scopeType: "global" | "meet" | "event", scopeId: string }} ChatScope */
 
-const mapChatMessage = (message) => ({
+const mapMessage = (message) => ({
     id: message.id,
     uid: message.author_user_id,
     name: message.display_name,
@@ -16,19 +16,15 @@ const mapChatMessage = (message) => ({
     createdAt: message.created_at,
 });
 
-const mergeMessagesById = (existingMessages, incomingMessages) => {
-    const merged = new Map();
-    existingMessages.forEach((message) => {
-        if (message?.id) merged.set(message.id, message);
-    });
-    incomingMessages.forEach((message) => {
-        if (message?.id) merged.set(message.id, message);
-    });
-    return Array.from(merged.values()).sort((left, right) => {
-        const leftCreated = typeof left.createdAt === "string" ? left.createdAt : "";
-        const rightCreated = typeof right.createdAt === "string" ? right.createdAt : "";
-        const createdComparison = leftCreated.localeCompare(rightCreated);
-        return createdComparison !== 0 ? createdComparison : left.id.localeCompare(right.id);
+const reconcileMessages = (existingMessages, incomingMessages) => {
+    const byId = new Map();
+    existingMessages.forEach((message) => byId.set(message.id, message));
+    incomingMessages.forEach((message) => byId.set(message.id, message));
+    return [...byId.values()].sort((left, right) => {
+        const leftTime = typeof left.createdAt === "string" ? left.createdAt : "";
+        const rightTime = typeof right.createdAt === "string" ? right.createdAt : "";
+        if (leftTime !== rightTime) return leftTime.localeCompare(rightTime);
+        return left.id.localeCompare(right.id);
     });
 };
 
@@ -37,26 +33,109 @@ const ChatBox = ({ scope }) => {
     const [messages, setMessages] = useState([]);
     const [viewState, setViewState] = useState("loading");
     const [statusMessage, setStatusMessage] = useState("");
+    const [historyStatus, setHistoryStatus] = useState("idle");
+    const [historyError, setHistoryError] = useState("");
     const users = useUsers();
     const canChat = useRole("canChat");
     const scroll = useRef();
     const successfullyDeletedIds = useRef(new Map());
     const hasSnapshot = useRef(false);
-    const reconciledOlder = useRef([]);
-    const unreconciledOlder = useRef([]);
     const newestMessages = useRef([]);
-    const olderCursor = useRef(null);
-    const snapshotSignature = useRef("");
-    const backfillActive = useRef(false);
-    const backfillHistoryRef = useRef(null);
-    const [hasUnreconciledRange, setHasUnreconciledRange] = useState(false);
-    const [historyLoading, setHistoryLoading] = useState(false);
+    const historyMessages = useRef([]);
+    const nextHistoryCursor = useRef(null);
+    const historyPageCount = useRef(0);
+    const loadedHistoryCursors = useRef([]);
 
     const scopeType = scope?.scopeType ?? "global";
     const scopeId = scope?.scopeId ?? "main";
     const publicScopeType = scopeType === "event" || scopeType === "meet" ? "meet" : "global";
     const publicScopeId = publicScopeType === "meet" ? scopeId : "main";
     const scopeKey = `${publicScopeType}:${publicScopeId}`;
+
+    const refreshLoadedHistory = async () => {
+        const pagesToRefresh = historyPageCount.current;
+        if (pagesToRefresh === 0) return;
+
+        setHistoryStatus("loading");
+        setHistoryError("");
+        let cursor = null;
+        let refreshedHistory = [];
+        const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+
+        try {
+            const cursorsToRefresh = [null, ...loadedHistoryCursors.current];
+            for (const requestedCursor of cursorsToRefresh) {
+                const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                    method: "GET",
+                    query: requestedCursor ? { cursor: requestedCursor } : null,
+                });
+                if (page?.scope_type !== publicScopeType || page?.scope_id !== publicScopeId) {
+                    throw new Error("The chat response was not for the requested scope.");
+                }
+                if (!Array.isArray(page.messages)) {
+                    throw new Error("Last Orders returned an invalid chat page.");
+                }
+                const mappedPage = page.messages
+                    .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                    .map(mapMessage);
+                refreshedHistory = reconcileMessages(refreshedHistory, mappedPage);
+                cursor = typeof page.next_cursor === "string" && page.next_cursor.length > 0 ? page.next_cursor : null;
+                if (!requestedCursor && !cursor) break;
+            }
+            historyMessages.current = refreshedHistory;
+            nextHistoryCursor.current = cursor;
+            setHistoryStatus(cursor ? "idle" : "exhausted");
+            setHistoryError("");
+            setMessages(reconcileMessages(refreshedHistory, newestMessages.current).filter((message) => !deletedIds.has(message.id)));
+        } catch (error) {
+            setHistoryStatus("failed");
+            setHistoryError(error?.message || "Unable to load older messages.");
+        }
+    };
+
+    const loadOlderMessages = async () => {
+        if (historyStatus === "loading" || historyStatus === "exhausted") return;
+        const cursor = nextHistoryCursor.current;
+        if (!cursor) {
+            setHistoryStatus("exhausted");
+            return;
+        }
+
+        setHistoryStatus("loading");
+        setHistoryError("");
+        try {
+            const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                method: "GET",
+                query: { cursor },
+            });
+            if (page?.scope_type !== publicScopeType || page?.scope_id !== publicScopeId) {
+                throw new Error("The chat response was not for the requested scope.");
+            }
+            if (!Array.isArray(page.messages)) {
+                throw new Error("Last Orders returned an invalid chat page.");
+            }
+
+            const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+            const olderMessages = page.messages
+                .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                .map(mapMessage);
+            historyMessages.current = reconcileMessages(historyMessages.current, olderMessages)
+                .filter((message) => !deletedIds.has(message.id));
+            if (typeof cursor === "string" && cursor.length > 0) {
+                loadedHistoryCursors.current = [...new Set([...loadedHistoryCursors.current, cursor])];
+            }
+            nextHistoryCursor.current = typeof page.next_cursor === "string" && page.next_cursor.length > 0
+                ? page.next_cursor
+                : null;
+            historyPageCount.current += 1;
+            setHistoryStatus(nextHistoryCursor.current ? "idle" : "exhausted");
+            setMessages(reconcileMessages(historyMessages.current, newestMessages.current)
+                .filter((message) => !deletedIds.has(message.id)));
+        } catch (error) {
+            setHistoryStatus("failed");
+            setHistoryError(error?.message || "Unable to load older messages.");
+        }
+    };
 
     useEffect(() => {
         if (!canChat) {
@@ -78,95 +157,7 @@ const ChatBox = ({ scope }) => {
         let active = true;
         let streamCursor = null;
         let reconnecting = false;
-
-        const applyHistoryPage = (page) => {
-            if (!active || page?.scope_type !== publicScopeType || page?.scope_id !== publicScopeId || !Array.isArray(page.messages)) {
-                return null;
-            }
-            const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
-            const pageMessages = page.messages
-                .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
-                .map(mapChatMessage);
-            return { pageMessages, nextCursor: typeof page.next_cursor === "string" ? page.next_cursor : null };
-        };
-
-        const replaceVisibleMessages = (newest, reconciled, unreconciled) => {
-            reconciledOlder.current = reconciled;
-            unreconciledOlder.current = unreconciled;
-            setHasUnreconciledRange(unreconciled.length > 0);
-            const visible = mergeMessagesById(reconciled, newest);
-            setMessages(visible);
-            if (visible.length === 0) {
-                setViewState("empty");
-            } else {
-                setViewState("ready");
-            }
-        };
-
-        const backfillHistory = async (automatic = true) => {
-            if (!active || backfillActive.current) return;
-            backfillActive.current = true;
-            setHistoryLoading(true);
-            try {
-                let cursor = olderCursor.current;
-                let newestForView = newestMessages.current;
-
-                if (automatic) {
-                    const newestPage = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
-                        method: "GET",
-                        signal: controller.signal,
-                    });
-                    if (!active) return;
-                    const newestResult = applyHistoryPage(newestPage);
-                    if (!newestResult) {
-                        setViewState("unavailable");
-                        setStatusMessage("The chat response was not for the requested scope.");
-                        return;
-                    }
-                    newestForView = mergeMessagesById(newestResult.pageMessages, newestMessages.current);
-                    newestMessages.current = newestForView;
-                    cursor = newestResult.nextCursor;
-                } else if (!cursor) {
-                    replaceVisibleMessages(newestMessages.current, reconciledOlder.current, []);
-                    return;
-                }
-
-                let reconciled = reconciledOlder.current;
-                let pagesFetched = 0;
-                const pageLimit = automatic ? 5 : 1;
-
-                while (active && cursor && pagesFetched < pageLimit) {
-                    const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages?cursor=${encodeURIComponent(cursor)}`, {
-                        method: "GET",
-                        signal: controller.signal,
-                    });
-                    if (!active) return;
-                    const result = applyHistoryPage(page);
-                    if (!result) {
-                        setViewState("unavailable");
-                        setStatusMessage("The chat response was not for the requested scope.");
-                        return;
-                    }
-                    reconciled = mergeMessagesById(reconciled, result.pageMessages);
-                    cursor = result.nextCursor;
-                    pagesFetched += 1;
-                }
-
-                olderCursor.current = cursor;
-                const remainingRange = cursor
-                    ? [{ id: "unreconciled-range", text: "Older messages remain unreconciled." }]
-                    : [];
-                replaceVisibleMessages(newestForView, reconciled, remainingRange);
-            } catch (error) {
-                if (!active || controller.signal.aborted) return;
-                setViewState(hasSnapshot.current ? "unavailable" : "loading");
-                setStatusMessage(error?.message || "Chat history could not be reconciled.");
-            } finally {
-                backfillActive.current = false;
-                if (active) setHistoryLoading(false);
-            }
-        };
-        backfillHistoryRef.current = backfillHistory;
+        let backfillActive = false;
 
         const applySnapshot = (payload, isStreamSnapshot = false, event = null) => {
             if (!active || payload?.scope_type !== publicScopeType || payload?.scope_id !== publicScopeId) return;
@@ -182,32 +173,103 @@ const ChatBox = ({ scope }) => {
             const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
             const mappedMessages = payload.messages
                 .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
-                .map(mapChatMessage);
-            const previousNewest = newestMessages.current;
-            const previousLoaded = mergeMessagesById(reconciledOlder.current, previousNewest);
-            const previousOldest = previousLoaded.length > 0 ? previousLoaded[0] : null;
-            const nextOldest = mappedMessages.length > 0 ? mappedMessages[0] : null;
-            const signature = mappedMessages.map((message) => message.id).join("|");
-            const repeatedSnapshot = snapshotSignature.current === signature;
-            const boundaryMoved = !repeatedSnapshot && Boolean(previousOldest && nextOldest && previousOldest.id !== nextOldest.id);
+                .map(mapMessage);
 
-            if (!repeatedSnapshot) {
-                reconciledOlder.current = mergeMessagesById(reconciledOlder.current, previousNewest);
+            if (isStreamSnapshot) {
+                const displaced = newestMessages.current.filter((message) => !mappedMessages.some((nextMessage) => nextMessage.id === message.id));
+                historyMessages.current = reconcileMessages(historyMessages.current, displaced)
+                    .filter((message) => !deletedIds.has(message.id));
+                if ((reconnecting || displaced.length > 0) && !backfillActive) {
+                    reconnecting = false;
+                    void recoverHistory();
+                }
+                setHistoryStatus((current) => historyPageCount.current === 0 && !nextHistoryCursor.current
+                    ? (current === "failed" ? current : "idle")
+                    : current);
+            } else {
+                historyMessages.current = historyMessages.current.filter((message) => !deletedIds.has(message.id));
+                nextHistoryCursor.current = typeof payload.next_cursor === "string" && payload.next_cursor.length > 0
+                    ? payload.next_cursor
+                    : null;
+                setHistoryStatus(nextHistoryCursor.current ? "idle" : "exhausted");
             }
+
             newestMessages.current = mappedMessages;
-            snapshotSignature.current = signature;
-            replaceVisibleMessages(mappedMessages, reconciledOlder.current, unreconciledOlder.current);
+            const combinedMessages = reconcileMessages(historyMessages.current, mappedMessages)
+                .filter((message) => !deletedIds.has(message.id));
+            setMessages(combinedMessages);
             hasSnapshot.current = true;
-            setViewState(mappedMessages.length === 0 ? "empty" : "ready");
+            setViewState(combinedMessages.length === 0 ? "empty" : "ready");
             setStatusMessage("");
             if (isStreamSnapshot) {
                 streamCursor = typeof event?.id === "string" && event.id.length > 0
                     ? event.id
                     : payload.cursor;
-                if (reconnecting || boundaryMoved) {
-                    reconnecting = false;
-                    void backfillHistory(true);
+            }
+        };
+
+        const recoverHistory = async (firstPage = null) => {
+            if (!active || backfillActive) return;
+            backfillActive = true;
+            setHistoryStatus("loading");
+            setHistoryError("");
+            try {
+                let newestPage = firstPage;
+                if (!newestPage) {
+                    newestPage = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                        method: "GET",
+                        signal: controller.signal,
+                    });
                 }
+                if (!active) return;
+                if (newestPage?.scope_type !== publicScopeType || newestPage?.scope_id !== publicScopeId || !Array.isArray(newestPage.messages)) {
+                    throw new Error("The chat response was not for the requested scope.");
+                }
+
+                const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+                newestMessages.current = newestPage.messages
+                    .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                    .map(mapMessage);
+                let cursor = typeof newestPage.next_cursor === "string" && newestPage.next_cursor.length > 0
+                    ? newestPage.next_cursor
+                    : null;
+                let reconciled = [];
+                let pagesFetched = 0;
+
+                while (active && cursor && pagesFetched < 5) {
+                    const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
+                        method: "GET",
+                        signal: controller.signal,
+                        query: { cursor },
+                    });
+                    if (!active) return;
+                    if (page?.scope_type !== publicScopeType || page?.scope_id !== publicScopeId || !Array.isArray(page.messages)) {
+                        throw new Error("The chat response was not for the requested scope.");
+                    }
+                    const pageMessages = page.messages
+                        .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
+                        .map(mapMessage);
+                    reconciled = reconcileMessages(reconciled, pageMessages);
+                    cursor = typeof page.next_cursor === "string" && page.next_cursor.length > 0
+                        ? page.next_cursor
+                        : null;
+                    pagesFetched += 1;
+                }
+
+                historyMessages.current = reconciled;
+                nextHistoryCursor.current = cursor;
+                historyPageCount.current = pagesFetched;
+                loadedHistoryCursors.current = [];
+                setHistoryStatus(cursor ? "idle" : "exhausted");
+                setHistoryError("");
+                setMessages(reconcileMessages(reconciled, newestMessages.current).filter((message) => !deletedIds.has(message.id)));
+                reconnecting = false;
+            } catch (error) {
+                if (!active || controller.signal.aborted) return;
+                setHistoryStatus("failed");
+                setHistoryError(error?.message || "Unable to reconcile chat history.");
+            } finally {
+                backfillActive = false;
             }
         };
 
@@ -233,12 +295,21 @@ const ChatBox = ({ scope }) => {
                         streamController = null;
                         connection.abort();
                         streamCursor = null;
-                        reconnecting = true;
                         hasSnapshot.current = false;
                         setMessages([]);
+                        newestMessages.current = [];
+                        historyMessages.current = [];
+                        nextHistoryCursor.current = null;
+                        historyPageCount.current = 0;
+                        loadedHistoryCursors.current = [];
+                        setHistoryStatus("idle");
+                        setHistoryError("");
                         setViewState("loading");
                         setStatusMessage("Chat changed. Reconnecting...");
-                        queueMicrotask(() => {
+                        reconnecting = true;
+                        queueMicrotask(async () => {
+                            if (!active) return;
+                            await recoverHistory();
                             if (active) startStream();
                         });
                         return;
@@ -264,6 +335,7 @@ const ChatBox = ({ scope }) => {
                         throw error;
                     }
                     reconnecting = true;
+                    void recoverHistory();
                     if (code === "chat_capacity_exhausted") {
                         setViewState("capacity");
                         setStatusMessage("Chat is temporarily at capacity. Reconnecting automatically.");
@@ -297,15 +369,14 @@ const ChatBox = ({ scope }) => {
         };
 
         hasSnapshot.current = false;
-        reconciledOlder.current = [];
-        unreconciledOlder.current = [];
-        newestMessages.current = [];
-        olderCursor.current = null;
-        snapshotSignature.current = "";
-        backfillActive.current = false;
-        setHasUnreconciledRange(false);
-        setHistoryLoading(false);
         setMessages([]);
+        newestMessages.current = [];
+        historyMessages.current = [];
+        nextHistoryCursor.current = null;
+        historyPageCount.current = 0;
+        loadedHistoryCursors.current = [];
+        setHistoryStatus("idle");
+        setHistoryError("");
         setViewState("loading");
         setStatusMessage("");
 
@@ -320,10 +391,6 @@ const ChatBox = ({ scope }) => {
                 return;
             }
             applySnapshot({ ...page, cursor: null });
-            if (typeof page.next_cursor === "string" && page.next_cursor.length > 0) {
-                olderCursor.current = page.next_cursor;
-                void backfillHistory(true);
-            }
             startStream();
         }).catch((error) => {
             if (!active || controller.signal.aborted) return;
@@ -359,21 +426,8 @@ const ChatBox = ({ scope }) => {
             {(viewState === "loading" || viewState === "capacity") && (
                 <div role="status" className="text-body-secondary">{statusMessage || "Loading chat..."}</div>
             )}
-            {viewState === "empty" && !hasUnreconciledRange && (
+            {viewState === "empty" && (
                 <div role="status" className="text-body-secondary">No messages yet.</div>
-            )}
-            {hasUnreconciledRange && (
-                <div role="status" className="text-warning border-top border-bottom py-2 my-2">
-                    Older messages remain unreconciled. Load more to join this range.
-                    <button
-                        type="button"
-                        className="btn btn-sm btn-outline-secondary ms-2"
-                        disabled={historyLoading}
-                        onClick={() => void backfillHistoryRef.current?.(false)}
-                    >
-                        {historyLoading ? "Loading older messages..." : "Load older messages"}
-                    </button>
-                </div>
             )}
             {(viewState === "permission" || viewState === "unavailable") && (
                 <div role="alert" className="text-danger">{statusMessage}</div>
@@ -390,19 +444,32 @@ const ChatBox = ({ scope }) => {
                                 const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
                                 deletedIds.add(messageId);
                                 successfullyDeletedIds.current.set(scopeKey, deletedIds);
-                                newestMessages.current = newestMessages.current.filter((message) => message.id !== messageId);
-                                reconciledOlder.current = reconciledOlder.current.filter((message) => message.id !== messageId);
-                                unreconciledOlder.current = unreconciledOlder.current.filter((message) => message.id !== messageId);
                                 setMessages((currentMessages) => {
-                                    const remainingMessages = currentMessages.filter((currentMessage) => currentMessage.id !== messageId);
-                                    if (remainingMessages.length === 0 && unreconciledOlder.current.length === 0) {
-                                        setViewState("empty");
-                                    }
-                                    return remainingMessages;
+                                    const remaining = currentMessages.filter((currentMessage) => currentMessage.id !== messageId);
+                                    if (remaining.length === 0) setViewState("empty");
+                                    return remaining;
                                 });
+                                newestMessages.current = newestMessages.current.filter((message) => message.id !== messageId);
+                                historyMessages.current = historyMessages.current.filter((message) => message.id !== messageId);
+                                void refreshLoadedHistory();
                             }}
                         />
                     ))}
+                </div>
+            )}
+            {viewState !== "loading" && viewState !== "permission" && viewState !== "unavailable" && viewState !== "capacity" && (
+                <div className="mt-2 text-center">
+                    {historyStatus === "loading" && <div role="status" className="text-body-secondary">Loading older messages...</div>}
+                    {historyStatus === "idle" && (
+                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadOlderMessages}>Load older messages</button>
+                    )}
+                    {historyStatus === "failed" && (
+                        <div>
+                            <div role="alert" className="text-danger">{historyError || "Unable to load older messages."}</div>
+                            <button type="button" className="btn btn-sm btn-outline-secondary mt-1" onClick={loadOlderMessages}>Retry</button>
+                        </div>
+                    )}
+                    {historyStatus === "exhausted" && <div role="status" className="text-body-secondary">No older messages.</div>}
                 </div>
             )}
             <span ref={scroll}></span>
