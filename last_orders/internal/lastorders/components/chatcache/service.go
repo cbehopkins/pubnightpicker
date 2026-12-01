@@ -30,6 +30,7 @@ type Service struct {
 	entries map[string]*entry
 	streamCount int
 	closed bool
+	capacityApproachLogged map[string]bool
 }
 
 type entry struct {
@@ -56,7 +57,7 @@ func NewService(store *Store, source Source, hub *sse.Hub, logger *slog.Logger, 
 	if source == nil { return nil, fmt.Errorf("chat source is required") }
 	if logger == nil { logger = slog.Default() }
 	if now == nil { now = time.Now }
-	return &Service{store: store, source: source, logger: logger, now: now, hub: hub, entries: make(map[string]*entry)}, nil
+	return &Service{store: store, source: source, logger: logger, now: now, hub: hub, entries: make(map[string]*entry), capacityApproachLogged: make(map[string]bool)}, nil
 }
 
 func (s *Service) Ready() <-chan struct{} {
@@ -124,6 +125,7 @@ func (s *Service) admit(scopeType, scopeID string) (*entry, error) {
 	watchCtx, cancel := context.WithCancel(context.Background())
 	current := &entry{key:key, scopeType:scopeType, scopeID:scopeID, owner:owner, validUntil:validUntil, lastActive:s.now(), ctx:watchCtx, cancel:cancel, changed:make(chan struct{}), lifecycle:sourcewatch.NewLifecycle()}
 	s.entries[key] = current
+	s.logCapacityApproach("scope", ScopeLimit, len(s.entries))
 	go s.observe(current)
 	return current, nil
 }
@@ -206,10 +208,32 @@ func (s *Service) AcceptStream(ctx context.Context, scopeType, scopeID string) e
 	key := chatKey(scopeType, scopeID); current := s.entries[key]
 	if current == nil || current.retired { s.mu.Unlock(); return ErrUnavailable }
 	s.streamCount++; current.streams++; validUntil:=s.now().Add(entryLifetime); current.validUntil=validUntil; current.lastActive=s.now(); owner:=current.owner
+	s.logCapacityApproach("stream", StreamLimit, s.streamCount)
 	s.mu.Unlock()
 	if err:=s.store.Renew(context.Background(),scopeType,scopeID,owner,validUntil); err!=nil { s.mu.Lock(); s.streamCount--; current.streams--; s.mu.Unlock(); return err }
 	go func(){ <-ctx.Done(); s.ReleaseStream(scopeType,scopeID,owner) }()
 	return nil
+}
+
+func (s *Service) logCapacityApproach(resource string, limit, count int) {
+	if s == nil || s.logger == nil || count < (limit*80/100) {
+		return
+	}
+	threshold := (limit * 90) / 100
+	if count >= threshold {
+		threshold = (limit * 90) / 100
+	} else {
+		threshold = (limit * 80) / 100
+	}
+	key := fmt.Sprintf("%s:%d", resource, threshold)
+	if s.capacityApproachLogged == nil {
+		s.capacityApproachLogged = make(map[string]bool)
+	}
+	if s.capacityApproachLogged[key] {
+		return
+	}
+	s.capacityApproachLogged[key] = true
+	s.logger.Warn("chat capacity approaching", "resource", resource, "limit", limit, "current_count", count)
 }
 
 func (s *Service) ReleaseStream(scopeType, scopeID, owner string) {

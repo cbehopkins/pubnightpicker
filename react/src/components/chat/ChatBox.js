@@ -63,7 +63,7 @@ const ChatBox = ({ scope }) => {
         const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
 
         try {
-            const cursorsToRefresh = [null, ...loadedHistoryCursors.current];
+            const cursorsToRefresh = [null, ...loadedHistoryCursors.current].slice(0, 5);
             for (const requestedCursor of cursorsToRefresh) {
                 const page = await requestLastOrders(`/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(publicScopeId)}/messages`, {
                     method: "GET",
@@ -82,9 +82,12 @@ const ChatBox = ({ scope }) => {
                 cursor = typeof page.next_cursor === "string" && page.next_cursor.length > 0 ? page.next_cursor : null;
                 if (!requestedCursor && !cursor) break;
             }
+            const hasExcessPages = [null, ...loadedHistoryCursors.current].length > cursorsToRefresh.length;
             historyMessages.current = refreshedHistory;
             nextHistoryCursor.current = cursor;
-            setHistoryStatus(cursor ? "idle" : "exhausted");
+            loadedHistoryCursors.current = cursorsToRefresh.filter((requestedCursor) => requestedCursor !== null);
+            historyPageCount.current = cursorsToRefresh.length;
+            setHistoryStatus(cursor ? (hasExcessPages ? "unreconciled" : "idle") : "exhausted");
             setHistoryError("");
             setMessages(reconcileMessages(refreshedHistory, newestMessages.current).filter((message) => !deletedIds.has(message.id)));
         } catch (error) {
@@ -250,6 +253,9 @@ const ChatBox = ({ scope }) => {
                         .filter((message) => message && typeof message.id === "string" && !deletedIds.has(message.id))
                         .map(mapMessage);
                     reconciled = reconcileMessages(reconciled, pageMessages);
+                    if (typeof cursor === "string" && cursor.length > 0) {
+                        loadedHistoryCursors.current = [...new Set([...loadedHistoryCursors.current, cursor])];
+                    }
                     cursor = typeof page.next_cursor === "string" && page.next_cursor.length > 0
                         ? page.next_cursor
                         : null;
@@ -259,7 +265,6 @@ const ChatBox = ({ scope }) => {
                 historyMessages.current = reconciled;
                 nextHistoryCursor.current = cursor;
                 historyPageCount.current = pagesFetched;
-                loadedHistoryCursors.current = [];
                 setHistoryStatus(cursor ? "unreconciled" : "exhausted");
                 setHistoryError("");
                 const recoveredMessages = reconcileMessages(reconciled, newestMessages.current).filter((message) => !deletedIds.has(message.id));
