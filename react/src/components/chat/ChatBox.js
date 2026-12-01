@@ -14,20 +14,28 @@ import useUsers from "../../hooks/useUsers";
 import styles from "./chat.module.css"
 
 
-/** @typedef {{ scopeType: "global" | "event", scopeId: string }} ChatScope */
+/** @typedef {{ scopeType: "global" | "meet" | "event", scopeId: string }} ChatScope */
 
 /** @param {{ scope?: ChatScope }} props */
 const ChatBox = ({ scope }) => {
     const [messages, setMessages] = useState([]);
     const users = useUsers();
     const scroll = useRef();
+    const successfullyDeletedIds = useRef(new Map());
 
     const scopeType = scope?.scopeType ?? "global";
     const scopeId = scope?.scopeId ?? "main";
+    const publicScopeType = scopeType === "event" || scopeType === "meet" ? "meet" : "global";
+    const publicScopeId = publicScopeType === "meet" ? scopeId : "main";
+    const scopeKey = `${publicScopeType}:${publicScopeId}`;
+
+    useEffect(() => {
+        setMessages([]);
+    }, [scopeType, scopeId]);
 
     useEffect(() => {
         let q;
-        if (scopeType === "event") {
+        if (scopeType === "event" || scopeType === "meet") {
             q = query(
                 collection(db, "messages"),
                 where("scopeType", "==", "event"),
@@ -53,16 +61,28 @@ const ChatBox = ({ scope }) => {
             const sortedMessages = fetchedMessages.sort(
                 (a, b) => a.createdAt - b.createdAt
             );
-            setMessages(sortedMessages);
+            const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+            setMessages(sortedMessages.filter((message) => !deletedIds.has(message.id)));
         });
         return unsubscribe;
-    }, [scopeType, scopeId]);
+    }, [scopeType, scopeId, scopeKey]);
 
     return (<div className={styles.chatBox}>
         <div className={styles.messagesWrapper}>
             <div >
                 {messages?.map((message) => (
-                    <Message key={message.id} message={message} users={users} />
+                    <Message
+                        key={message.id}
+                        message={message}
+                        users={users}
+                        scope={scope ?? { scopeType: "global", scopeId: "main" }}
+                        onDeleted={(messageId) => {
+                            const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();
+                            deletedIds.add(messageId);
+                            successfullyDeletedIds.current.set(scopeKey, deletedIds);
+                            setMessages((currentMessages) => currentMessages.filter((message) => message.id !== messageId));
+                        }}
+                    />
                 ))}
             </div>
             {/* when a new message enters the chat, the screen scrolls down to the scroll div */}
