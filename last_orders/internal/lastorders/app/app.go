@@ -77,9 +77,9 @@ import (
 	admindeletesvc "last_orders/internal/lastorders/services/admindelete"
 	"last_orders/internal/lastorders/services/attendancecleanup"
 	autocompletesvc "last_orders/internal/lastorders/services/autocomplete"
-	"last_orders/internal/lastorders/services/messagecleanup"
 	logsvc "last_orders/internal/lastorders/services/log"
 	meetwritesvc "last_orders/internal/lastorders/services/meetwrite"
+	"last_orders/internal/lastorders/services/messagecleanup"
 	"last_orders/internal/lastorders/services/votecleanup"
 	"last_orders/internal/lastorders/truths"
 
@@ -1367,7 +1367,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
-		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: application.chatCacheService, StreamAdmissions: application.chatCacheService, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
+		chatHistory, err := chatendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: application.chatCacheService, OlderReader: chatHistory, StreamAdmissions: application.chatCacheService, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
 
 		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
 		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)

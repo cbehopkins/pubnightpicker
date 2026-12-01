@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"last_orders/internal/lastorders/components/chatcache"
@@ -14,7 +15,17 @@ import (
 	"last_orders/internal/lastorders/components/sse"
 )
 
-const fallbackDisplayName = "Name not set"
+const (
+	fallbackDisplayName      = "Name not set"
+	chatPageCursorStream     = "chat-page-v1"
+	chatPageCursorGeneration = "page-v1"
+	chatOlderPageLimit       = 50
+)
+
+type chatPagePosition struct {
+	Timestamp time.Time `json:"timestamp"`
+	MessageID string    `json:"message_id"`
+}
 
 var (
 	ErrMessageNotFound = errors.New("message not found")
@@ -61,18 +72,23 @@ type PageReader interface {
 	Newest(context.Context, string, string) ([]Message, string, int64, error)
 }
 
+type OlderReader interface {
+	Older(context.Context, string, string, time.Time, string) ([]Message, bool, error)
+}
+
 type StreamAdmissions interface {
 	AcceptStream(context.Context, string, string) error
 }
 
 type Endpoint struct {
-	Auth       firebaseauth.Verifier
-	Authorizer any
-	Profiles   Profiles
-	Meets      Meets
-	Writer     Writer
-	Store      Store
+	Auth             firebaseauth.Verifier
+	Authorizer       any
+	Profiles         Profiles
+	Meets            Meets
+	Writer           Writer
+	Store            Store
 	PageReader       PageReader
+	OlderReader      OlderReader
 	StreamAdmissions StreamAdmissions
 	Cursors          *sse.CursorCodec
 	Hub              *sse.Hub
@@ -136,6 +152,7 @@ func currentChatUID(ctx context.Context) string {
 }
 
 func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	principal, ok := firebaseauth.FromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
@@ -166,20 +183,73 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.URL.Query().Get("cursor") != "" {
-		writeError(w, http.StatusBadRequest, "invalid_cursor", "Older chat pages are not available for this scope.")
-		return
-	}
-	messages, _, sequence, err := e.PageReader.Newest(r.Context(), storedType, scopeID)
-	if err != nil {
-		writeChatUnavailable(w, err)
-		return
+	cursorValues, cursorSupplied := r.URL.Query()["cursor"]
+	var messages []Message
+	var nextCursor *string
+	if cursorSupplied {
+		if len(cursorValues) != 1 || cursorValues[0] == "" {
+			writeError(w, http.StatusBadRequest, "invalid_cursor", "The chat pagination cursor is invalid.")
+			return
+		}
+		position, err := e.decodeChatPageCursor(cursorValues[0], publicType, scopeID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_cursor", "The chat pagination cursor is invalid.")
+			return
+		}
+		if e.OlderReader == nil {
+			writeChatUnavailable(w, chatcache.ErrUnavailable)
+			return
+		}
+		var hasOlder bool
+		messages, hasOlder, err = e.OlderReader.Older(r.Context(), storedType, scopeID, position.Timestamp, position.MessageID)
+		if err != nil {
+			writeChatUnavailable(w, err)
+			return
+		}
+		if hasOlder && len(messages) > 0 {
+			boundary := chatPagePosition{Timestamp: messages[0].CreatedAt, MessageID: messages[0].ID}
+			if token, encodeErr := e.encodeChatPageCursor(boundary, publicType, scopeID); encodeErr == nil {
+				nextCursor = &token
+			} else {
+				writeChatUnavailable(w, encodeErr)
+				return
+			}
+		}
+	} else {
+		messages, _, _, err := e.PageReader.Newest(r.Context(), storedType, scopeID)
+		if err != nil {
+			writeChatUnavailable(w, err)
+			return
+		}
+		if messages == nil {
+			messages = make([]Message, 0)
+		}
+		if len(messages) > 0 && e.OlderReader != nil {
+			oldest := messages[0]
+			if oldest.CreatedAt.IsZero() || oldest.ID == "" {
+				// The newest projection has no usable history boundary.
+			} else {
+				_, hasOlder, err := e.OlderReader.Older(r.Context(), storedType, scopeID, oldest.CreatedAt, oldest.ID)
+				if err != nil {
+					writeChatUnavailable(w, err)
+					return
+				}
+				if hasOlder {
+					boundary := chatPagePosition{Timestamp: oldest.CreatedAt, MessageID: oldest.ID}
+					if token, encodeErr := e.encodeChatPageCursor(boundary, publicType, scopeID); encodeErr == nil {
+						nextCursor = &token
+					} else {
+						writeChatUnavailable(w, encodeErr)
+						return
+					}
+				}
+			}
+		}
 	}
 	if messages == nil {
 		messages = make([]Message, 0)
 	}
-	_ = sequence
-	response := chatMessagePageResponse{ScopeType: publicType, ScopeID: scopeID, Messages: messages, NextCursor: nil}
+	response := chatMessagePageResponse{ScopeType: publicType, ScopeID: scopeID, Messages: messages, NextCursor: nextCursor}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -196,7 +266,7 @@ func (e *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
 	handler := &sse.Handler{
 		Hub: e.Hub, Ready: e.Ready, ViewKey: viewKey,
 		AuthorizationScope: "chat:" + publicType + ":" + scopeID,
-		UID: currentChatUID(r.Context()), EventName: "chat_messages",
+		UID:                currentChatUID(r.Context()), EventName: "chat_messages",
 		SnapshotFailureStatus: http.StatusServiceUnavailable,
 		Authorize: func(ctx context.Context) (bool, int) {
 			principal, principalOK := firebaseauth.FromContext(ctx)
@@ -274,6 +344,47 @@ func writeChatUnavailable(w http.ResponseWriter, err error) {
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "chat_unavailable", "Chat is temporarily unavailable.")
+}
+
+func (e *Endpoint) encodeChatPageCursor(position chatPagePosition, publicType, scopeID string) (string, error) {
+	if e.Cursors == nil {
+		return "", sse.ErrInvalidCursor
+	}
+	encodedPosition, err := json.Marshal(position)
+	if err != nil {
+		return "", err
+	}
+	return e.Cursors.Encode(sse.CursorClaims{
+		Stream:     chatPageCursorStream,
+		Resource:   publicType + ":" + scopeID,
+		Generation: chatPageCursorGeneration,
+		Sequence:   0,
+		Position:   string(encodedPosition),
+	})
+}
+
+func (e *Endpoint) decodeChatPageCursor(token, publicType, scopeID string) (chatPagePosition, error) {
+	if e.Cursors == nil {
+		return chatPagePosition{}, sse.ErrInvalidCursor
+	}
+	claims, err := e.Cursors.Decode(token)
+	if err != nil || claims.Stream != chatPageCursorStream || claims.Resource != publicType+":"+scopeID || claims.Generation != chatPageCursorGeneration || claims.Sequence != 0 || claims.Position == "" {
+		return chatPagePosition{}, sse.ErrInvalidCursor
+	}
+	decoder := json.NewDecoder(strings.NewReader(claims.Position))
+	decoder.DisallowUnknownFields()
+	var position chatPagePosition
+	if err := decoder.Decode(&position); err != nil {
+		return chatPagePosition{}, sse.ErrInvalidCursor
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return chatPagePosition{}, sse.ErrInvalidCursor
+	}
+	if position.MessageID == "" || position.Timestamp.IsZero() {
+		return chatPagePosition{}, sse.ErrInvalidCursor
+	}
+	return position, nil
 }
 
 func publicChatScope(publicType, scopeID string) (string, string, string, bool) {
