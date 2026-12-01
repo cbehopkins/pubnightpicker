@@ -30,6 +30,18 @@ describe("permissions helpers", () => {
         ).toBe(false);
     });
 
+    it("inherits all application permissions for a global administrator", () => {
+        expect(
+            hasPermissionInRoles({ admin: true }, "canChat", "any-admin"),
+        ).toBe(true);
+        expect(
+            hasPermissionInRoles({ admin: { "admin-1": true } }, "canChat", "admin-1"),
+        ).toBe(true);
+        expect(
+            hasPermissionInRoles({ admin: { "admin-1": true } }, "canDeleteAnyMessage", "admin-1"),
+        ).toBe(true);
+    });
+
     it("formats permission errors into a clean user-facing message", () => {
         const error = new PermissionError("canManagePubs", "deleting a pub");
         expect(getUserFacingErrorMessage(error)).toBe(

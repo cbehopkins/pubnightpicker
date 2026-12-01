@@ -36,7 +36,7 @@ export default function ChatPage() {
         if (!meetId) {
             return undefined;
         }
-        return { scopeType: /** @type {"event"} */ ("event"), scopeId: meetId };
+        return { scopeType: /** @type {"meet"} */ ("meet"), scopeId: meetId };
     }, [meetId]);
 
     useEffect(() => {
