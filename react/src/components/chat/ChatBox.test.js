@@ -21,7 +21,7 @@ vi.mock("../../hooks/useRole", () => ({ default: () => canChat.value }));
 vi.mock("./SendMessage", () => ({ default: () => null }));
 vi.mock("./Message", () => ({ default: ({ message }) => <div>{message.text}</div> }));
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ChatBox from "./ChatBox";
 
 beforeEach(() => {
@@ -158,6 +158,87 @@ describe("ChatBox — live API snapshots", () => {
 
         await waitFor(() => expect(streamOptions.length).toBe(2));
         expect(screen.queryByText("hello")).not.toBeInTheDocument();
+    });
+
+    it("reconciles more than 50 arrivals without duplicates", async () => {
+        const original = [{ id: "old", author_user_id: "u1", display_name: "Ann", text: "old", created_at: "2026-12-01T09:00:00Z" }];
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: original, next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        const arrivals = Array.from({ length: 51 }, (_, index) => ({
+            id: `m${index}`,
+            author_user_id: "u2",
+            display_name: "Bob",
+            text: `arrival-${index}`,
+            created_at: `2026-12-01T${String(10 + Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00Z`,
+        }));
+        act(() => {
+            streamOptions[0].options.onmessage({
+                event: "chat_messages",
+                id: "cursor-51",
+                data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [...original, ...arrivals], next_cursor: null, cursor: "cursor-51" }),
+            });
+        });
+
+        await waitFor(() => expect(screen.getByText("arrival-50")).toBeInTheDocument());
+        expect(screen.getAllByText(/arrival-/)).toHaveLength(51);
+        expect(screen.queryAllByText("old")).toHaveLength(1);
+    });
+
+    it("backs off after five missing pages and keeps a visible unreconciled range", async () => {
+        requestMock.mockImplementation((path) => {
+            if (!path.includes("cursor=")) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "newest", author_user_id: "u1", display_name: "Ann", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "page-1" });
+            }
+            const pageNumber = Number(new URL(`http://local${path}`).searchParams.get("cursor").replace("page-", ""));
+            return Promise.resolve({
+                scope_type: "global",
+                scope_id: "main",
+                messages: [{ id: `old-${pageNumber}`, author_user_id: "u1", display_name: "Ann", text: `old-${pageNumber}`, created_at: `2026-12-01T11:${String(pageNumber).padStart(2, "0")}:00Z` }],
+                next_cursor: pageNumber < 6 ? `page-${pageNumber + 1}` : null,
+            });
+        });
+        render(<ChatBox />);
+
+        await waitFor(() => expect(screen.getByText("Older messages remain unreconciled. Load more to join this range.")).toBeInTheDocument(), { timeout: 2000 });
+        expect(screen.getByRole("button", { name: "Load older messages" })).toBeInTheDocument();
+        expect(requestMock.mock.calls.filter(([path]) => path.includes("cursor=")).length).toBe(5);
+
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+        await waitFor(() => expect(requestMock.mock.calls.filter(([path]) => path.includes("cursor=")).length).toBe(6));
+    });
+
+    it("refreshes history after reconnect when replacement snapshots move the boundary", async () => {
+        requestMock
+            .mockResolvedValueOnce({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "oldest", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null })
+            .mockResolvedValueOnce({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", display_name: "Bob", text: "refreshed", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            expect(streamOptions[0].options.onerror({ code: "chat_unavailable", message: "Unavailable" })).toBe(5000);
+            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-2", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", display_name: "Bob", text: "refreshed", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null, cursor: "cursor-2" }) });
+        });
+
+        await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(2));
+        expect(screen.getByText("refreshed")).toBeInTheDocument();
+    });
+
+    it("refreshes history on reconnect and ignores repeated live snapshots", async () => {
+        const newest = [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "one", created_at: "2026-12-01T10:00:00Z" }];
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-1", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null, cursor: "cursor-1" }) });
+            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-1", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: newest, next_cursor: null, cursor: "cursor-1" }) });
+            expect(streamOptions[0].options.onerror({ code: "chat_unavailable", message: "Unavailable" })).toBe(5000);
+        });
+
+        await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
+        expect(screen.getByText("one")).toBeInTheDocument();
     });
 
     it("shows capacity and unavailable states", async () => {
