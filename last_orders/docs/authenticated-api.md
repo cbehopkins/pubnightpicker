@@ -103,6 +103,16 @@ accept a target UID. A failure may follow partial changes, and retrying is safe.
 The scan is not atomic across documents and does not prevent later writes.
 Admin deletion performs the same cleanup in its queued backend worker.
 
+## Account Message Cleanup
+
+`POST /api/account/messages/cleanup` synchronously anonymises chat messages
+attributed to the verified caller. It does not require `canChat`, accept a target
+UID or grant direct message-collection access. The response is
+`{"updatedDocuments": <count>}` with `Cache-Control: no-store`. A failed scan
+can follow partial changes; retries are idempotent and do not claim an incomplete
+scan succeeded. The operation is compatible with administrator account deletion,
+which applies the same anonymised message fields.
+
 ## Venue and Any-Venue Attendance Responses
 
 Authenticated attendance snapshots and live updates use Last Orders:

@@ -76,6 +76,7 @@ import (
 	admindeletesvc "last_orders/internal/lastorders/services/admindelete"
 	"last_orders/internal/lastorders/services/attendancecleanup"
 	autocompletesvc "last_orders/internal/lastorders/services/autocomplete"
+	"last_orders/internal/lastorders/services/messagecleanup"
 	logsvc "last_orders/internal/lastorders/services/log"
 	meetwritesvc "last_orders/internal/lastorders/services/meetwrite"
 	"last_orders/internal/lastorders/services/votecleanup"
@@ -1332,7 +1333,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
-		(&accountcleanupendpoint.Endpoint{Cleaner: voteCleaner, AttendanceCleaner: attendanceCleaner, Auth: cfg.AuthVerifier}).Register(apiMux)
+		messageCleaner, err := messagecleanup.NewFirestoreCleaner(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&accountcleanupendpoint.Endpoint{Cleaner: voteCleaner, AttendanceCleaner: attendanceCleaner, MessageCleaner: messageCleaner, Auth: cfg.AuthVerifier}).Register(apiMux)
 	}
 	key := cfg.CursorSigningKey
 	if len(key) == 0 {
