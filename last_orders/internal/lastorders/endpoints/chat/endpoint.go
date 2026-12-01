@@ -7,10 +7,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
+	"last_orders/internal/lastorders/components/chatcache"
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/components/sse"
 )
 
 const fallbackDisplayName = "Name not set"
@@ -28,13 +29,7 @@ type CreateInput struct {
 	ScopeID      string
 }
 
-type Message struct {
-	ID           string    `json:"id"`
-	AuthorUserID string    `json:"author_user_id"`
-	Text         string    `json:"text"`
-	DisplayName  string    `json:"display_name"`
-	CreatedAt    time.Time `json:"created_at"`
-}
+type Message = chatcache.Message
 
 type PostAuthorizer interface {
 	CanPost(context.Context, string) (bool, error)
@@ -62,6 +57,14 @@ type Store interface {
 	MeetExists(context.Context, string) (bool, error)
 }
 
+type PageReader interface {
+	Newest(context.Context, string, string) ([]Message, string, int64, error)
+}
+
+type StreamAdmissions interface {
+	AcceptStream(context.Context, string, string) error
+}
+
 type Endpoint struct {
 	Auth       firebaseauth.Verifier
 	Authorizer any
@@ -69,9 +72,20 @@ type Endpoint struct {
 	Meets      Meets
 	Writer     Writer
 	Store      Store
+	PageReader       PageReader
+	StreamAdmissions StreamAdmissions
+	Cursors          *sse.CursorCodec
+	Hub              *sse.Hub
+	Ready            <-chan struct{}
 }
 
 func (e *Endpoint) Register(mux *http.ServeMux) {
+	if e.PageReader != nil {
+		mux.Handle("GET /api/chat/{scope_type}/{scope_id}/messages", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.list)))
+	}
+	if e.PageReader != nil && e.Cursors != nil && e.Hub != nil && e.Ready != nil {
+		mux.Handle("GET /api/chat/{scope_type}/{scope_id}/stream", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.stream)))
+	}
 	if e.Profiles != nil || e.Meets != nil || e.Writer != nil {
 		mux.Handle("POST /api/chat/{scope_type}/{scope_id}/messages", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.post)))
 	}
@@ -82,6 +96,198 @@ func (e *Endpoint) Register(mux *http.ServeMux) {
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	firebaseauth.WriteError(w, status, code, message)
+}
+
+type chatMessagePageResponse struct {
+	ScopeType  string    `json:"scope_type"`
+	ScopeID    string    `json:"scope_id"`
+	Messages   []Message `json:"messages"`
+	NextCursor *string   `json:"next_cursor"`
+}
+
+type chatStreamSnapshotResponse struct {
+	ScopeType  string    `json:"scope_type"`
+	ScopeID    string    `json:"scope_id"`
+	Messages   []Message `json:"messages"`
+	NextCursor *string   `json:"next_cursor"`
+	Cursor     string    `json:"cursor"`
+}
+
+func (e *Endpoint) readAuthorised(ctx context.Context, uid string) (bool, int) {
+	authorizer, ok := e.Authorizer.(PostAuthorizer)
+	if !ok {
+		return false, http.StatusServiceUnavailable
+	}
+	allowed, err := authorizer.CanPost(ctx, uid)
+	if err != nil {
+		return false, http.StatusServiceUnavailable
+	}
+	if !allowed {
+		return false, http.StatusForbidden
+	}
+	return true, http.StatusForbidden
+}
+
+func currentChatUID(ctx context.Context) string {
+	if principal, ok := firebaseauth.FromContext(ctx); ok {
+		return principal.UID
+	}
+	return ""
+}
+
+func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	publicType, scopeID, storedType, ok := publicChatScope(r.PathValue("scope_type"), r.PathValue("scope_id"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_scope", "A valid chat scope is required.")
+		return
+	}
+	allowed, status := e.readAuthorised(r.Context(), principal.UID)
+	if !allowed {
+		writeError(w, status, "forbidden", "The canChat permission is required.")
+		return
+	}
+	if publicType == "meet" {
+		if e.Meets == nil {
+			writeError(w, http.StatusServiceUnavailable, "meet_unavailable", "Meet chat is temporarily unavailable.")
+			return
+		}
+		exists, err := e.Meets.Exists(r.Context(), scopeID)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "meet_unavailable", "Meet chat is temporarily unavailable.")
+			return
+		}
+		if !exists {
+			writeError(w, http.StatusNotFound, "not_found", "The requested Meet chat was not found.")
+			return
+		}
+	}
+	if r.URL.Query().Get("cursor") != "" {
+		writeError(w, http.StatusBadRequest, "invalid_cursor", "Older chat pages are not available for this scope.")
+		return
+	}
+	messages, _, sequence, err := e.PageReader.Newest(r.Context(), storedType, scopeID)
+	if err != nil {
+		writeChatUnavailable(w, err)
+		return
+	}
+	if messages == nil {
+		messages = make([]Message, 0)
+	}
+	_ = sequence
+	response := chatMessagePageResponse{ScopeType: publicType, ScopeID: scopeID, Messages: messages, NextCursor: nil}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(response)
+}
+
+func (e *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
+	publicType, scopeID, storedType, ok := publicChatScope(r.PathValue("scope_type"), r.PathValue("scope_id"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_scope", "A valid chat scope is required.")
+		return
+	}
+	viewKey := "chat:" + storedType + ":" + scopeID
+	handler := &sse.Handler{
+		Hub: e.Hub, Ready: e.Ready, ViewKey: viewKey,
+		AuthorizationScope: "chat:" + publicType + ":" + scopeID,
+		UID: currentChatUID(r.Context()), EventName: "chat_messages",
+		SnapshotFailureStatus: http.StatusServiceUnavailable,
+		Authorize: func(ctx context.Context) (bool, int) {
+			principal, principalOK := firebaseauth.FromContext(ctx)
+			if !principalOK {
+				return false, http.StatusUnauthorized
+			}
+			allowed, status := e.readAuthorised(ctx, principal.UID)
+			if !allowed && status == http.StatusForbidden {
+				return false, http.StatusForbidden
+			}
+			if publicType == "meet" && e.Meets != nil {
+				exists, err := e.Meets.Exists(ctx, scopeID)
+				if err != nil {
+					return false, http.StatusServiceUnavailable
+				}
+				if !exists {
+					return false, http.StatusNotFound
+				}
+			}
+			return allowed, status
+		},
+		SnapshotError: func(err error) (int, string, string) {
+			if errors.Is(err, chatcache.ErrCapacity) {
+				return http.StatusServiceUnavailable, "chat_capacity_exhausted", "Chat is temporarily at capacity."
+			}
+			return http.StatusServiceUnavailable, "chat_unavailable", "Chat is temporarily unavailable."
+		},
+		Snapshot: func(ctx context.Context, cursor sse.CursorInput) (sse.ViewSnapshot, error) {
+			messages, generation, sequence, err := e.PageReader.Newest(ctx, storedType, scopeID)
+			if err != nil {
+				return sse.ViewSnapshot{}, err
+			}
+			if messages == nil {
+				messages = make([]Message, 0)
+			}
+			claimsResource := publicType + ":" + scopeID
+			if cursor.Supplied {
+				_, _ = e.Cursors.Validate(cursor.Value, sse.CursorExpectation{
+					Stream: "chat-v1", Resource: claimsResource, Generation: generation, HighWater: sequence,
+				})
+			}
+			cursorToken, err := e.Cursors.Encode(sse.CursorClaims{
+				Stream: "chat-v1", Resource: claimsResource, Generation: generation, Sequence: sequence,
+			})
+			if err != nil {
+				return sse.ViewSnapshot{}, err
+			}
+			response := chatStreamSnapshotResponse{ScopeType: publicType, ScopeID: scopeID, Messages: messages, NextCursor: nil, Cursor: cursorToken}
+			encoded, err := json.Marshal(response)
+			if err != nil {
+				return sse.ViewSnapshot{}, err
+			}
+			return sse.ViewSnapshot{Data: encoded, Cursor: cursorToken, Sequence: sequence}, nil
+		},
+		AcceptedError: func(err error) (int, string, string) {
+			if errors.Is(err, chatcache.ErrCapacity) {
+				return http.StatusServiceUnavailable, "chat_capacity_exhausted", "Chat is temporarily at capacity."
+			}
+			return http.StatusServiceUnavailable, "chat_unavailable", "Chat is temporarily unavailable."
+		},
+		Accepted: func(ctx context.Context) error {
+			if e.StreamAdmissions == nil {
+				return nil
+			}
+			return e.StreamAdmissions.AcceptStream(ctx, storedType, scopeID)
+		},
+	}
+	handler.ServeHTTP(w, r)
+}
+
+func writeChatUnavailable(w http.ResponseWriter, err error) {
+	if errors.Is(err, chatcache.ErrCapacity) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, "chat_capacity_exhausted", "Chat is temporarily at capacity.")
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, "chat_unavailable", "Chat is temporarily unavailable.")
+}
+
+func publicChatScope(publicType, scopeID string) (string, string, string, bool) {
+	switch publicType {
+	case "global":
+		if scopeID == "main" {
+			return "global", scopeID, "global", true
+		}
+	case "meet":
+		if scopeID != "" {
+			return "meet", scopeID, "event", true
+		}
+	}
+	return "", "", "", false
 }
 
 func (e *Endpoint) post(w http.ResponseWriter, r *http.Request) {
