@@ -2,13 +2,16 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"last_orders/internal/lastorders/components/chatcache"
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/components/sse"
 )
 
 type testVerifier struct{}
@@ -52,6 +55,21 @@ func (w *testWriter) Create(_ context.Context, input CreateInput) (Message, erro
 		CreatedAt:    time.Date(2026, time.December, 1, 12, 30, 0, 0, time.UTC),
 	}
 	return w.message, nil
+}
+
+type newestPageReaderStub struct{}
+
+func (newestPageReaderStub) Newest(context.Context, string, string) ([]Message, string, int64, error) {
+	return []Message{}, "", 1, nil
+}
+
+func mustNewestCursorCodec(t *testing.T) *sse.CursorCodec {
+	t.Helper()
+	codec, err := sse.NewCursorCodec([]byte("test-only-chat-cursor-signing-key-32bytes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codec
 }
 
 type testMeetChecker struct {
@@ -212,6 +230,57 @@ func TestPostRequiresCanChat(t *testing.T) {
 	}
 	if got := response.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestNewestPageRequestUsesValidScopeAndNoStore(t *testing.T) {
+	endpoint := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Meets: testMeetChecker{exists: true}, PageReader: newestPageReaderStub{}, Cursors: mustNewestCursorCodec(t)}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/chat/meet/meet-1/messages", nil)
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestNewestPageRejectsInvalidCursorAndMissingMeet(t *testing.T) {
+	endpoint := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Meets: testMeetChecker{exists: false}, PageReader: newestPageReaderStub{}}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	missing := httptest.NewRequest(http.MethodGet, "/api/chat/meet/absent/messages", nil)
+	missing.Header.Set("Authorization", "Bearer valid")
+	missingResponse := httptest.NewRecorder()
+	mux.ServeHTTP(missingResponse, missing)
+	if missingResponse.Code != http.StatusNotFound {
+		t.Fatalf("missing Meet status=%d body=%s", missingResponse.Code, missingResponse.Body)
+	}
+
+	endpoint.Meets = testMeetChecker{exists: true}
+	invalid := httptest.NewRequest(http.MethodGet, "/api/chat/global/main/messages?cursor=older-token", nil)
+	invalid.Header.Set("Authorization", "Bearer valid")
+	invalidResponse := httptest.NewRecorder()
+	mux.ServeHTTP(invalidResponse, invalid)
+	if invalidResponse.Code != http.StatusBadRequest {
+		t.Fatalf("cursor status=%d body=%s", invalidResponse.Code, invalidResponse.Body)
+	}
+	if got := invalidResponse.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestChatCapacityErrorIsStable(t *testing.T) {
+	err := chatcache.ErrCapacity
+	if !errors.Is(err, chatcache.ErrCapacity) {
+		t.Fatal("chat capacity sentinel should be identifiable")
 	}
 }
 

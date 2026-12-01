@@ -37,7 +37,9 @@ type Handler struct {
 	SnapshotFailureStatus int
 	Authorize             func(context.Context) (allowed bool, deniedStatus int)
 	Snapshot              func(context.Context, CursorInput) (ViewSnapshot, error)
+	SnapshotError         func(error) (status int, code, message string)
 	Accepted              func(context.Context) error
+	AcceptedError         func(error) (status int, code, message string)
 }
 
 // ViewSnapshot is one consistent replacement and its synchronization cursor.
@@ -59,6 +61,7 @@ const DefaultHeartbeatInterval = 15 * time.Second
 const DefaultWriteTimeout = 15 * time.Second
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-cache, no-store")
 	if !h.valid() {
 		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "The stream handler is not configured.")
 		return
@@ -97,7 +100,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cursor, supplied := RequestCursor(r)
 	initial, err := h.Snapshot(r.Context(), CursorInput{Value: cursor, Supplied: supplied})
 	if err != nil {
-		firebaseauth.WriteError(w, h.snapshotFailureStatus(), "view_unavailable", "The requested view is temporarily unavailable.")
+		status, code, message := h.snapshotFailureStatus(), "view_unavailable", "The requested view is temporarily unavailable."
+		if h.SnapshotError != nil {
+			status, code, message = h.SnapshotError(err)
+		}
+		firebaseauth.WriteError(w, status, code, message)
 		return
 	}
 	if !validSnapshot(initial) {
@@ -116,8 +123,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Accepted != nil {
 		if err := h.Accepted(r.Context()); err != nil {
+			status, code, message := http.StatusServiceUnavailable, "view_unavailable", "The requested view is temporarily unavailable."
+			if h.AcceptedError != nil {
+				status, code, message = h.AcceptedError(err)
+			}
 			w.Header().Set("Retry-After", "1")
-			firebaseauth.WriteError(w, http.StatusServiceUnavailable, "view_unavailable", "The requested view is temporarily unavailable.")
+			firebaseauth.WriteError(w, status, code, message)
 			return
 		}
 	}
