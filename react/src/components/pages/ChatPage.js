@@ -161,6 +161,6 @@ export default function ChatPage() {
                 </small>
             )}
         </div>
-        {canChat && <ChatBox scope={chatScope} />}
+        <ChatBox scope={chatScope} />
     </div>;
 }

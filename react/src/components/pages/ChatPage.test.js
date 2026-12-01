@@ -102,6 +102,17 @@ describe("ChatPage", () => {
         );
     });
 
+    it("keeps ChatBox mounted so it can present a lost chat permission", () => {
+        useRoleMock.mockReturnValue(false);
+
+        render(<ChatPage />);
+
+        expect(chatBoxMock).toHaveBeenCalledWith(
+            { scope: undefined },
+            expect.anything(),
+        );
+    });
+
     it("renders Meet Chat with the public meet scope", async () => {
         useParamsMock.mockReturnValue({ meetId: "poll-42" });
 
