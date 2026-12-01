@@ -2,9 +2,11 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -61,6 +63,15 @@ type newestPageReaderStub struct{}
 
 func (newestPageReaderStub) Newest(context.Context, string, string) ([]Message, string, int64, error) {
 	return []Message{}, "", 1, nil
+}
+
+type olderPageReaderStub struct {
+	messages []Message
+	hasOlder bool
+}
+
+func (r olderPageReaderStub) Older(context.Context, string, string, time.Time, string) ([]Message, bool, error) {
+	return r.messages, r.hasOlder, nil
 }
 
 func mustNewestCursorCodec(t *testing.T) *sse.CursorCodec {
@@ -274,6 +285,70 @@ func TestNewestPageRejectsInvalidCursorAndMissingMeet(t *testing.T) {
 	}
 	if got := invalidResponse.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestOlderPageAcceptsScopedPaginationCursor(t *testing.T) {
+	codec := mustNewestCursorCodec(t)
+	position, err := json.Marshal(chatPagePosition{Timestamp: time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC), MessageID: "message-50"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor, err := codec.Encode(sse.CursorClaims{Stream: chatPageCursorStream, Resource: "global:main", Generation: chatPageCursorGeneration, Sequence: 0, Position: string(position)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := &Endpoint{
+		Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true},
+		Meets: testMeetChecker{exists: true}, PageReader: newestPageReaderStub{}, OlderReader: olderPageReaderStub{}, Cursors: codec,
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/chat/global/main/messages?cursor="+url.QueryEscape(cursor), nil)
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if got := response.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", got)
+	}
+}
+
+func TestOlderPageRejectsCrossScopeAndStreamCursors(t *testing.T) {
+	codec := mustNewestCursorCodec(t)
+	position, err := json.Marshal(chatPagePosition{Timestamp: time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC), MessageID: "message-50"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossScope, err := codec.Encode(sse.CursorClaims{Stream: chatPageCursorStream, Resource: "meet:meet-1", Generation: chatPageCursorGeneration, Sequence: 0, Position: string(position)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamCursor, err := codec.Encode(sse.CursorClaims{Stream: "chat-v1", Resource: "global:main", Generation: "generation-1", Sequence: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, cursor := range map[string]string{"cross scope": crossScope, "stream cursor": streamCursor} {
+		t.Run(name, func(t *testing.T) {
+			endpoint := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, PageReader: newestPageReaderStub{}, OlderReader: olderPageReaderStub{}, Cursors: codec}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+			request := httptest.NewRequest(http.MethodGet, "/api/chat/global/main/messages?cursor="+url.QueryEscape(cursor), nil)
+			request.Header.Set("Authorization", "Bearer valid")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body)
+			}
+			if got := response.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control=%q, want no-store", got)
+			}
+		})
 	}
 }
 
