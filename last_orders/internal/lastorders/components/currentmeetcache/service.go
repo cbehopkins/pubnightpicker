@@ -60,6 +60,7 @@ type entry struct {
 	retired       bool
 	failureLogged bool
 	watch         *sourcewatch.Watch
+	lifecycle     *sourcewatch.Lifecycle
 	venueIDs      map[string]struct{}
 	lastDigest    string
 }
@@ -437,6 +438,7 @@ func (s *Service) admit(kind ViewKind, groupID, date string) (*entry, error) {
 	current := &entry{
 		kind: kind, groupID: groupID, date: date, owner: owner, validUntil: validUntil,
 		ctx: watchCtx, cancel: cancel, changed: make(chan struct{}), venueIDs: make(map[string]struct{}),
+		lifecycle: sourcewatch.NewLifecycle(),
 	}
 	s.entries[key] = current
 	if s.diagnosticsEnabled(kind) {
@@ -542,7 +544,7 @@ func (s *Service) apply(current *entry, snapshot QuerySnapshot) error {
 func (s *Service) setWatch(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.entries[entryKey(current.kind, current.groupID, current.date)] != current || current.retired {
+	if s.entries[entryKey(current.kind, current.groupID, current.date)] != current || current.retired || !current.lifecycle.AttachWatch(watch) {
 		watch.Stop()
 		return
 	}
@@ -554,6 +556,7 @@ func (s *Service) setWatch(current *entry, watch *sourcewatch.Watch) {
 
 func (s *Service) clearWatch(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
+	current.lifecycle.ClearWatch(watch)
 	if current.watch == watch {
 		current.watch = nil
 	}
@@ -597,6 +600,10 @@ func (s *Service) retireLocked(current *entry) {
 	}
 	current.retired = true
 	current.cancel()
+	if watch := current.lifecycle.Retire(); watch != nil {
+		watch.Stop()
+	}
+	current.watch = nil
 	s.signal(current)
 	s.hub.ResetView(viewKey(current.kind, current.groupID, current.date))
 }
