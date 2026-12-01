@@ -80,13 +80,18 @@ func (l *Listener) watch(ctx context.Context) {
 			if baseline {
 				l.invalidate()
 				for _, hub := range l.hubs {
-					hub.InvalidateAllAuthenticated()
+					if hub != nil {
+						hub.InvalidateAllAuthenticated()
+					}
 				}
 				return nil
 			}
 			for _, change := range changes {
 				l.invalidate()
 				for _, hub := range l.hubs {
+					if hub == nil {
+						continue
+					}
 					if change.Unknown {
 						hub.InvalidateAllAuthenticated()
 						continue

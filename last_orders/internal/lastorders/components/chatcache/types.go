@@ -8,14 +8,14 @@ import (
 
 const (
 	NewestLimit = 50
-	ScopeLimit = 20
+	ScopeLimit  = 20
 	StreamLimit = 100
 )
 
 var (
 	ErrUnavailable = errors.New("chat projection unavailable")
-	ErrCapacity = errors.New("chat capacity limit reached")
-	ErrRetired = errors.New("chat projection entry retired")
+	ErrCapacity    = errors.New("chat capacity limit reached")
+	ErrRetired     = errors.New("chat projection entry retired")
 )
 
 type Message struct {
@@ -32,19 +32,18 @@ type Snapshot struct {
 	Sequence   int64
 }
 
- type Document struct {
+type Document struct {
 	ID      string
 	Exists  bool
 	Data    map[string]any
 	Version time.Time
 }
 
- type Stream interface {
+type Stream interface {
 	Next() ([]Document, error)
 	Stop()
 }
 
- type Source interface {
+type Source interface {
 	Watch(context.Context, string, string) (Stream, error)
 }
-

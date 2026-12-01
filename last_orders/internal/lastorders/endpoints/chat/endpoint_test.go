@@ -244,6 +244,29 @@ func TestPostRequiresCanChat(t *testing.T) {
 	}
 }
 
+func TestNewestPageUnavailableWithoutCacheService(t *testing.T) {
+	endpoint := &Endpoint{
+		Auth:        testVerifier{},
+		Authorizer:  testAuthorizer{allowed: true},
+		Meets:       testMeetChecker{exists: true},
+		OlderReader: olderPageReaderStub{},
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/chat/global/main/messages", nil)
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d body=%s, want HTTP %d", response.Code, response.Body, http.StatusServiceUnavailable)
+	}
+	if strings.Contains(response.Body.String(), "invalid") {
+		t.Fatalf("unexpected cache registration error: %s", response.Body.String())
+	}
+}
+
 func TestNewestPageRequestUsesValidScopeAndNoStore(t *testing.T) {
 	endpoint := &Endpoint{Auth: testVerifier{}, Authorizer: testAuthorizer{allowed: true}, Meets: testMeetChecker{exists: true}, PageReader: newestPageReaderStub{}, Cursors: mustNewestCursorCodec(t)}
 	mux := http.NewServeMux()

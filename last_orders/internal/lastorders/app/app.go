@@ -1275,6 +1275,10 @@ func New(cfg Config) (application *App, err error) {
 		groupCacheService:           groupCacheService,
 		notificationProfileStore:    notificationProfileStore,
 		notificationProfileService:  notificationProfileService,
+		chatCacheStore:              chatCacheStore,
+		chatCacheService:            chatCacheService,
+		chatStreamHub:               chatStreamHub,
+		chatStreamReady:             chatStreamReady,
 		firestoreClient:             firestoreClient,
 		cellarRuntime:               cellarRuntime,
 		emailPlugin:                 emailPlugin,
@@ -1343,6 +1347,25 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	if cfg.HTTPAddr == "" {
 		return nil
 	}
+	key := cfg.CursorSigningKey
+	if len(key) == 0 {
+		venueCursorSecret := os.Getenv("LAST_ORDERS_CURSOR_HMAC_KEY")
+		if venueCursorSecret == "" {
+			return fmt.Errorf("LAST_ORDERS_CURSOR_HMAC_KEY is required when the public API is enabled")
+		}
+		var err error
+		key, err = sse.ParseCursorKey(venueCursorSecret)
+		if err != nil {
+			return fmt.Errorf("parse venue stream cursor key: %w", err)
+		}
+	}
+	codec, err := sse.NewCursorCodec(key)
+	if err != nil {
+		return err
+	}
+	application.venueCursorCodec = codec
+	application.chatCursorCodec = codec
+
 	apiMux := http.NewServeMux()
 	authenticated := func(handler http.Handler) http.Handler { return firebaseauth.Middleware(cfg.AuthVerifier, handler) }
 	apiMux.Handle("POST /api/ping", authenticated(&pingendpoint.Endpoint{Logger: cfg.Logger}))
@@ -1371,7 +1394,13 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
-		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: application.chatCacheService, OlderReader: chatHistory, StreamAdmissions: application.chatCacheService, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
+		var pageReader chatendpoint.PageReader
+		var streamAdmissions chatendpoint.StreamAdmissions
+		if application.chatCacheService != nil {
+			pageReader = application.chatCacheService
+			streamAdmissions = application.chatCacheService
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: pageReader, OlderReader: chatHistory, StreamAdmissions: streamAdmissions, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
 
 		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
 		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
@@ -1388,24 +1417,6 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		}
 		(&accountcleanupendpoint.Endpoint{Cleaner: voteCleaner, AttendanceCleaner: attendanceCleaner, MessageCleaner: messageCleaner, Auth: cfg.AuthVerifier}).Register(apiMux)
 	}
-	key := cfg.CursorSigningKey
-	if len(key) == 0 {
-		venueCursorSecret := os.Getenv("LAST_ORDERS_CURSOR_HMAC_KEY")
-		if venueCursorSecret == "" {
-			return fmt.Errorf("LAST_ORDERS_CURSOR_HMAC_KEY is required when the public API is enabled")
-		}
-		var err error
-		key, err = sse.ParseCursorKey(venueCursorSecret)
-		if err != nil {
-			return fmt.Errorf("parse venue stream cursor key: %w", err)
-		}
-	}
-	codec, err := sse.NewCursorCodec(key)
-	if err != nil {
-		return err
-	}
-	application.venueCursorCodec = codec
-	application.chatCursorCodec = codec
 	editTokenCodec, err := venuesendpoint.NewEditTokenCodec(key)
 	if err != nil {
 		return fmt.Errorf("create venue edit token codec: %w", err)

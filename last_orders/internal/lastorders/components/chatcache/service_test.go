@@ -36,11 +36,11 @@ func TestProjectionMapsLegacyNamesSortsTiesAndBoundsNewest50(t *testing.T) {
 	for i := 0; i < NewestLimit+3; i++ {
 		id := string(rune('a' + i))
 		documents = append(documents, Document{
-			ID: id,
+			ID:     id,
 			Exists: true,
 			Data: map[string]any{
 				"text": "message",
-				"uid": "user",
+				"uid":  "user",
 				"name": "Legacy Name",
 			},
 			Version: created,

@@ -53,6 +53,14 @@ When("{word} enables push and saves {word} chat notifications as {string}", asyn
         this.actorPushEndpointIds ??= new Map();
         this.actorPushEndpointIds.set(name, endpoints.docs[0].id);
     });
+    this.chatPostResponses ??= new Map();
+    const responses = [];
+    this.chatPostResponses.set(name, responses);
+    page.on("response", (response) => {
+        if (response.request().method() === "POST" && new URL(response.url()).pathname.startsWith("/api/chat/")) {
+            responses.push(response);
+        }
+    });
 });
 
 Then("Last Orders observes these push profiles:", async function (table) {
@@ -76,28 +84,36 @@ Then("Last Orders observes these push profiles:", async function (table) {
     }
 });
 
-async function messageSnapshot(world, actor, scopeType, scopeId) {
-    const text = world.chatMessages?.[scopeType === "global" ? "global" : "event"];
+async function messageSnapshot(world, actor, scopeType, scopeId, text = world.chatMessages?.[scopeType === "global" ? "global" : "event"]) {
     assert.ok(text, `No ${scopeType} chat message was sent`);
-    return withEmulatorAdmin((db) => waitForValue(async () => {
-        const messages = await getDocsFromServer(query(collection(db, "messages"), where("text", "==", text)));
-        return messages.empty ? null : messages.docs[0];
-    }, (snapshot) => snapshot !== null, `Firestore message for ${scopeType} chat`)).then((snapshot) => {
-        assert.equal(snapshot.data().uid, world.actorUids.get(actor));
-        assert.equal(snapshot.data().scopeType, scopeType);
-        assert.equal(snapshot.data().scopeId, scopeId);
-        return { id: snapshot.id, text };
-    });
+    assert.ok(world.actorUids?.has(actor), `No UID for chat sender ${actor}`);
+    const publicScopeType = scopeType === "event" ? "meet" : scopeType;
+    const path = `/api/chat/${encodeURIComponent(publicScopeType)}/${encodeURIComponent(scopeId)}/messages`;
+    const responses = await waitForValue(
+        () => (world.chatPostResponses?.get(actor) ?? []).filter((response) =>
+            new URL(response.url()).pathname === path && response.request().postDataJSON().text === text),
+        (current) => current.length > 0,
+        `${actor}'s ${scopeType} chat message response`,
+    );
+    assert.equal(responses.length, 1);
+    assert.equal(responses[0].status(), 201);
+    const message = await responses[0].json();
+    assert.equal(message.author_user_id, world.actorUids.get(actor));
+    assert.equal(message.text, text);
+    assert.ok(message.id);
+    const messageId = message.id;
+    await waitForBackendRecord((candidate) =>
+        candidate.msg === "chat push processing completed" &&
+        candidate.message_id === messageId &&
+        candidate.scope_type === scopeType && candidate.scope_id === scopeId,
+        `${scopeType} push processing for message ${messageId}`);
+    return { id: messageId, text };
 }
 
 async function assertChatPush(world, actor, scopeType, scopeId, recipientNames) {
     const { id: messageId, text } = await messageSnapshot(world, actor, scopeType, scopeId);
     const eventType = scopeType === "global" ? "chat_message_sent_global" : "chat_message_sent_event";
     const expectedUrl = scopeType === "global" ? `${BASE_URL}/chat` : `${BASE_URL}/chat/meet/${scopeId}`;
-    await waitForBackendRecord((record) =>
-        record.msg === "chat push processing completed" && record.message_id === messageId &&
-        record.scope_type === scopeType && record.scope_id === scopeId,
-        `${scopeType} push processing for message ${messageId}`);
 
     const records = await readBackendRecords();
     const sends = records.flatMap((record) => {
@@ -169,18 +185,7 @@ When("{word} joins the Meet Chat conversation", async function (name) {
     await page.getByLabel("Chat message", { exact: true }).fill(text);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await page.getByText(text, { exact: true }).waitFor();
-    await withEmulatorAdmin(async (db) => {
-        const messages = await waitForValue(async () => {
-            const result = await getDocsFromServer(query(collection(db, "messages"), where("text", "==", text)));
-            return result.empty ? null : result;
-        }, (result) => result !== null, `${name} Meet Chat participation`);
-        assert.equal(messages.size, 1);
-        assert.equal(messages.docs[0].data().uid, this.actorUids.get(name));
-        assert.equal(messages.docs[0].data().scopeType, "event");
-        assert.equal(messages.docs[0].data().scopeId, this.meetChatId);
-        const messageId = messages.docs[0].id;
-        await waitForBackendRecord((record) => record.msg === "chat push processing completed" && record.message_id === messageId, `${name}'s Meet Chat message processed`);
-    });
+    await messageSnapshot(this, name, "event", this.meetChatId, text);
 });
 
 When("{word} mutes notifications for the journey Meet", async function (name) {

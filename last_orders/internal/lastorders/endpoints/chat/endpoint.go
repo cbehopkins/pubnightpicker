@@ -29,7 +29,7 @@ type chatPagePosition struct {
 
 var (
 	ErrMessageNotFound = errors.New("message not found")
-	ErrMeetNotFound    = errors.New("Meet not found")
+	ErrMeetNotFound    = errors.New("meet not found")
 )
 
 type CreateInput struct {
@@ -96,7 +96,7 @@ type Endpoint struct {
 }
 
 func (e *Endpoint) Register(mux *http.ServeMux) {
-	if e.PageReader != nil {
+	if e.PageReader != nil || e.OlderReader != nil {
 		mux.Handle("GET /api/chat/{scope_type}/{scope_id}/messages", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.list)))
 	}
 	if e.PageReader != nil && e.Cursors != nil && e.Hub != nil && e.Ready != nil {
@@ -216,6 +216,10 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
+		if e.PageReader == nil {
+			writeChatUnavailable(w, chatcache.ErrUnavailable)
+			return
+		}
 		messages, _, _, err := e.PageReader.Newest(r.Context(), storedType, scopeID)
 		if err != nil {
 			writeChatUnavailable(w, err)
@@ -257,6 +261,10 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
+	if e.PageReader == nil || e.StreamAdmissions == nil {
+		writeChatUnavailable(w, chatcache.ErrUnavailable)
+		return
+	}
 	publicType, scopeID, storedType, ok := publicChatScope(r.PathValue("scope_type"), r.PathValue("scope_id"))
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_scope", "A valid chat scope is required.")
@@ -295,6 +303,9 @@ func (e *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
 			return http.StatusServiceUnavailable, "chat_unavailable", "Chat is temporarily unavailable."
 		},
 		Snapshot: func(ctx context.Context, cursor sse.CursorInput) (sse.ViewSnapshot, error) {
+			if e.PageReader == nil {
+				return sse.ViewSnapshot{}, chatcache.ErrUnavailable
+			}
 			messages, generation, sequence, err := e.PageReader.Newest(ctx, storedType, scopeID)
 			if err != nil {
 				return sse.ViewSnapshot{}, err
@@ -580,7 +591,7 @@ func (e *Endpoint) delete(w http.ResponseWriter, r *http.Request) {
 
 	messageID := r.PathValue("message_id")
 	if messageID == "" {
-		firebaseauth.WriteError(w, http.StatusBadRequest, "invalid_message", "The message ID is invalid.")
+		firebaseauth.WriteError(w, http.StatusBadRequest, "invalid_request", "The message ID is invalid.")
 		return
 	}
 	authorUID, err := e.Store.Inspect(r.Context(), storedScopeType, scopeID, messageID)
