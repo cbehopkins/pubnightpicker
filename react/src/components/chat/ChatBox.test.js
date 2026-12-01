@@ -261,6 +261,34 @@ describe("ChatBox — live API snapshots", () => {
         expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "older-cursor" } }));
     });
 
+    it("bounds automatic refresh of loaded history to five pages and keeps the remainder unreconciled", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m-new", text: "newest" }], next_cursor: "cursor-1" });
+            }
+            const pageNumber = Number(options.query.cursor.replace("cursor-", ""));
+            if (pageNumber <= 5) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m-${pageNumber}`, text: `loaded ${pageNumber}` }], next_cursor: `cursor-${pageNumber + 1}` });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m-${pageNumber}`, text: `unexpected ${pageNumber}` }], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        for (let pageNumber = 1; pageNumber <= 6; pageNumber += 1) {
+            await waitFor(() => expect(screen.getByRole("button", { name: "Load older messages" })).toBeInTheDocument());
+            fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+            await waitFor(() => expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: `cursor-${pageNumber}` } })));
+        }
+
+        const callsBeforeRefresh = requestMock.mock.calls.length;
+        fireEvent.click(screen.getByRole("button", { name: "Delete m-new" }));
+
+        await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Unreconciled older history"));
+        expect(requestMock.mock.calls.length - callsBeforeRefresh).toBe(5);
+    });
+
     it("keeps history beyond the five-page recovery limit visibly unreconciled", async () => {
         requestMock.mockImplementation((_path, options) => {
             if (!options?.query?.cursor) {
