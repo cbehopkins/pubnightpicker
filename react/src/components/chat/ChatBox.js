@@ -153,7 +153,7 @@ const ChatBox = ({ scope }) => {
                     setViewState("unavailable");
                     setStatusMessage("This chat is unavailable.");
                 } else {
-                    setViewState(messages.length === 0 ? "loading" : "unavailable");
+                    setViewState(hasSnapshot.current ? "unavailable" : "loading");
                     setStatusMessage("Chat is temporarily unavailable. Reconnecting automatically.");
                 }
             });
