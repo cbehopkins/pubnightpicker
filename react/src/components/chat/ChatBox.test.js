@@ -18,7 +18,7 @@ vi.mock("../../utils/lastOrdersApi", () => ({
 }));
 vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
 vi.mock("../../hooks/useRole", () => ({ default: () => canChat.value }));
-vi.mock("./SendMessage", () => ({ default: () => null }));
+vi.mock("./SendMessage", () => ({ default: ({ onSent }) => <button onClick={onSent}>Send message</button> }));
 vi.mock("./Message", () => ({
     default: ({ message, onDeleted }) => (
         <div>
@@ -38,6 +38,73 @@ beforeEach(() => {
 });
 
 describe("ChatBox — live API snapshots", () => {
+    it("opens at the newest message and places older-history controls above messages", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", text: "newest", created_at: "2026-12-01T10:00:00Z" }], next_cursor: "older" });
+        render(<ChatBox />);
+        const wrapper = screen.getByRole("region", { name: "Chat messages" });
+        Object.defineProperty(wrapper, "scrollHeight", { configurable: true, value: 1000 });
+
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+
+        expect(wrapper.scrollTop).toBe(1000);
+        expect(screen.getByRole("button", { name: "Load older messages" }).compareDocumentPosition(screen.getByText("newest")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("preserves the visible position when older messages are prepended", async () => {
+        let resolveHistory;
+        requestMock.mockImplementation((_path, options) => options?.query?.cursor
+            ? new Promise((resolve) => { resolveHistory = resolve; })
+            : Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", text: "newest", created_at: "2026-12-01T10:00:00Z" }], next_cursor: "older" }));
+        render(<ChatBox />);
+        const wrapper = screen.getByRole("region", { name: "Chat messages" });
+        Object.defineProperties(wrapper, {
+            scrollHeight: { get: () => 1000 + (wrapper.textContent.includes("oldest") ? 500 : 0) + (wrapper.textContent.includes("Load older messages") ? 7 : 0) },
+            clientHeight: { value: 300 },
+        });
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        wrapper.scrollTop = 20;
+        fireEvent.scroll(wrapper);
+
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+        await waitFor(() => expect(screen.getByText("Loading older messages...")).toBeInTheDocument());
+        await act(async () => {
+            resolveHistory({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", text: "oldest", created_at: "2026-12-01T09:00:00Z" }], next_cursor: null });
+        });
+
+        await waitFor(() => expect(screen.getByText("oldest")).toBeInTheDocument());
+        expect(wrapper.scrollTop).toBe(513);
+    });
+
+    it("follows live messages only at the bottom, and follows a delayed sent message", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", text: "first", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+        render(<ChatBox />);
+        const wrapper = screen.getByRole("region", { name: "Chat messages" });
+        Object.defineProperties(wrapper, {
+            scrollHeight: { get: () => 1000 + (wrapper.textContent.includes("second") ? 200 : 0) + (wrapper.textContent.includes("third") ? 200 : 0) + (wrapper.textContent.includes("sent") ? 200 : 0) },
+            clientHeight: { value: 300 },
+        });
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+        const publish = (messages, cursor) => act(() => {
+            streamOptions[0].options.onmessage({ event: "chat_messages", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages, cursor }) });
+        });
+        const first = { id: "m1", text: "first", created_at: "2026-12-01T10:00:00Z" };
+        const second = { id: "m2", text: "second", created_at: "2026-12-01T11:00:00Z" };
+        const third = { id: "m3", text: "third", created_at: "2026-12-01T12:00:00Z" };
+
+        publish([first, second], "cursor-2");
+        expect(wrapper.scrollTop).toBe(1200);
+
+        wrapper.scrollTop = 10;
+        fireEvent.scroll(wrapper);
+        publish([first, second, third], "cursor-3");
+        expect(wrapper.scrollTop).toBe(10);
+
+        fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+        expect(wrapper.scrollTop).toBe(1400);
+        publish([first, second, third, { id: "m4", text: "sent", created_at: "2026-12-01T13:00:00Z" }], "cursor-4");
+        expect(wrapper.scrollTop).toBe(1600);
+    });
+
     it("loads and renders an explicit global newest page", async () => {
         requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
 

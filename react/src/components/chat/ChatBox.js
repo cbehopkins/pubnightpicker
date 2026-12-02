@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Message from "./Message";
 import SendMessage from "./SendMessage";
 import useUsers from "../../hooks/useUsers";
@@ -37,7 +37,10 @@ const ChatBox = ({ scope }) => {
     const [historyError, setHistoryError] = useState("");
     const users = useUsers();
     const canChat = useRole("canChat");
-    const scroll = useRef();
+    const scroll = useRef(null);
+    const messagesWrapper = useRef(null);
+    const followingLatest = useRef(true);
+    const historyScrollPosition = useRef(null);
     const successfullyDeletedIds = useRef(new Map());
     const hasSnapshot = useRef(false);
     const newestMessages = useRef([]);
@@ -51,6 +54,18 @@ const ChatBox = ({ scope }) => {
     const publicScopeType = scopeType === "event" || scopeType === "meet" ? "meet" : "global";
     const publicScopeId = publicScopeType === "meet" ? scopeId : "main";
     const scopeKey = `${publicScopeType}:${publicScopeId}`;
+
+    useLayoutEffect(() => {
+        const wrapper = messagesWrapper.current;
+        if (!wrapper) return;
+        const previous = historyScrollPosition.current;
+        if (previous) {
+            wrapper.scrollTop = previous.top + wrapper.scrollHeight - previous.height;
+            historyScrollPosition.current = null;
+        } else if (followingLatest.current) {
+            wrapper.scrollTop = wrapper.scrollHeight;
+        }
+    }, [messages, viewState]);
 
     const refreshLoadedHistory = async () => {
         const pagesToRefresh = historyPageCount.current;
@@ -104,6 +119,7 @@ const ChatBox = ({ scope }) => {
             return;
         }
 
+        const previousHeight = messagesWrapper.current?.scrollHeight;
         setHistoryStatus("loading");
         setHistoryError("");
         try {
@@ -131,6 +147,10 @@ const ChatBox = ({ scope }) => {
                 ? page.next_cursor
                 : null;
             historyPageCount.current += 1;
+            const wrapper = messagesWrapper.current;
+            if (wrapper && previousHeight !== undefined) {
+                historyScrollPosition.current = { top: wrapper.scrollTop, height: previousHeight };
+            }
             setHistoryStatus(nextHistoryCursor.current ? "idle" : "exhausted");
             setMessages(reconcileMessages(historyMessages.current, newestMessages.current)
                 .filter((message) => !deletedIds.has(message.id)));
@@ -377,6 +397,8 @@ const ChatBox = ({ scope }) => {
         };
 
         hasSnapshot.current = false;
+        followingLatest.current = true;
+        historyScrollPosition.current = null;
         setMessages([]);
         newestMessages.current = [];
         historyMessages.current = [];
@@ -430,7 +452,16 @@ const ChatBox = ({ scope }) => {
     });
 
     return (<div className={styles.chatBox}>
-        <div className={styles.messagesWrapper}>
+        <div
+            className={styles.messagesWrapper}
+            ref={messagesWrapper}
+            role="region"
+            aria-label="Chat messages"
+            onScroll={(event) => {
+                const wrapper = event.currentTarget;
+                followingLatest.current = wrapper.scrollHeight - wrapper.scrollTop - wrapper.clientHeight <= 48;
+            }}
+        >
             {(viewState === "loading" || viewState === "capacity") && (
                 <div role="status" className="text-body-secondary">{statusMessage || "Loading chat..."}</div>
             )}
@@ -439,6 +470,24 @@ const ChatBox = ({ scope }) => {
             )}
             {(viewState === "permission" || viewState === "unavailable") && (
                 <div role="alert" className="text-danger">{statusMessage}</div>
+            )}
+            {viewState !== "loading" && viewState !== "permission" && viewState !== "unavailable" && viewState !== "capacity" && (
+                <div className="mb-2 text-center">
+                    {historyStatus === "loading" && <div role="status" className="text-body-secondary">Loading older messages...</div>}
+                    {(historyStatus === "idle" || historyStatus === "unreconciled") && (
+                        <>
+                            {historyStatus === "unreconciled" && <div role="status" className="text-body-secondary mb-1">Unreconciled older history</div>}
+                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadOlderMessages}>Load older messages</button>
+                        </>
+                    )}
+                    {historyStatus === "failed" && (
+                        <div>
+                            <div role="alert" className="text-danger">{historyError || "Unable to load older messages."}</div>
+                            <button type="button" className="btn btn-sm btn-outline-secondary mt-1" onClick={loadOlderMessages}>Retry</button>
+                        </div>
+                    )}
+                    {historyStatus === "exhausted" && <div role="status" className="text-body-secondary">No older messages.</div>}
+                </div>
             )}
             {viewState !== "loading" && viewState !== "permission" && (
                 <div>
@@ -465,28 +514,14 @@ const ChatBox = ({ scope }) => {
                     ))}
                 </div>
             )}
-            {viewState !== "loading" && viewState !== "permission" && viewState !== "unavailable" && viewState !== "capacity" && (
-                <div className="mt-2 text-center">
-                    {historyStatus === "loading" && <div role="status" className="text-body-secondary">Loading older messages...</div>}
-                    {(historyStatus === "idle" || historyStatus === "unreconciled") && (
-                        <>
-                            {historyStatus === "unreconciled" && <div role="status" className="text-body-secondary mb-1">Unreconciled older history</div>}
-                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadOlderMessages}>Load older messages</button>
-                        </>
-                    )}
-                    {historyStatus === "failed" && (
-                        <div>
-                            <div role="alert" className="text-danger">{historyError || "Unable to load older messages."}</div>
-                            <button type="button" className="btn btn-sm btn-outline-secondary mt-1" onClick={loadOlderMessages}>Retry</button>
-                        </div>
-                    )}
-                    {historyStatus === "exhausted" && <div role="status" className="text-body-secondary">No older messages.</div>}
-                </div>
-            )}
             <span ref={scroll}></span>
         </div>
         {canChat && viewState !== "permission" && viewState !== "unavailable" && viewState !== "capacity" && (
-            <div><SendMessage scroll={scroll} scope={publicScope} /></div>
+            <div><SendMessage scroll={scroll} scope={publicScope} onSent={() => {
+                followingLatest.current = true;
+                const wrapper = messagesWrapper.current;
+                if (wrapper) wrapper.scrollTop = wrapper.scrollHeight;
+            }} /></div>
         )}
     </div>
     );

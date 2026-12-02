@@ -24,8 +24,10 @@
 .messagesWrapper {
   padding: var(--spacing-sm);
   box-sizing: border-box;
-  height: calc(100% - 60px);
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   background-color: var(--bs-tertiary-bg);
 }
 
