@@ -1,0 +1,435 @@
+package projectionlifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	entryLifetime = 6 * time.Hour
+	retryDelay    = 5 * time.Second
+	initialWait   = 5 * time.Second
+)
+
+var ErrUnavailable = errors.New("projection lifecycle entry unavailable")
+
+type Stream[T any] interface {
+	Next() (T, error)
+	Stop()
+}
+
+type Source[K comparable, T any] interface {
+	Watch(context.Context, K) (Stream[T], error)
+}
+
+type ExpiredEntry[K comparable] struct {
+	Key   K
+	Owner string
+}
+
+type Config[K comparable, T any] struct {
+	Source      Source[K, T]
+	Admit       func(context.Context, K, string, time.Time) error
+	Apply       func(context.Context, K, string, T) error
+	Delete      func(context.Context, K, string) error
+	Expired     func(context.Context, time.Time) ([]ExpiredEntry[K], error)
+	Reset       func(K)
+	WatchOpened func(K)
+	Baseline    func(K)
+	Failure     func(K, error)
+	Now         func() time.Time
+}
+
+type Lifecycle[K comparable, T any] struct {
+	config  Config[K, T]
+	mu      sync.Mutex
+	entries map[K]*runtimeEntry[K, T]
+	closed  bool
+	workers sync.WaitGroup
+}
+
+type runtimeEntry[K comparable, T any] struct {
+	key           K
+	owner         string
+	validUntil    time.Time
+	ctx           context.Context
+	cancel        context.CancelFunc
+	changed       chan struct{}
+	ready         bool
+	available     bool
+	retired       bool
+	failureLogged bool
+	watch         *managedWatch[T]
+}
+
+type Entry[K comparable, T any] struct {
+	lifecycle *Lifecycle[K, T]
+	current   *runtimeEntry[K, T]
+}
+
+type managedWatch[T any] struct {
+	stream Stream[T]
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func New[K comparable, T any](config Config[K, T]) (*Lifecycle[K, T], error) {
+	if config.Source == nil {
+		return nil, fmt.Errorf("projection source is required")
+	}
+	if config.Admit == nil || config.Apply == nil || config.Delete == nil {
+		return nil, fmt.Errorf("projection admission, apply, and delete callbacks are required")
+	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
+	return &Lifecycle[K, T]{config: config, entries: make(map[K]*runtimeEntry[K, T])}, nil
+}
+
+func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K, T], error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for {
+		lifecycle.mu.Lock()
+		if lifecycle.closed {
+			lifecycle.mu.Unlock()
+			return nil, ErrUnavailable
+		}
+		if current := lifecycle.entries[key]; current != nil && !current.retired {
+			if lifecycle.config.Now().Before(current.validUntil) {
+				entry := newEntry(lifecycle, current)
+				lifecycle.mu.Unlock()
+				return entry, nil
+			}
+			watch := lifecycle.retireLocked(current)
+			lifecycle.mu.Unlock()
+			watch.stop()
+			if err := lifecycle.deleteWithTimeout(current.key, current.owner); err != nil {
+				return nil, fmt.Errorf("%w: retire expired projection: %v", ErrUnavailable, err)
+			}
+			continue
+		}
+
+		owner := uuid.NewString()
+		validUntil := lifecycle.config.Now().Add(entryLifetime)
+		admitCtx, cancelAdmit := context.WithTimeout(context.Background(), initialWait)
+		err := lifecycle.config.Admit(admitCtx, key, owner, validUntil)
+		cancelAdmit()
+		if err != nil {
+			lifecycle.mu.Unlock()
+			return nil, fmt.Errorf("%w: admit projection: %v", ErrUnavailable, err)
+		}
+		watchCtx, cancel := context.WithCancel(context.Background())
+		current := &runtimeEntry[K, T]{
+			key: key, owner: owner, validUntil: validUntil,
+			ctx: watchCtx, cancel: cancel, changed: make(chan struct{}),
+		}
+		lifecycle.entries[key] = current
+		lifecycle.workers.Add(1)
+		go lifecycle.observe(current)
+		entry := newEntry(lifecycle, current)
+		lifecycle.mu.Unlock()
+		return entry, nil
+	}
+}
+
+func newEntry[K comparable, T any](lifecycle *Lifecycle[K, T], current *runtimeEntry[K, T]) *Entry[K, T] {
+	return &Entry[K, T]{lifecycle: lifecycle, current: current}
+}
+
+func (entry *Entry[K, T]) Owner() string {
+	return entry.current.owner
+}
+
+func (entry *Entry[K, T]) WithReady(ctx context.Context, use func(string) error) error {
+	if use == nil {
+		return fmt.Errorf("projection use callback is required")
+	}
+	return entry.lifecycle.withReady(ctx, entry.current, use)
+}
+
+func (lifecycle *Lifecycle[K, T]) withReady(ctx context.Context, current *runtimeEntry[K, T], use func(string) error) error {
+	timer := time.NewTimer(initialWait)
+	defer timer.Stop()
+	for {
+		lifecycle.mu.Lock()
+		if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
+			lifecycle.mu.Unlock()
+			return ErrUnavailable
+		}
+		if !lifecycle.config.Now().Before(current.validUntil) {
+			watch := lifecycle.retireLocked(current)
+			lifecycle.mu.Unlock()
+			watch.stop()
+			if err := lifecycle.deleteWithTimeout(current.key, current.owner); err != nil {
+				return fmt.Errorf("%w: delete expired projection: %v", ErrUnavailable, err)
+			}
+			return ErrUnavailable
+		}
+		if current.ready && current.available {
+			err := use(current.owner)
+			if err == nil {
+				lifecycle.mu.Unlock()
+				return nil
+			}
+			if ctx.Err() != nil {
+				lifecycle.mu.Unlock()
+				return ctx.Err()
+			}
+			watch := lifecycle.failLocked(current, err)
+			lifecycle.mu.Unlock()
+			watch.stop()
+		} else {
+			changed := current.changed
+			lifecycle.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-timer.C:
+				return ErrUnavailable
+			case <-changed:
+			}
+		}
+	}
+}
+
+func (lifecycle *Lifecycle[K, T]) observe(current *runtimeEntry[K, T]) {
+	defer lifecycle.workers.Done()
+	for current.ctx.Err() == nil {
+		watchCtx, cancelWatch := context.WithCancel(current.ctx)
+		stream, err := lifecycle.config.Source.Watch(watchCtx, current.key)
+		if err == nil && stream == nil {
+			err = fmt.Errorf("projection source returned a nil stream")
+		}
+		if err != nil {
+			cancelWatch()
+			if current.ctx.Err() != nil {
+				return
+			}
+			lifecycle.fail(current, nil, err)
+			if !waitRetry(current.ctx) {
+				return
+			}
+			continue
+		}
+
+		watch := &managedWatch[T]{stream: stream, cancel: cancelWatch}
+		if !lifecycle.attach(current, watch) {
+			watch.stop()
+			return
+		}
+		baseline := true
+		for current.ctx.Err() == nil {
+			change, nextErr := stream.Next()
+			if nextErr != nil {
+				if current.ctx.Err() != nil {
+					watch.stop()
+					return
+				}
+				if watchCtx.Err() == nil {
+					lifecycle.fail(current, watch, nextErr)
+				} else {
+					watch.stop()
+				}
+				break
+			}
+			if err := lifecycle.apply(current, change, baseline); err != nil {
+				break
+			}
+			baseline = false
+		}
+		watch.stop()
+		if !waitRetry(current.ctx) {
+			return
+		}
+	}
+}
+
+func (lifecycle *Lifecycle[K, T]) attach(current *runtimeEntry[K, T], watch *managedWatch[T]) bool {
+	lifecycle.mu.Lock()
+	defer lifecycle.mu.Unlock()
+	if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
+		return false
+	}
+	current.watch = watch
+	if lifecycle.config.WatchOpened != nil {
+		lifecycle.config.WatchOpened(current.key)
+	}
+	return true
+}
+
+func (lifecycle *Lifecycle[K, T]) apply(current *runtimeEntry[K, T], change T, baseline bool) error {
+	lifecycle.mu.Lock()
+	if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
+		lifecycle.mu.Unlock()
+		return ErrUnavailable
+	}
+	err := lifecycle.config.Apply(current.ctx, current.key, current.owner, change)
+	if err != nil {
+		stopped := lifecycle.failLocked(current, err)
+		lifecycle.mu.Unlock()
+		stopped.stop()
+		return err
+	}
+	if baseline {
+		current.ready = true
+		current.available = true
+		current.failureLogged = false
+		if lifecycle.config.Baseline != nil {
+			lifecycle.config.Baseline(current.key)
+		}
+		signal(current)
+	}
+	lifecycle.mu.Unlock()
+	return nil
+}
+
+func (lifecycle *Lifecycle[K, T]) fail(current *runtimeEntry[K, T], watch *managedWatch[T], err error) {
+	lifecycle.mu.Lock()
+	stopped := lifecycle.failLocked(current, err)
+	if watch != nil && stopped == nil && current.watch == watch {
+		current.watch = nil
+		stopped = watch
+	}
+	lifecycle.mu.Unlock()
+	stopped.stop()
+}
+
+func (lifecycle *Lifecycle[K, T]) failLocked(current *runtimeEntry[K, T], err error) *managedWatch[T] {
+	if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
+		return nil
+	}
+	current.available = false
+	if lifecycle.config.Reset != nil {
+		lifecycle.config.Reset(current.key)
+	}
+	if !current.failureLogged && lifecycle.config.Failure != nil {
+		lifecycle.config.Failure(current.key, err)
+	}
+	current.failureLogged = true
+	signal(current)
+	watch := current.watch
+	current.watch = nil
+	return watch
+}
+
+func (lifecycle *Lifecycle[K, T]) retireLocked(current *runtimeEntry[K, T]) *managedWatch[T] {
+	if lifecycle.config.Reset != nil {
+		lifecycle.config.Reset(current.key)
+	}
+	current.retired = true
+	current.cancel()
+	delete(lifecycle.entries, current.key)
+	signal(current)
+	watch := current.watch
+	current.watch = nil
+	return watch
+}
+
+func (lifecycle *Lifecycle[K, T]) Sweep(ctx context.Context, now time.Time) error {
+	var expired []ExpiredEntry[K]
+	if lifecycle.config.Expired != nil {
+		var err error
+		expired, err = lifecycle.config.Expired(ctx, now)
+		if err != nil {
+			return fmt.Errorf("list expired projection entries: %w", err)
+		}
+	}
+
+	type ownedKey struct {
+		key   K
+		owner string
+	}
+	toDelete := make(map[ownedKey]struct{}, len(expired))
+	for _, item := range expired {
+		toDelete[ownedKey{key: item.Key, owner: item.Owner}] = struct{}{}
+	}
+	var watches []*managedWatch[T]
+	lifecycle.mu.Lock()
+	for key, current := range lifecycle.entries {
+		if !current.retired && !now.Before(current.validUntil) {
+			toDelete[ownedKey{key: key, owner: current.owner}] = struct{}{}
+			if watch := lifecycle.retireLocked(current); watch != nil {
+				watches = append(watches, watch)
+			}
+		}
+	}
+	closed := lifecycle.closed
+	lifecycle.mu.Unlock()
+
+	for _, watch := range watches {
+		watch.stop()
+	}
+	if closed {
+		return nil
+	}
+	for item := range toDelete {
+		if err := lifecycle.config.Delete(ctx, item.key, item.owner); err != nil {
+			return fmt.Errorf("delete expired projection entry: %w", err)
+		}
+	}
+	return nil
+}
+
+func (lifecycle *Lifecycle[K, T]) deleteWithTimeout(key K, owner string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), initialWait)
+	defer cancel()
+	return lifecycle.config.Delete(ctx, key, owner)
+}
+
+func (lifecycle *Lifecycle[K, T]) Close() {
+	lifecycle.mu.Lock()
+	if lifecycle.closed {
+		lifecycle.mu.Unlock()
+		return
+	}
+	lifecycle.closed = true
+	watches := make([]*managedWatch[T], 0, len(lifecycle.entries))
+	for key, current := range lifecycle.entries {
+		delete(lifecycle.entries, key)
+		current.retired = true
+		current.cancel()
+		signal(current)
+		if current.watch != nil {
+			watches = append(watches, current.watch)
+			current.watch = nil
+		}
+	}
+	lifecycle.mu.Unlock()
+	for _, watch := range watches {
+		watch.stop()
+	}
+	lifecycle.workers.Wait()
+}
+
+func (watch *managedWatch[T]) stop() {
+	if watch == nil {
+		return
+	}
+	watch.once.Do(func() {
+		watch.cancel()
+		watch.stream.Stop()
+	})
+}
+
+func waitRetry(ctx context.Context) bool {
+	timer := time.NewTimer(retryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return ctx.Err() == nil
+	}
+}
+
+func signal[K comparable, T any](current *runtimeEntry[K, T]) {
+	close(current.changed)
+	current.changed = make(chan struct{})
+}
