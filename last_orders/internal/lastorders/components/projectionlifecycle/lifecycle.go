@@ -332,6 +332,25 @@ func (lifecycle *Lifecycle[K, T]) retireLocked(current *runtimeEntry[K, T]) *man
 	return watch
 }
 
+func (lifecycle *Lifecycle[K, T]) Retire(ctx context.Context, key K) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lifecycle.mu.Lock()
+	current := lifecycle.entries[key]
+	if current == nil || current.retired {
+		lifecycle.mu.Unlock()
+		return nil
+	}
+	watch := lifecycle.retireLocked(current)
+	lifecycle.mu.Unlock()
+	watch.stop()
+	if err := lifecycle.config.Delete(ctx, key, current.owner); err != nil {
+		return fmt.Errorf("delete retired projection entry: %w", err)
+	}
+	return nil
+}
+
 func (lifecycle *Lifecycle[K, T]) Sweep(ctx context.Context, now time.Time) error {
 	var expired []ExpiredEntry[K]
 	if lifecycle.config.Expired != nil {
@@ -393,6 +412,9 @@ func (lifecycle *Lifecycle[K, T]) Close() {
 	watches := make([]*managedWatch[T], 0, len(lifecycle.entries))
 	for key, current := range lifecycle.entries {
 		delete(lifecycle.entries, key)
+		if lifecycle.config.Reset != nil {
+			lifecycle.config.Reset(key)
+		}
 		current.retired = true
 		current.cancel()
 		signal(current)

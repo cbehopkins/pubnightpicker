@@ -232,6 +232,53 @@ func TestSweepUsesFixedExpiryAndResetsBeforeStoppingAndDeleting(t *testing.T) {
 	}
 }
 
+func TestRetireResetsStopsAndDeletesTheOwnedEntry(t *testing.T) {
+	stopped := make(chan struct{})
+	var order []string
+	source := &testSource{
+		started: make(chan struct{}, 1), release: make(chan struct{}), stopped: stopped,
+		onStop: func() { order = append(order, "stop") },
+	}
+	lifecycle, err := New(Config[string, string]{
+		Source: source,
+		Admit:  func(context.Context, string, string, time.Time) error { return nil },
+		Apply:  func(context.Context, string, string, string) error { return nil },
+		Delete: func(context.Context, string, string) error { order = append(order, "delete"); return nil },
+		Reset:  func(string) { order = append(order, "reset") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lifecycle.Close)
+	entry, err := lifecycle.Acquire(t.Context(), "meet-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-source.started:
+	case <-time.After(time.Second):
+		t.Fatal("source watch did not start")
+	}
+	close(source.release)
+	if err := entry.WithReady(t.Context(), func(string) error { return nil }); err != nil {
+		t.Fatalf("wait for baseline: %v", err)
+	}
+	if err := lifecycle.Retire(t.Context(), "meet-a"); err != nil {
+		t.Fatalf("retire entry: %v", err)
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("retirement did not stop the source watch")
+	}
+	if len(order) != 3 || order[0] != "reset" || order[1] != "stop" || order[2] != "delete" {
+		t.Fatalf("retirement order=%v, want reset, stop, delete", order)
+	}
+	if err := entry.WithReady(t.Context(), func(string) error { return nil }); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("retired entry use error=%v, want unavailable", err)
+	}
+}
+
 type retrySource struct {
 	mu          sync.Mutex
 	calls       int
