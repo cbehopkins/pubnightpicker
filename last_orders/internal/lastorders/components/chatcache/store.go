@@ -33,6 +33,9 @@ func NewStore(base *basestore.Store) (*Store, error) {
 	`); err != nil {
 		return nil, fmt.Errorf("create chat projection: %w", err)
 	}
+	if _, err := base.DB().ExecContext(context.Background(), `DELETE FROM chat_cache`); err != nil {
+		return nil, fmt.Errorf("discard chat projections from previous process: %w", err)
+	}
 	return &Store{base: base}, nil
 }
 

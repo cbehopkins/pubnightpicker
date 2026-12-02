@@ -39,6 +39,9 @@ func NewStore(base *basestore.Store) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create attendance projection: %w", err)
 	}
+	if _, err := base.DB().ExecContext(context.Background(), `DELETE FROM attendance_cache`); err != nil {
+		return nil, fmt.Errorf("discard attendance projections from previous process: %w", err)
+	}
 	return &Store{base: base}, nil
 }
 

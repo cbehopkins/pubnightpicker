@@ -43,6 +43,9 @@ func NewStore(base *basestore.Store) (*Store, error) {
 	`); err != nil {
 		return nil, fmt.Errorf("create Meet projection: %w", err)
 	}
+	if _, err := base.DB().ExecContext(context.Background(), `DELETE FROM meet_cache`); err != nil {
+		return nil, fmt.Errorf("discard Meet projections from previous process: %w", err)
+	}
 	return &Store{base: base}, nil
 }
 

@@ -60,7 +60,8 @@ func NewService(store *Store, source Source, hub *sse.Hub, logger *slog.Logger, 
 		streamCounts: make(map[string]int), capacityApproachLogged: make(map[string]bool),
 	}
 	lifecycle, err := projectionlifecycle.New(projectionlifecycle.Config[chatScope, chatLifecycleChange]{
-		Capacity: ScopeLimit,
+		Capacity:       ScopeLimit,
+		CapacityPolicy: projectionlifecycle.LeastRecentlyActive[chatScope],
 		CapacityEvicted: func(limit, currentCount int) {
 			logger.Info("chat projection capacity eviction", "limit", limit, "current_count", currentCount)
 		},

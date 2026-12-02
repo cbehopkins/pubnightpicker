@@ -252,6 +252,40 @@ func TestUseReadyReturnsContextErrorBeforeBaseline(t *testing.T) {
 	}
 }
 
+func TestAcquireAndWithReadyShareOneRequestWaitBudget(t *testing.T) {
+	source := &testSource{started: make(chan struct{}, 1), release: make(chan struct{})}
+	lifecycle, err := New(Config[string, string]{
+		Source: source,
+		Admit: func(context.Context, string, string, time.Time) error {
+			time.Sleep(3 * time.Second)
+			return nil
+		},
+		Apply:  func(context.Context, string, string, string) error { return nil },
+		Delete: func(context.Context, string, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lifecycle.Close)
+
+	entry, err := lifecycle.Acquire(t.Context(), "meet-a")
+	if err != nil {
+		t.Fatalf("admit projection: %v", err)
+	}
+	select {
+	case <-source.started:
+	case <-time.After(time.Second):
+		t.Fatal("source watch did not start after admission")
+	}
+	baselineTimer := time.AfterFunc(3*time.Second, func() { close(source.release) })
+	t.Cleanup(func() { baselineTimer.Stop() })
+
+	err = entry.WithReady(t.Context(), func(string) error { return nil })
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("wait across admission and baseline error=%v, want the shared five-second budget to expire", err)
+	}
+}
+
 func TestSweepUsesFixedExpiryAndResetsBeforeStoppingAndDeleting(t *testing.T) {
 	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	stopped := make(chan struct{})
@@ -364,10 +398,11 @@ func TestCapacityEvictsLeastRecentlyActiveEntry(t *testing.T) {
 	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	var resetKeys, deletedKeys []string
 	lifecycle, err := New(Config[string, string]{
-		Source:   capacityTestSource{},
-		Capacity: 2,
-		Admit:    func(context.Context, string, string, time.Time) error { return nil },
-		Apply:    func(context.Context, string, string, string) error { return nil },
+		Source:         capacityTestSource{},
+		Capacity:       2,
+		CapacityPolicy: LeastRecentlyActive[string],
+		Admit:          func(context.Context, string, string, time.Time) error { return nil },
+		Apply:          func(context.Context, string, string, string) error { return nil },
 		Delete: func(_ context.Context, key, _ string) error {
 			deletedKeys = append(deletedKeys, key)
 			return nil
@@ -414,6 +449,49 @@ func TestCapacityEvictsLeastRecentlyActiveEntry(t *testing.T) {
 	}
 	if len(deletedKeys) != 1 || deletedKeys[0] != "most-recent" {
 		t.Fatalf("deleted keys=%v, want [most-recent]", deletedKeys)
+	}
+}
+
+func TestCapacityUsesConfiguredVictimPolicy(t *testing.T) {
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	lifecycle, err := New(Config[string, string]{
+		Source:   capacityTestSource{},
+		Capacity: 2,
+		CapacityPolicy: func(candidates []VictimCandidate[string]) (string, bool) {
+			for _, candidate := range candidates {
+				if candidate.Key == "chosen-victim" {
+					return candidate.Key, true
+				}
+			}
+			return "", false
+		},
+		Admit:  func(context.Context, string, string, time.Time) error { return nil },
+		Apply:  func(context.Context, string, string, string) error { return nil },
+		Delete: func(context.Context, string, string) error { return nil },
+		Now:    func() time.Time { return instant },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lifecycle.Close)
+
+	chosenVictim, err := lifecycle.Acquire(t.Context(), "chosen-victim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant = instant.Add(time.Second)
+	if _, err := lifecycle.Acquire(t.Context(), "other-entry"); err != nil {
+		t.Fatal(err)
+	}
+	if err := chosenVictim.WithReady(t.Context(), func(string) error { return nil }); err != nil {
+		t.Fatalf("make chosen victim ready: %v", err)
+	}
+
+	if _, err := lifecycle.Acquire(t.Context(), "new-entry"); err != nil {
+		t.Fatalf("admit at capacity: %v", err)
+	}
+	if err := chosenVictim.WithReady(t.Context(), func(string) error { return nil }); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("configured victim error=%v, want unavailable", err)
 	}
 }
 
