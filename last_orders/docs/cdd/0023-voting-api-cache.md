@@ -2,9 +2,11 @@
 
 **Status:** Implemented; cutover and lifecycle follow-ups remain  
 **Date:** 2026-11-26  
+**Updated:** 2026-12-02
 **Related:** [HTTP API Architecture](../adr/0012-api-architecture.md);
 [Local Projection Streaming](0013-projection-streaming.md);
 [Global Change Tracking and Opaque SSE Cursors](0014-sse-cursors.md);
+[Reusable Projection Listeners](0015-projection-listeners.md);
 [Reusable SSE Stream Prototype](0017-sse-stream-prototype.md);
 [On-Demand Meet Projections](0019-on-demand-meet-projections.md);
 [OpenAPI](../pubnightpicker-openapi-v1.yaml)
@@ -48,10 +50,10 @@ are committed atomically. Duplicate UIDs in a legacy option array are
 deduplicated and sorted during normalization.
 
 Entries expire six hours after admission. Reads and stream connections do not
-renew the deadline. A one-minute HandPump housekeeping timer evicts expired
-entries, cancels their watches, and deletes only rows with the matching owner
-token. Expiry bounds retention; it is not an authoritative Meet or vote
-deletion.
+renew the deadline. The shared one-minute housekeeping timer in CDD-0015 sweeps
+expired entries. Retirement resets affected voting views, cancels their watches,
+and deletes only rows with the matching owner token. Expiry bounds retention; it
+is not an authoritative Meet or vote deletion.
 
 ## 3. Snapshot Contract and Privacy
 
@@ -138,11 +140,10 @@ browser voting access is exclusively backend-mediated.
 1. **Firestore rules:** Deny browser reads and writes to raw vote documents
    after confirming all frontend voting paths use the API, then enable and
    update the currently skipped rules tests.
-2. **Expiry and active streams:** Cache entries are not renewed by open stream
-   connections, and eviction currently cancels/deletes the cache entry without
-   explicitly resetting its voting view in the SSE hub. Define and implement
-   the desired behavior for a stream that outlives its six-hour cache entry so
-   it cannot silently remain attached to an evicted projection.
+2. **Expiry and active streams:** CDD-0015 defines reset-on-retirement for the
+   shared on-demand lifecycle. Implement this behavior for voting expiry and
+   verify that a stream cannot remain attached to an evicted projection; the
+   client reconnects and receives a complete replacement snapshot.
 3. **Uncertain writes:** The API does not automatically replay a timed-out
    mutation. The UI should refresh server state and let the user reapply the
    latest choice rather than replaying a possibly superseded request.
@@ -158,5 +159,6 @@ rejection of malformed baselines. React hook tests cover the snapshot, mutation,
 and Group stream API paths.
 
 The remaining verification gates are the Firestore rules denial tests and
-deterministic coverage for cache eviction while a stream is active. Tests were
-not run as part of this documentation change.
+deterministic coverage that retirement resets an active voting stream and that
+reconnect receives a complete replacement snapshot. Tests were not run as part
+of this documentation change.
