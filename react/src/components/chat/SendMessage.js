@@ -11,9 +11,9 @@ import { requestLastOrders } from "../../utils/lastOrdersApi";
 const MAX_CHAT_MESSAGE_BYTES = 4096;
 
 /**
- * @param {{ scroll: { current: { scrollIntoView: (options?: ScrollIntoViewOptions) => void } | null }, scope?: ChatScope }} props
+ * @param {{ scroll: { current: { scrollIntoView: (options?: ScrollIntoViewOptions) => void } | null }, scope?: ChatScope, onSent?: () => void }} props
  */
-const SendMessage = ({ scroll, scope }) => {
+const SendMessage = ({ scroll, scope, onSent }) => {
   const [message, setMessage] = useState("");
   const [sendState, setSendState] = useState("idle");
   const [statusMessage, setStatusMessage] = useState("");
@@ -58,7 +58,8 @@ const SendMessage = ({ scroll, scope }) => {
       setMessage("");
       setSendState("idle");
       setStatusMessage("");
-      setTimeout(() => { scroll.current?.scrollIntoView({ behavior: "smooth" }); }, 100);
+      if (onSent) onSent();
+      else scroll.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     } catch (error) {
       const uncertain = error?.code === "connection_error"
         || error?.code === "token_error"

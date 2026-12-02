@@ -35,6 +35,18 @@ beforeEach(() => {
 });
 
 describe("SendMessage", () => {
+    it("notifies the chat after a successful send instead of scheduling a scroll", async () => {
+        const onSent = vi.fn();
+        const scroll = { current: { scrollIntoView: vi.fn() } };
+        render(<SendMessage scroll={scroll} onSent={onSent} />);
+
+        fireEvent.change(screen.getByLabelText("Chat message"), { target: { value: "Hello" } });
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+        await waitFor(() => expect(onSent).toHaveBeenCalledOnce());
+        expect(scroll.current.scrollIntoView).not.toHaveBeenCalled();
+    });
+
     it("posts global and Meet scopes explicitly through Last Orders", async () => {
         const { rerender } = render(<SendMessage scroll={{ current: null }} scope={{ scopeType: "global", scopeId: "main" }} />);
         fireEvent.change(screen.getByLabelText("Chat message"), { target: { value: "Hello global" } });
