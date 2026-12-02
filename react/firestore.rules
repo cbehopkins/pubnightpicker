@@ -48,18 +48,6 @@ service cloud.firestore {
         && d.scopeId.size() > 0;
     }
 
-    function isValidAdminMessageAnonymization() {
-      let d = request.resource.data;
-      return d.diff(resource.data).affectedKeys().hasOnly([
-          "uid", "name", "text", "deletedUserUid", "deletedAt"
-        ])
-        && d.uid == "__deleted_user__"
-        && d.name == "Deleted User"
-        && d.text == "{user deleted}"
-        && d.deletedUserUid == resource.data.uid
-        && d.deletedAt == request.time;
-    }
-
     function canUseNotificationPing() {
       return isAdmin() || canCreatePoll() || canCompletePoll();
     }
@@ -370,16 +358,9 @@ service cloud.firestore {
       allow delete: if request.auth != null && (request.auth.uid == userId || isAdmin());
     }
     
-    // Admins can read/anonymize messages for account deletion; chat permissions remain separate.
+    // Chat is API-only. Account cleanup/export and notification processing use backend SDK access.
     match /messages/{messageId} {
-      allow read: if isAdmin() || canChat() ||
-                    (request.auth != null && request.auth.uid == resource.data.uid);
-      allow create: if canChat() && isValidNewMessage();
-      allow update: if (isAdmin() && isValidAdminMessageAnonymization()) ||
-                      canDeleteAnyMessage() ||
-                      (request.auth != null && resource.data.uid == request.auth.uid);
-      allow delete: if canDeleteAnyMessage() || 
-                      (request.auth != null && resource.data.uid == request.auth.uid);
+      allow read, write: if false;
     }
 
     // Chat push actions - written by admin SDK notifier only; no client access

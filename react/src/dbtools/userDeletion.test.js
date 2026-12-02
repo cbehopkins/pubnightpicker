@@ -24,11 +24,45 @@ vi.mock("../utils/lastOrdersApi", () => ({ requestLastOrders: requestLastOrdersM
 
 import { deleteUserAppData, deletionSummaryLines, summarizeDeletionResult } from "./userDeletion";
 
-describe("account attendance cleanup", () => {
+describe("account deletion cleanup", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         requestLastOrdersMock.mockReset();
         requestLastOrdersMock.mockResolvedValue({ updatedDocuments: 2 });
+    });
+
+    it("uses the authenticated backend to anonymize self-service messages", async () => {
+        const result = await deleteUserAppData("user");
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/account/messages/cleanup", { method: "POST" });
+        expect(collectionMock.mock.calls.some((parts) => parts.includes("messages"))).toBe(false);
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Messages anonymized: 2");
+    });
+
+    it("reports an empty or fully retried backend cleanup as zero messages", async () => {
+        requestLastOrdersMock.mockImplementation(async (path) => {
+            if (path === "api/account/messages/cleanup") return { updatedDocuments: 0 };
+            return { updatedDocuments: 0 };
+        });
+
+        const result = await deleteUserAppData("user");
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Messages anonymized: 0");
+    });
+
+    it("stops self-service deletion and preserves an actionable backend cleanup failure", async () => {
+        requestLastOrdersMock.mockImplementation(async (path) => {
+            if (path === "api/account/messages/cleanup") throw new Error("Unable to remove account messages");
+            return { updatedDocuments: 0 };
+        });
+
+        await expect(deleteUserAppData("user")).rejects.toThrow("Unable to remove account messages");
+        expect(deleteDocMock).not.toHaveBeenCalled();
+    });
+
+    it("uses the backend message cleanup regardless of legacy options", async () => {
+        const result = await deleteUserAppData("user", { removeRoles: true });
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/account/messages/cleanup", { method: "POST" });
+        expect(collectionMock.mock.calls.some((parts) => parts.includes("messages"))).toBe(false);
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Messages anonymized: 2");
     });
 
     it("waits for the self-service backend cleanup and reports its count", async () => {
@@ -38,11 +72,11 @@ describe("account attendance cleanup", () => {
         expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance docs updated: 2");
     });
 
-    it("marks admin attendance cleanup as queued without accessing it directly", async () => {
+    it("ignores legacy admin options and uses backend attendance cleanup", async () => {
         const result = await deleteUserAppData("user", { removeRoles: true });
-        expect(requestLastOrdersMock).not.toHaveBeenCalled();
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/account/attendance/cleanup", { method: "POST" });
         expect(collectionMock.mock.calls.some((parts) => parts.includes("attendance"))).toBe(false);
-        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance cleanup: queued for trusted backend");
+        expect(deletionSummaryLines(summarizeDeletionResult(result))).toContain("Attendance docs updated: 2");
     });
 
     it("does not delete profiles when backend attendance cleanup fails", async () => {

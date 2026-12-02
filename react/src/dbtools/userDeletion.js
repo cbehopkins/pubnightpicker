@@ -1,21 +1,11 @@
 import {
     collection,
     deleteDoc,
-    deleteField,
     doc,
     getDocs,
-    query,
-    serverTimestamp,
-    setDoc,
-    updateDoc,
-    where,
 } from "firebase/firestore";
 import { db } from "../firebase";
 import { requestLastOrders } from "../utils/lastOrdersApi";
-
-export const DELETED_USER_UID = "__deleted_user__";
-export const DELETED_USER_NAME = "Deleted User";
-export const DELETED_USER_MESSAGE = "{user deleted}";
 
 /**
  * @typedef {Object} DeletionSummary
@@ -74,27 +64,6 @@ export function deletionSummaryLines(summary) {
 /**
  * @param {string} targetUid
  */
-export async function anonymizeUserMessages(targetUid) {
-    const messagesSnapshot = await getDocs(query(collection(db, "messages"), where("uid", "==", targetUid)));
-    let updatedDocs = 0;
-
-    for (const messageDoc of messagesSnapshot.docs) {
-        await updateDoc(messageDoc.ref, {
-            uid: DELETED_USER_UID,
-            name: DELETED_USER_NAME,
-            text: DELETED_USER_MESSAGE,
-            deletedUserUid: targetUid,
-            deletedAt: serverTimestamp(),
-        });
-        updatedDocs += 1;
-    }
-
-    return { updatedDocs };
-}
-
-/**
- * @param {string} targetUid
- */
 export async function deleteUserPushEndpoints(targetUid) {
     const pushSnapshot = await getDocs(collection(db, "users", targetUid, "push_endpoints"));
     let deletedDocs = 0;
@@ -122,33 +91,13 @@ export async function deleteUserProfileDocs(targetUid) {
 /**
  * @param {string} targetUid
  */
-export async function removeUserFromRoles(targetUid) {
-    const rolesSnapshot = await getDocs(collection(db, "roles"));
-    let updatedRoleDocs = 0;
-
-    for (const roleDoc of rolesSnapshot.docs) {
-        await setDoc(roleDoc.ref, { [targetUid]: deleteField() }, { merge: true });
-        updatedRoleDocs += 1;
-    }
-
-    return { updatedRoleDocs };
-}
-
-/**
- * @param {string} targetUid
- * @param {{ removeRoles?: boolean }} [options]
- */
-export async function deleteUserAppData(targetUid, options = {}) {
-    const removeRoles = options.removeRoles === true;
-
+export async function deleteUserAppData(targetUid) {
     const [votesResult, attendanceResult, messages, pushEndpoints] = await Promise.all([
-        removeRoles
-            ? Promise.resolve({ updatedDocuments: 0, backendPending: true })
-            : requestLastOrders("api/account/votes/cleanup", { method: "POST" }),
-        removeRoles
-            ? Promise.resolve({ updatedDocuments: 0, backendPending: true })
-            : requestLastOrders("api/account/attendance/cleanup", { method: "POST" }),
-        anonymizeUserMessages(targetUid),
+        requestLastOrders("api/account/votes/cleanup", { method: "POST" }),
+        requestLastOrders("api/account/attendance/cleanup", { method: "POST" }),
+        requestLastOrders("api/account/messages/cleanup", { method: "POST" }).then((result) => ({
+            updatedDocs: Number(result?.updatedDocuments || 0),
+        })),
         deleteUserPushEndpoints(targetUid),
     ]);
 
@@ -161,7 +110,7 @@ export async function deleteUserAppData(targetUid, options = {}) {
         backendPending: attendanceResult?.backendPending === true,
     };
 
-    const roles = removeRoles ? await removeUserFromRoles(targetUid) : { updatedRoleDocs: 0 };
+    const roles = { updatedRoleDocs: 0 };
     const profiles = await deleteUserProfileDocs(targetUid);
 
     return {

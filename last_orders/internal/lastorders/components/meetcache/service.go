@@ -30,6 +30,7 @@ type Service struct {
 	diagnostics   bool
 	hub           *sse.Hub
 	attendanceHub *sse.Hub
+	chatHub       *sse.Hub
 	mu            sync.Mutex
 	entries       map[string]*entry
 	closed        bool
@@ -48,6 +49,7 @@ type entry struct {
 	retired       bool
 	failureLogged bool
 	watch         *sourcewatch.Watch
+	lifecycle     *sourcewatch.Lifecycle
 }
 
 func NewService(store *Store, source Source, logger *slog.Logger, now func() time.Time) (*Service, error) {
@@ -84,6 +86,9 @@ func NewServiceWithHubs(store *Store, source Source, logger *slog.Logger, now fu
 	}
 	if len(hubs) > 1 {
 		service.attendanceHub = hubs[1]
+	}
+	if len(hubs) > 2 {
+		service.chatHub = hubs[2]
 	}
 	return service, nil
 }
@@ -169,6 +174,7 @@ func (s *Service) admit(meetID string) (*entry, error) {
 		ctx:        watchCtx,
 		cancel:     cancel,
 		changed:    make(chan struct{}),
+		lifecycle:  sourcewatch.NewLifecycle(),
 	}
 	s.entries[meetID] = current
 	if s.diagnostics {
@@ -279,7 +285,7 @@ func (s *Service) apply(current *entry, projection Projection, sourceVersion tim
 
 func (s *Service) setStream(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
-	if s.entries[current.id] != current || current.retired {
+	if s.entries[current.id] != current || current.retired || !current.lifecycle.AttachWatch(watch) {
 		s.mu.Unlock()
 		watch.Stop()
 		return
@@ -293,6 +299,7 @@ func (s *Service) setStream(current *entry, watch *sourcewatch.Watch) {
 
 func (s *Service) clearStream(current *entry, watch *sourcewatch.Watch) {
 	s.mu.Lock()
+	current.lifecycle.ClearWatch(watch)
 	if current.watch == watch {
 		current.watch = nil
 	}
@@ -347,7 +354,10 @@ func (s *Service) retireMissing(current *entry) {
 	current.missing = true
 	current.retired = true
 	current.cancel()
-	watch := current.watch
+	watch := current.lifecycle.Retire()
+	if watch == nil {
+		watch = current.watch
+	}
 	current.watch = nil
 	signal(current)
 	if s.diagnostics {
@@ -355,6 +365,9 @@ func (s *Service) retireMissing(current *entry) {
 	}
 	s.mu.Unlock()
 	watch.Stop()
+	if s.chatHub != nil {
+		s.chatHub.ResetView("chat:meet:" + current.id)
+	}
 	_ = s.store.DeleteIfOwner(context.Background(), current.id, current.owner)
 }
 
@@ -380,10 +393,10 @@ func (s *Service) EvictExpired(ctx context.Context, now time.Time) error {
 			delete(s.entries, expired.ID)
 			current.retired = true
 			current.cancel()
-			if current.watch != nil {
-				watches = append(watches, current.watch)
-				current.watch = nil
+			if watch := current.lifecycle.Retire(); watch != nil {
+				watches = append(watches, watch)
 			}
+			current.watch = nil
 			signal(current)
 			if s.diagnostics {
 				s.logger.Info("Meet projection evicted", "meet_id", maskedMeetID(expired.ID))
@@ -414,10 +427,10 @@ func (s *Service) Close() {
 		delete(s.entries, id)
 		current.retired = true
 		current.cancel()
-		if current.watch != nil {
-			watches = append(watches, current.watch)
-			current.watch = nil
+		if watch := current.lifecycle.Retire(); watch != nil {
+			watches = append(watches, watch)
 		}
+		current.watch = nil
 		signal(current)
 	}
 	s.mu.Unlock()

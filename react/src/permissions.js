@@ -48,6 +48,16 @@ export function hasPermissionInRoles(roles, roleName, uid) {
         return false;
     }
 
+    if (roleName !== "admin") {
+        const adminValue = roles.admin;
+        if (adminValue === true) {
+            return true;
+        }
+        if (adminValue && typeof adminValue === "object" && adminValue[uid] === true) {
+            return true;
+        }
+    }
+
     const roleValue = roles[roleName];
     if (roleValue === true) {
         return true;

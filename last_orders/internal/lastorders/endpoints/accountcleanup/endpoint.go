@@ -18,12 +18,14 @@ type Cleaner interface {
 type Endpoint struct {
 	Cleaner           Cleaner
 	AttendanceCleaner Cleaner
+	MessageCleaner    Cleaner
 	Auth              firebaseauth.Verifier
 }
 
 func (e *Endpoint) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/account/votes/cleanup", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.cleanup)))
 	mux.Handle("POST /api/account/attendance/cleanup", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.cleanupAttendance)))
+	mux.Handle("POST /api/account/messages/cleanup", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.cleanupMessages)))
 }
 
 func (e *Endpoint) cleanup(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +34,10 @@ func (e *Endpoint) cleanup(w http.ResponseWriter, r *http.Request) {
 
 func (e *Endpoint) cleanupAttendance(w http.ResponseWriter, r *http.Request) {
 	e.runCleanup(w, r, e.AttendanceCleaner, "attendance")
+}
+
+func (e *Endpoint) cleanupMessages(w http.ResponseWriter, r *http.Request) {
+	e.runCleanup(w, r, e.MessageCleaner, "messages")
 }
 
 func (e *Endpoint) runCleanup(w http.ResponseWriter, r *http.Request, cleaner Cleaner, resource string) {

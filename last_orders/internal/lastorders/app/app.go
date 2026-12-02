@@ -23,6 +23,7 @@ import (
 	"last_orders/internal/lastorders/components/attendancecache"
 	"last_orders/internal/lastorders/components/attendancestats"
 	"last_orders/internal/lastorders/components/autopopulate"
+	"last_orders/internal/lastorders/components/chatcache"
 	"last_orders/internal/lastorders/components/completionactions"
 	"last_orders/internal/lastorders/components/currentmeetcache"
 	"last_orders/internal/lastorders/components/diagnosticsconfig"
@@ -56,6 +57,7 @@ import (
 	venuecachelistener "last_orders/internal/lastorders/database/listeners/venuecache"
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
+	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
@@ -77,6 +79,7 @@ import (
 	autocompletesvc "last_orders/internal/lastorders/services/autocomplete"
 	logsvc "last_orders/internal/lastorders/services/log"
 	meetwritesvc "last_orders/internal/lastorders/services/meetwrite"
+	"last_orders/internal/lastorders/services/messagecleanup"
 	"last_orders/internal/lastorders/services/votecleanup"
 	"last_orders/internal/lastorders/truths"
 
@@ -183,6 +186,7 @@ type Config struct {
 	AutocompleteSource        autocompletesvc.Source
 	PushSources               pushsources.Source
 	ChatMessageSource         chatmessagelistener.Source
+	ChatCacheSource           chatcache.Source
 	PushTestSource            pushtestlistener.Source
 	NotificationMirrorSource  notificationmirrorlistener.Source
 	TestEmailSource           testemaillistener.Source
@@ -243,8 +247,13 @@ type App struct {
 	groupCacheStarted           bool
 	venueStreamHub              *sse.Hub
 	venueCursorCodec            *sse.CursorCodec
+	chatCursorCodec             *sse.CursorCodec
 	votingStreamHub             *sse.Hub
 	votingStreamReady           chan struct{}
+	chatCacheStore              *chatcache.Store
+	chatCacheService            *chatcache.Service
+	chatStreamHub               *sse.Hub
+	chatStreamReady             chan struct{}
 	notificationProfileListener *notificationprofilelistener.Listener
 	httpServer                  *http.Server
 	httpListener                net.Listener
@@ -420,8 +429,30 @@ func New(cfg Config) (application *App, err error) {
 	}
 	venueStreamHub := sse.NewHub()
 	votingStreamHub := sse.NewHub()
+	chatStreamHub := sse.NewHub()
 	votingStreamReady := make(chan struct{})
+	chatStreamReady := make(chan struct{})
 	close(votingStreamReady)
+	close(chatStreamReady)
+	var chatCacheStore *chatcache.Store
+	var chatCacheService *chatcache.Service
+	if firestoreClient != nil && cfg.Component != "landlord" {
+		chatCacheStore, err = chatcache.NewStore(baseStore)
+		if err != nil {
+			return nil, fmt.Errorf("init chat cache store: %w", err)
+		}
+		chatSource := cfg.ChatCacheSource
+		if chatSource == nil {
+			chatSource, err = chatcache.NewFirestoreSource(firestoreClient)
+			if err != nil {
+				return nil, err
+			}
+		}
+		chatCacheService, err = chatcache.NewService(chatCacheStore, chatSource, chatStreamHub, cfg.Logger, cfg.Clock.Now)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var meetCacheService *meetcache.Service
 	var votingCacheService *votecache.Service
 	var votingProfileReader *votecache.ProfileReader
@@ -436,7 +467,7 @@ func New(cfg Config) (application *App, err error) {
 		if err != nil {
 			return nil, err
 		}
-		meetCacheService, err = meetcache.NewServiceWithHubs(meetCacheStore, meetSource, cfg.Logger, cfg.Clock.Now, votingStreamHub, venueStreamHub)
+		meetCacheService, err = meetcache.NewServiceWithHubs(meetCacheStore, meetSource, cfg.Logger, cfg.Clock.Now, votingStreamHub, venueStreamHub, chatStreamHub)
 		if err != nil {
 			return nil, err
 		}
@@ -564,6 +595,13 @@ func New(cfg Config) (application *App, err error) {
 			}
 			periodicTimers = append(periodicTimers, timer)
 		}
+		if chatCacheService != nil {
+			timer, err := registerChatProjectionHousekeeping(cellarRuntime, chatCacheService, cfg.Clock, cfg.Logger)
+			if err != nil {
+				return nil, err
+			}
+			periodicTimers = append(periodicTimers, timer)
+		}
 		if attendanceCacheService != nil {
 			timer, err := registerAttendanceProjectionHousekeeping(cellarRuntime, attendanceCacheService, cfg.Clock, cfg.Logger)
 			if err != nil {
@@ -602,6 +640,10 @@ func New(cfg Config) (application *App, err error) {
 			groupCacheService:           groupCacheService,
 			notificationProfileStore:    notificationProfileStore,
 			notificationProfileService:  notificationProfileService,
+			chatCacheStore:              chatCacheStore,
+			chatCacheService:            chatCacheService,
+			chatStreamHub:               chatStreamHub,
+			chatStreamReady:             chatStreamReady,
 			venueCacheListener:          venueCacheListener,
 			venueStreamHub:              venueStreamHub,
 			votingStreamHub:             votingStreamHub,
@@ -936,6 +978,11 @@ func New(cfg Config) (application *App, err error) {
 			return nil, err
 		}
 	}
+	if chatCacheService != nil {
+		if _, err := registerChatProjectionHousekeeping(cellarRuntime, chatCacheService, cfg.Clock, cfg.Logger); err != nil {
+			return nil, err
+		}
+	}
 	var attendanceProjectionTimer *cellar.Timer
 	if attendanceCacheService != nil {
 		attendanceProjectionTimer, err = registerAttendanceProjectionHousekeeping(cellarRuntime, attendanceCacheService, cfg.Clock, cfg.Logger)
@@ -1228,6 +1275,10 @@ func New(cfg Config) (application *App, err error) {
 		groupCacheService:           groupCacheService,
 		notificationProfileStore:    notificationProfileStore,
 		notificationProfileService:  notificationProfileService,
+		chatCacheStore:              chatCacheStore,
+		chatCacheService:            chatCacheService,
+		chatStreamHub:               chatStreamHub,
+		chatStreamReady:             chatStreamReady,
 		firestoreClient:             firestoreClient,
 		cellarRuntime:               cellarRuntime,
 		emailPlugin:                 emailPlugin,
@@ -1296,25 +1347,6 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	if cfg.HTTPAddr == "" {
 		return nil
 	}
-	apiMux := http.NewServeMux()
-	authenticated := func(handler http.Handler) http.Handler { return firebaseauth.Middleware(cfg.AuthVerifier, handler) }
-	apiMux.Handle("POST /api/ping", authenticated(&pingendpoint.Endpoint{Logger: cfg.Logger}))
-	apiMux.Handle("POST /api/email-history", authenticated(&emailhistoryendpoint.Endpoint{Store: history, Logger: cfg.Logger}))
-	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
-	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
-	groupEndpoint.Register(apiMux)
-	if application.firestoreClient != nil {
-		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
-		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
-		if err != nil {
-			return err
-		}
-		attendanceCleaner, err := attendancecleanup.NewFirestoreCleaner(application.firestoreClient)
-		if err != nil {
-			return err
-		}
-		(&accountcleanupendpoint.Endpoint{Cleaner: voteCleaner, AttendanceCleaner: attendanceCleaner, Auth: cfg.AuthVerifier}).Register(apiMux)
-	}
 	key := cfg.CursorSigningKey
 	if len(key) == 0 {
 		venueCursorSecret := os.Getenv("LAST_ORDERS_CURSOR_HMAC_KEY")
@@ -1332,6 +1364,59 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		return err
 	}
 	application.venueCursorCodec = codec
+	application.chatCursorCodec = codec
+
+	apiMux := http.NewServeMux()
+	authenticated := func(handler http.Handler) http.Handler { return firebaseauth.Middleware(cfg.AuthVerifier, handler) }
+	apiMux.Handle("POST /api/ping", authenticated(&pingendpoint.Endpoint{Logger: cfg.Logger}))
+	apiMux.Handle("POST /api/email-history", authenticated(&emailhistoryendpoint.Endpoint{Store: history, Logger: cfg.Logger}))
+	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
+	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
+	groupEndpoint.Register(apiMux)
+	if application.firestoreClient != nil {
+		chatAuthorizer, err := chatendpoint.NewFirestoreAuthorizer(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatProfiles, err := chatendpoint.NewFirestoreProfiles(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatMeets, err := chatendpoint.NewFirestoreMeets(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatWriter, err := chatendpoint.NewFirestoreWriter(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		chatHistory, err := chatendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		var pageReader chatendpoint.PageReader
+		var streamAdmissions chatendpoint.StreamAdmissions
+		if application.chatCacheService != nil {
+			pageReader = application.chatCacheService
+			streamAdmissions = application.chatCacheService
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: pageReader, OlderReader: chatHistory, StreamAdmissions: streamAdmissions, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
+
+		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
+		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		attendanceCleaner, err := attendancecleanup.NewFirestoreCleaner(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		messageCleaner, err := messagecleanup.NewFirestoreCleaner(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&accountcleanupendpoint.Endpoint{Cleaner: voteCleaner, AttendanceCleaner: attendanceCleaner, MessageCleaner: messageCleaner, Auth: cfg.AuthVerifier}).Register(apiMux)
+	}
 	editTokenCodec, err := venuesendpoint.NewEditTokenCodec(key)
 	if err != nil {
 		return fmt.Errorf("create venue edit token codec: %w", err)
@@ -1376,7 +1461,7 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
-		application.roleAuthorizationListener, err = roleauthorizationlistener.New(roleSource, invalidator.InvalidateGlobalAdmins, cfg.Logger, application.venueStreamHub)
+		application.roleAuthorizationListener, err = roleauthorizationlistener.New(roleSource, invalidator.InvalidateGlobalAdmins, cfg.Logger, application.venueStreamHub, application.chatStreamHub)
 		if err != nil {
 			return err
 		}
@@ -1418,6 +1503,13 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		if err != nil {
 			return err
 		}
+	}
+	if application.firestoreClient != nil {
+		chatStore, err := chatendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: writeAuthorizer, Store: chatStore}).Register(apiMux)
 	}
 	(&meetsendpoint.Endpoint{
 		Reader: application.meetCacheService, Venues: application.venueCacheService,
@@ -1465,6 +1557,28 @@ func registerMeetProjectionHousekeeping(runtime *cellar.Cellar, service *meetcac
 	}, func(ctx context.Context) error {
 		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
 			logger.Error("Meet projection housekeeping failed", "err", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := timer.Register(runtime); err != nil {
+		return nil, err
+	}
+	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
+		return nil, err
+	}
+	return timer, nil
+}
+
+func registerChatProjectionHousekeeping(runtime *cellar.Cellar, service *chatcache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
+	timer, err := cellar.NewTimer("chat-projection.housekeeping", cellar.TimerConfig{
+		Interval: time.Minute,
+		Mode:     cellar.TimerFixedRate,
+	}, func(ctx context.Context) error {
+		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
+			logger.Error("chat projection housekeeping failed", "err", err)
 		}
 		return nil
 	})
@@ -2081,6 +2195,9 @@ func (a *App) Close() error {
 	if a.currentMeetCacheService != nil {
 		a.currentMeetCacheService.Close()
 	}
+	if a.chatCacheService != nil {
+		a.chatCacheService.Close()
+	}
 	a.runMu.Lock()
 	runCancel := a.runCancel
 	runDone := a.runDone
@@ -2113,6 +2230,9 @@ func (a *App) closeListeners() error {
 	}
 	if a.votingStreamHub != nil {
 		a.votingStreamHub.Shutdown()
+	}
+	if a.chatStreamHub != nil {
+		a.chatStreamHub.Shutdown()
 	}
 	if a.diagnosticsConfiguration != nil {
 		closeErrs = append(closeErrs, a.diagnosticsConfiguration.Close())

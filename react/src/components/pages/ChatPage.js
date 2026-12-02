@@ -7,7 +7,6 @@ import { useAuthState } from "react-firebase-hooks/auth";
 import { doc, getDoc } from "firebase/firestore";
 import ChatBox from "../chat/ChatBox";
 import ChatMuteButton from "../chat/ChatMuteButton";
-import useRole from "../../hooks/useRole";
 import { auth, db } from "../../firebase";
 import { setEventChatMuted, setGlobalChatMuted } from "../../push/webPush";
 import styles from "../chat/chat.module.css";
@@ -17,7 +16,6 @@ import styles from "../chat/chat.module.css";
 export default function ChatPage() {
     const [user, authLoading] = useAuthState(auth);
     const uid = useSelector(/** @param {RootState} state */(state) => state.auth.uid);
-    const canChat = useRole("canChat");
     const navigate = useNavigate();
     const { meetId } = useParams();
     const [eventChatMuted, setEventChatMutedState] = useState(false);
@@ -36,7 +34,7 @@ export default function ChatPage() {
         if (!meetId) {
             return undefined;
         }
-        return { scopeType: /** @type {"event"} */ ("event"), scopeId: meetId };
+        return { scopeType: /** @type {"meet"} */ ("meet"), scopeId: meetId };
     }, [meetId]);
 
     useEffect(() => {
@@ -161,6 +159,6 @@ export default function ChatPage() {
                 </small>
             )}
         </div>
-        {canChat && <ChatBox scope={chatScope} />}
+        <ChatBox scope={chatScope} />
     </div>;
 }

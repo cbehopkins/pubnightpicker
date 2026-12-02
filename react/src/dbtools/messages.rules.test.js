@@ -6,8 +6,7 @@ import {
     initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from "firebase/firestore";
-import { DELETED_USER_MESSAGE, DELETED_USER_NAME, DELETED_USER_UID } from "./userDeletion";
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from "firebase/firestore";
 
 vi.mock("../firebase", () => ({ db: {} }));
 
@@ -77,10 +76,10 @@ beforeEach(async () => {
     });
 });
 
-describe("messages firestore rules — reads", () => {
-    it("allows canChat users to read messages", async () => {
+describe("messages firestore rules — migrated browser access", () => {
+    it("denies canChat users reading messages", async () => {
         const db = testEnv.authenticatedContext("user-a").firestore();
-        await assertSucceeds(getDoc(doc(db, "messages", "existing-msg")));
+        await assertFails(getDoc(doc(db, "messages", "existing-msg")));
     });
 
     it("denies unauthenticated reads", async () => {
@@ -93,27 +92,20 @@ describe("messages firestore rules — reads", () => {
         await assertFails(getDoc(doc(db, "messages", "existing-msg")));
     });
 
-    it("allows users without canChat to query only their own messages", async () => {
+    it("denies users without canChat reading or querying messages", async () => {
         const db = testEnv.authenticatedContext("user-no-role").firestore();
-        const ownMessages = await assertSucceeds(
-            getDocs(query(collection(db, "messages"), where("uid", "==", "user-no-role")))
-        );
-        expect(ownMessages.size).toBe(1);
+        await assertFails(getDoc(doc(db, "messages", "self-only-msg")));
         await assertFails(
-            getDocs(query(collection(db, "messages"), where("uid", "==", "user-a")))
+            getDocs(query(collection(db, "messages"), where("uid", "==", "user-no-role")))
         );
     });
 });
 
 describe("messages firestore rules — creates", () => {
-    it("allows canChat user to create a valid global message", async () => {
+    it("denies canChat users creating global or event messages", async () => {
         const db = testEnv.authenticatedContext("user-a").firestore();
-        await assertSucceeds(addDoc(collection(db, "messages"), globalMessage()));
-    });
-
-    it("allows canChat user to create a valid event message", async () => {
-        const db = testEnv.authenticatedContext("user-a").firestore();
-        await assertSucceeds(addDoc(collection(db, "messages"), eventMessage("poll-1")));
+        await assertFails(addDoc(collection(db, "messages"), globalMessage()));
+        await assertFails(addDoc(collection(db, "messages"), eventMessage("poll-1")));
     });
 
     it("denies create without scopeType", async () => {
@@ -155,35 +147,7 @@ describe("messages firestore rules — creates", () => {
     });
 });
 
-describe("admin account deletion message anonymization", () => {
-    function anonymization(overrides = {}) {
-        return {
-            uid: DELETED_USER_UID,
-            name: DELETED_USER_NAME,
-            text: DELETED_USER_MESSAGE,
-            deletedUserUid: "user-a",
-            deletedAt: serverTimestamp(),
-            ...overrides,
-        };
-    }
-
-    it("allows an admin without chat or moderation roles to query and anonymize a user's messages", async () => {
-        await testEnv.withSecurityRulesDisabled(async (context) => {
-            await deleteDoc(doc(context.firestore(), "roles", "canChat"));
-            await deleteDoc(doc(context.firestore(), "roles", "canDeleteAnyMessage"));
-        });
-        const db = testEnv.authenticatedContext("adminUser").firestore();
-        const snapshot = await assertSucceeds(getDocs(query(collection(db, "messages"), where("uid", "==", "user-a"))));
-        expect(snapshot.size).toBe(1);
-        await assertSucceeds(updateDoc(snapshot.docs[0].ref, anonymization()));
-        const data = (await getDoc(snapshot.docs[0].ref)).data();
-        expect(data).toMatchObject({
-            uid: DELETED_USER_UID, name: DELETED_USER_NAME, text: DELETED_USER_MESSAGE,
-            deletedUserUid: "user-a", scopeType: "global", scopeId: "main",
-        });
-        expect(data.createdAt.toDate()).toEqual(baseTimestamp);
-        expect(data.deletedAt).toBeDefined();
-    });
+describe("account and admin message access", () => {
 
     it("denies the cleanup query for non-admins without chat permission and anonymous users", async () => {
         for (const context of [testEnv.authenticatedContext("user-no-role"), testEnv.unauthenticatedContext()]) {
@@ -193,7 +157,13 @@ describe("admin account deletion message anonymization", () => {
 
     it("denies cross-user anonymization by a non-admin", async () => {
         const db = testEnv.authenticatedContext("user-b").firestore();
-        await assertFails(updateDoc(doc(db, "messages", "existing-msg"), anonymization()));
+        await assertFails(updateDoc(doc(db, "messages", "existing-msg"), {
+            uid: "__deleted_user__",
+            name: "Deleted User",
+            text: "{user deleted}",
+            deletedUserUid: "user-a",
+            deletedAt: baseTimestamp,
+        }));
     });
 
     it("does not give an admin without chat or moderation roles general message write permissions", async () => {
@@ -204,9 +174,9 @@ describe("admin account deletion message anonymization", () => {
         await assertFails(deleteDoc(ref));
     });
 
-    it("denies incomplete or altered anonymization and changes to message scope", async () => {
+    it("denies incomplete or altered anonymization and scope changes", async () => {
         const ref = doc(testEnv.authenticatedContext("adminUser").firestore(), "messages", "existing-msg");
-        for (const overrides of [
+        for (const update of [
             { uid: "other-user" },
             { name: "Not anonymized" },
             { text: "Not anonymized" },
@@ -214,15 +184,15 @@ describe("admin account deletion message anonymization", () => {
             { deletedAt: baseTimestamp },
             { scopeId: "other-poll" },
         ]) {
-            await assertFails(updateDoc(ref, anonymization(overrides)));
+            await assertFails(updateDoc(ref, update));
         }
     });
 });
 
 describe("messages firestore rules — deletes", () => {
-    it("allows a user to delete their own message", async () => {
+    it("denies a user deleting their own message", async () => {
         const db = testEnv.authenticatedContext("user-a").firestore();
-        await assertSucceeds(deleteDoc(doc(db, "messages", "existing-msg")));
+        await assertFails(deleteDoc(doc(db, "messages", "existing-msg")));
     });
 
     it("denies a user deleting another user's message", async () => {
@@ -230,9 +200,9 @@ describe("messages firestore rules — deletes", () => {
         await assertFails(deleteDoc(doc(db, "messages", "other-msg")));
     });
 
-    it("allows canDeleteAnyMessage to delete any message", async () => {
+    it("denies canDeleteAnyMessage deleting directly", async () => {
         const db = testEnv.authenticatedContext("moderator").firestore();
-        await assertSucceeds(deleteDoc(doc(db, "messages", "other-msg")));
+        await assertFails(deleteDoc(doc(db, "messages", "other-msg")));
     });
 
     it("denies unauthenticated deletes", async () => {
@@ -242,9 +212,9 @@ describe("messages firestore rules — deletes", () => {
 });
 
 describe("messages firestore rules — updates", () => {
-    it("allows a user to update their own message", async () => {
+    it("denies a user updating their own message", async () => {
         const db = testEnv.authenticatedContext("user-a").firestore();
-        await assertSucceeds(updateDoc(doc(db, "messages", "existing-msg"), { text: "edited" }));
+        await assertFails(updateDoc(doc(db, "messages", "existing-msg"), { text: "edited" }));
     });
 
     it("denies a user updating another user's message", async () => {
@@ -252,9 +222,9 @@ describe("messages firestore rules — updates", () => {
         await assertFails(updateDoc(doc(db, "messages", "other-msg"), { text: "edited" }));
     });
 
-    it("allows canDeleteAnyMessage to update any message", async () => {
+    it("denies canDeleteAnyMessage updating directly", async () => {
         const db = testEnv.authenticatedContext("moderator").firestore();
-        await assertSucceeds(updateDoc(doc(db, "messages", "other-msg"), { text: "moderated" }));
+        await assertFails(updateDoc(doc(db, "messages", "other-msg"), { text: "moderated" }));
     });
 });
 

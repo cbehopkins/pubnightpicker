@@ -2,105 +2,325 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ─── Firestore mock ───────────────────────────────────────────────────────────
-
-const { onSnapshotMock, queryMock, collectionMock, orderByMock, limitMock, whereMock } =
-    vi.hoisted(() => ({
-        onSnapshotMock: vi.fn(),
-        queryMock: vi.fn((...args) => ({ _args: args })),
-        collectionMock: vi.fn((db, name) => ({ _col: name })),
-        orderByMock: vi.fn((field, dir) => ({ _orderBy: [field, dir] })),
-        limitMock: vi.fn((n) => ({ _limit: n })),
-        whereMock: vi.fn((field, op, val) => ({ _where: [field, op, val] })),
-    }));
-
-vi.mock("firebase/firestore", () => ({
-    query: queryMock,
-    collection: collectionMock,
-    orderBy: orderByMock,
-    limit: limitMock,
-    where: whereMock,
-    onSnapshot: onSnapshotMock,
+const { requestMock, streamMock, canChat, streamOptions } = vi.hoisted(() => ({
+    requestMock: vi.fn(),
+    streamMock: vi.fn(() => Promise.resolve()),
+    canChat: { value: true },
+    streamOptions: [],
 }));
 
-vi.mock("../../firebase", () => ({ db: {} }));
+vi.mock("../../utils/lastOrdersApi", () => ({
+    LastOrdersApiError: class LastOrdersApiError extends Error {
+        constructor(code, message, details = {}) { super(message); this.code = code; this.status = details.status; }
+    },
+    requestLastOrders: requestMock,
+    streamLastOrders: (path, options) => { streamOptions.push({ path, options }); return streamMock(path, options); },
+}));
 vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
+vi.mock("../../hooks/useRole", () => ({ default: () => canChat.value }));
 vi.mock("./SendMessage", () => ({ default: () => null }));
-vi.mock("./Message", () => ({ default: () => null }));
-vi.mock("react-redux", () => ({ useSelector: vi.fn() }));
+vi.mock("./Message", () => ({
+    default: ({ message, onDeleted }) => (
+        <div>
+            <span>{message.text}</span>
+            <button type="button" onClick={() => onDeleted?.(message.id)}>Delete {message.id}</button>
+        </div>
+    ),
+}));
 
-// ─── React / testing ─────────────────────────────────────────────────────────
-
-import { render } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ChatBox from "./ChatBox";
-
-// ─── Tests ───────────────────────────────────────────────────────────────────
 
 beforeEach(() => {
     vi.clearAllMocks();
+    streamOptions.length = 0;
+    canChat.value = true;
 });
 
-describe("ChatBox — query construction", () => {
-    it("uses event-scoped where clauses for event scope", () => {
-        onSnapshotMock.mockReturnValue(() => { });
-        render(<ChatBox scope={{ scopeType: "event", scopeId: "poll-1" }} />);
+describe("ChatBox — live API snapshots", () => {
+    it("loads and renders an explicit global newest page", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
 
-        expect(whereMock).toHaveBeenCalledWith("scopeType", "==", "event");
-        expect(whereMock).toHaveBeenCalledWith("scopeId", "==", "poll-1");
-        expect(orderByMock).toHaveBeenCalledWith("createdAt", "desc");
-        expect(limitMock).toHaveBeenCalledWith(50);
+        render(<ChatBox />);
+        expect(screen.getByRole("status")).toHaveTextContent("Loading chat...");
+
+        await waitFor(() => expect(screen.getByText("hello")).toBeInTheDocument());
+        expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ method: "GET" }));
+        expect(streamOptions[0].path).toBe("/api/chat/global/main/stream");
     });
 
-    it("uses scopeType and scopeId where clauses for global scope", () => {
-        onSnapshotMock.mockReturnValue(() => { });
-        render(<ChatBox scope={{ scopeType: "global", scopeId: "main" }} />);
+    it("renders meet scope and replaces the view with SSE snapshots", async () => {
+        requestMock.mockResolvedValue({ scope_type: "meet", scope_id: "poll-1", messages: [], next_cursor: null });
+        render(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-1" }} />);
 
-        expect(whereMock).toHaveBeenCalledWith("scopeType", "==", "global");
-        expect(whereMock).toHaveBeenCalledWith("scopeId", "==", "main");
-        expect(orderByMock).toHaveBeenCalledWith("createdAt", "desc");
-        expect(limitMock).toHaveBeenCalledWith(50);
+        await waitFor(() => expect(screen.getByText("No messages yet.")).toBeInTheDocument());
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+        streamOptions[0].options.onmessage({ event: "chat_messages", data: JSON.stringify({ scope_type: "meet", scope_id: "poll-1", messages: [{ id: "m2", author_user_id: "u2", display_name: "Bob", text: "live", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null, cursor: "cursor-2" }) });
+
+        await waitFor(() => expect(screen.getByText("live")).toBeInTheDocument());
     });
 
-    it("defaults to global scope when no scope prop is provided", () => {
-        onSnapshotMock.mockReturnValue(() => { });
+    it("ignores a snapshot from another scope", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        streamOptions[0].options.onmessage({ event: "chat_messages", data: JSON.stringify({ scope_type: "meet", scope_id: "poll-9", messages: [{ id: "wrong", author_user_id: "u9", display_name: "Wrong", text: "wrong scope", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null, cursor: "wrong" }) });
+
+        expect(screen.queryByText("wrong scope")).not.toBeInTheDocument();
+    });
+
+    it("rejects a live snapshot without a stream cursor", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            streamOptions[0].options.onmessage({
+                event: "chat_messages",
+                data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", text: "invalid" }], next_cursor: null }),
+            });
+        });
+
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("invalid chat snapshot"));
+    });
+
+    it("rejects a mismatched live event and payload cursor", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            streamOptions[0].options.onmessage({
+                id: "event-cursor",
+                event: "chat_messages",
+                data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null, cursor: "payload-cursor" }),
+            });
+        });
+
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("invalid chat snapshot"));
+    });
+
+    it("changes scope and cancels the previous stream", async () => {
+        requestMock.mockImplementation((_path) => Promise.resolve(_path.includes("/global/")
+            ? { scope_type: "global", scope_id: "main", messages: [], next_cursor: null }
+            : { scope_type: "meet", scope_id: "poll-2", messages: [], next_cursor: null }));
+        const { rerender, unmount } = render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        rerender(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-2" }} />);
+        await waitFor(() => expect(streamOptions.length).toBe(2));
+        unmount();
+
+        expect(streamOptions[0].options.signal.aborted).toBe(true);
+    });
+
+    it("shows permission loss when chat permission is revoked", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            expect(() => streamOptions[0].options.onerror({ code: "forbidden", message: "Forbidden" })).toThrow("Forbidden");
+        });
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("permission"));
+    });
+
+    it("shows unavailable after a live snapshot, then a stream failure", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        act(() => {
+            streamOptions[0].options.onmessage({
+                event: "chat_messages",
+                data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "live" }], next_cursor: null, cursor: "cursor-1" }),
+            });
+        });
+        await waitFor(() => expect(screen.getByText("live")).toBeInTheDocument());
+
+        act(() => {
+            expect(streamOptions[0].options.onerror({ code: "chat_unavailable", message: "Unavailable" })).toBe(5000);
+        });
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("temporarily unavailable"));
+    });
+
+    it("does not render or start a stream without canChat", async () => {
+        canChat.value = false;
         render(<ChatBox />);
 
-        expect(whereMock).toHaveBeenCalledWith("scopeType", "==", "global");
-        expect(whereMock).toHaveBeenCalledWith("scopeId", "==", "main");
-        expect(orderByMock).toHaveBeenCalledWith("createdAt", "desc");
+        expect(screen.getByRole("alert")).toHaveTextContent("permission");
+        expect(requestMock).not.toHaveBeenCalled();
+        expect(streamOptions).toHaveLength(0);
     });
 
-    it("re-runs query when scope changes", () => {
-        onSnapshotMock.mockReturnValue(() => { });
-        const { rerender } = render(
-            <ChatBox scope={{ scopeType: "event", scopeId: "poll-1" }} />
-        );
-        const firstCallCount = onSnapshotMock.mock.calls.length;
+    it("clears and reconnects after view_reset", async () => {
+        let recoveryCall = false;
+        requestMock.mockImplementation(() => {
+            if (!recoveryCall) {
+                recoveryCall = true;
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", display_name: "Ann", text: "hello", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        });
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
 
-        rerender(<ChatBox scope={{ scopeType: "event", scopeId: "poll-2" }} />);
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "view_reset", data: "{}" });
+        });
 
-        expect(onSnapshotMock.mock.calls.length).toBeGreaterThan(firstCallCount);
-        const lastWhereCall = whereMock.mock.calls.find(
-            ([, , val]) => val === "poll-2"
-        );
-        expect(lastWhereCall).toBeDefined();
+        await waitFor(() => expect(streamOptions.length).toBe(2));
+        expect(screen.queryByText("hello")).not.toBeInTheDocument();
     });
-});
 
-describe("ChatBox — scope defaults", () => {
-    it("treats missing scope as global/main", () => {
-        onSnapshotMock.mockReturnValue(() => { });
+    it("loads older global pages in chronology and reconciles duplicate IDs", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m3", author_user_id: "u3", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "cursor-older" });
+            }
+            if (options.query.cursor === "cursor-older") {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", text: "oldest", created_at: "2026-12-01T10:00:00Z" }, { id: "m2", author_user_id: "u2", text: "middle", created_at: "2026-12-01T11:00:00Z" }], next_cursor: null });
+            }
+            return Promise.reject({ code: "invalid_cursor", message: "Invalid cursor" });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+
+        await waitFor(() => expect(screen.getByText("oldest")).toBeInTheDocument());
+        expect(screen.getByText("middle")).toBeInTheDocument();
+        expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "cursor-older" } }));
+        expect(screen.getByText("No older messages.")).toBeInTheDocument();
+
+        const rendered = screen.getAllByText(/oldest|middle|newest/).map((element) => element.textContent);
+        expect(rendered).toEqual(["oldest", "middle", "newest"]);
+    });
+
+    it("loads older Meet history and ignores an older page from another scope", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) return Promise.resolve({ scope_type: "meet", scope_id: "poll-8", messages: [{ id: "m5", author_user_id: "u5", text: "meet live", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "meet-page-2" });
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "wrong", text: "wrong scope" }], next_cursor: null });
+        });
+
+        render(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-8" }} />);
+        await waitFor(() => expect(screen.getByText("meet live")).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("not for the requested scope"));
+        expect(screen.queryByText("wrong scope")).not.toBeInTheDocument();
+    });
+
+    it("shows an empty exhausted state and recovers from a pagination failure", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+            return Promise.reject({ code: "chat_unavailable", message: "Unable to load older messages." });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("No messages yet.")).toBeInTheDocument());
+        expect(screen.getByText("No older messages.")).toBeInTheDocument();
+    });
+
+    it("preserves a displaced newest message and reconciles it by ID with live arrivals", async () => {
+        requestMock.mockResolvedValue({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "u1", text: "old boundary", created_at: "2026-12-01T10:00:00Z" }, { id: "m2", author_user_id: "u2", text: "live boundary", created_at: "2026-12-01T11:00:00Z" }], next_cursor: "older" });
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("live boundary")).toBeInTheDocument());
+
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "chat_messages", id: "cursor-new", data: JSON.stringify({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", text: "live boundary", created_at: "2026-12-01T11:00:00Z" }, { id: "m3", author_user_id: "u3", text: "new live", created_at: "2026-12-01T12:00:00Z" }], next_cursor: null, cursor: "cursor-new" }) });
+        });
+
+        await waitFor(() => expect(screen.getByText("new live")).toBeInTheDocument());
+        expect(screen.getByText("old boundary")).toBeInTheDocument();
+        expect(screen.getAllByText("live boundary")).toHaveLength(1);
+    });
+
+    it("refreshes loaded history after the current user deletes a message", async () => {
+        let refreshCalls = 0;
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                refreshCalls += 1;
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m2", author_user_id: "u2", text: refreshCalls > 1 ? "deleted newest" : "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "older-cursor" });
+            }
+            if (options.query.cursor === "older-cursor") {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m1", author_user_id: "me", text: "own old message", created_at: "2026-12-01T10:00:00Z" }], next_cursor: null });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+        await waitFor(() => expect(screen.getByText("own old message")).toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole("button", { name: "Delete m1" }));
+
+        await waitFor(() => expect(screen.queryByText("own old message")).not.toBeInTheDocument());
+        expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: "older-cursor" } }));
+    });
+
+    it("bounds automatic refresh of loaded history to five pages and keeps the remainder unreconciled", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m-new", text: "newest" }], next_cursor: "cursor-1" });
+            }
+            const pageNumber = Number(options.query.cursor.replace("cursor-", ""));
+            if (pageNumber <= 5) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m-${pageNumber}`, text: `loaded ${pageNumber}` }], next_cursor: `cursor-${pageNumber + 1}` });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m-${pageNumber}`, text: `unexpected ${pageNumber}` }], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+
+        for (let pageNumber = 1; pageNumber <= 6; pageNumber += 1) {
+            await waitFor(() => expect(screen.getByRole("button", { name: "Load older messages" })).toBeInTheDocument());
+            fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+            await waitFor(() => expect(requestMock).toHaveBeenCalledWith("/api/chat/global/main/messages", expect.objectContaining({ query: { cursor: `cursor-${pageNumber}` } })));
+        }
+
+        const callsBeforeRefresh = requestMock.mock.calls.length;
+        fireEvent.click(screen.getByRole("button", { name: "Delete m-new" }));
+
+        await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Unreconciled older history"));
+        expect(requestMock.mock.calls.length - callsBeforeRefresh).toBe(5);
+    });
+
+    it("keeps history beyond the five-page recovery limit visibly unreconciled", async () => {
+        requestMock.mockImplementation((_path, options) => {
+            if (!options?.query?.cursor) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m100", author_user_id: "u1", text: "newest", created_at: "2026-12-01T12:00:00Z" }], next_cursor: "cursor-1" });
+            }
+            const pageNumber = Number(options.query.cursor.replace("cursor-", ""));
+            if (pageNumber <= 5) {
+                return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: `m${pageNumber}`, author_user_id: "u1", text: `page ${pageNumber}`, created_at: `2026-12-01T11:0${pageNumber}:00Z` }], next_cursor: pageNumber === 5 ? "cursor-6" : `cursor-${pageNumber + 1}` });
+            }
+            return Promise.resolve({ scope_type: "global", scope_id: "main", messages: [{ id: "m-old", text: "older unreconciled" }], next_cursor: null });
+        });
+
+        render(<ChatBox />);
+        await waitFor(() => expect(streamOptions.length).toBe(1));
+        act(() => {
+            streamOptions[0].options.onmessage({ event: "view_reset", data: "{}" });
+        });
+
+        await waitFor(() => expect(screen.getByText("newest")).toBeInTheDocument());
+        expect(screen.getByRole("status")).toHaveTextContent("Unreconciled older history");
+        expect(screen.queryByText("No older messages.")).not.toBeInTheDocument();
+    });
+
+    it("shows capacity and unavailable states", async () => {
+        requestMock.mockRejectedValue({ code: "chat_capacity_exhausted", message: "Chat is at capacity." });
         render(<ChatBox />);
 
-        expect(whereMock).toHaveBeenCalledWith("scopeType", "==", "global");
-        expect(whereMock).toHaveBeenCalledWith("scopeId", "==", "main");
-    });
+        await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("capacity"));
 
-    it("treats scope without scopeId as global/main", () => {
-        onSnapshotMock.mockReturnValue(() => { });
-        render(<ChatBox scope={{}} />);
-
-        expect(whereMock).toHaveBeenCalledWith("scopeType", "==", "global");
-        expect(whereMock).toHaveBeenCalledWith("scopeId", "==", "main");
+        requestMock.mockRejectedValue({ code: "chat_unavailable", message: "Chat is unavailable." });
+        const { rerender } = render(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-3" }} />);
+        await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("unavailable"));
+        rerender(<ChatBox scope={{ scopeType: "meet", scopeId: "poll-3" }} />);
     });
 });

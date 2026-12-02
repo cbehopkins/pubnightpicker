@@ -62,6 +62,19 @@ func (s *reconnectingStream) Next() ([]Change, error) {
 
 func (s *reconnectingStream) Stop() {}
 
+func TestListenerAllowsNilHubs(t *testing.T) {
+	listener, err := New(&reconnectingSource{}, func() {}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := listener.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+}
+
 func TestListenerInvalidatesGlobalAdminCacheOnReconnectBaseline(t *testing.T) {
 	var mu sync.Mutex
 	invalidations := 0

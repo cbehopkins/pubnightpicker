@@ -31,7 +31,7 @@ type Source interface {
 type Listener struct {
 	source     Source
 	invalidate func()
-	hub        *sse.Hub
+	hubs       []*sse.Hub
 	logger     *slog.Logger
 	retryDelay time.Duration
 	ready      chan struct{}
@@ -54,9 +54,7 @@ func New(source Source, invalidate func(), logger *slog.Logger, hubs ...*sse.Hub
 		source: source, invalidate: invalidate, logger: logger,
 		retryDelay: retryDelay, ready: make(chan struct{}), failed: make(chan error, 1),
 	}
-	if len(hubs) > 0 {
-		listener.hub = hubs[0]
-	}
+	listener.hubs = append(listener.hubs, hubs...)
 	return listener, nil
 }
 
@@ -81,22 +79,26 @@ func (l *Listener) watch(ctx context.Context) {
 		Apply: func(_ context.Context, changes []Change, baseline bool) error {
 			if baseline {
 				l.invalidate()
-				if l.hub != nil {
-					l.hub.InvalidateAllAuthenticated()
+				for _, hub := range l.hubs {
+					if hub != nil {
+						hub.InvalidateAllAuthenticated()
+					}
 				}
 				return nil
 			}
 			for _, change := range changes {
 				l.invalidate()
-				if l.hub == nil {
-					continue
-				}
-				if change.Unknown {
-					l.hub.InvalidateAllAuthenticated()
-					continue
-				}
-				for _, uid := range change.UIDs {
-					l.hub.InvalidateUID(uid)
+				for _, hub := range l.hubs {
+					if hub == nil {
+						continue
+					}
+					if change.Unknown {
+						hub.InvalidateAllAuthenticated()
+						continue
+					}
+					for _, uid := range change.UIDs {
+						hub.InvalidateUID(uid)
+					}
 				}
 			}
 			return nil

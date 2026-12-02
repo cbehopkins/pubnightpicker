@@ -34,10 +34,195 @@ tags:
   - name: Meets
   - name: Voting
   - name: Attendance
+  - name: Chat
+    description: Chat API operations implemented by Last Orders.
   - name: Account
 security:
   - bearerAuth: []
 paths:
+  /chat/{scope_type}/{scope_id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/ChatScopeType'
+      - $ref: '#/components/parameters/ChatScopeId'
+    get:
+      tags: [Chat]
+      operationId: listChatMessages
+      summary: List a page of chat messages
+      description: |
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. A Meet scope must
+        identify an existing Meet; Group membership is not required.
+
+        Each page contains at most 50 messages in chronological display order.
+        Without a cursor, the page contains the newest messages. A pagination
+        cursor continues towards older messages, is bound to this exact scope,
+        and is not a stream cursor. Timestamp ties use message ID as a stable
+        ordering boundary. New messages do not shift an existing boundary.
+        The newest page is a watch-driven view and may lag a committed write;
+        older pages are current history reads and are not live subscriptions.
+        All chat responses, including errors, use `Cache-Control: no-store`.
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque cursor from the preceding page in this scope.
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Chat messages in chronological order.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMessagePage'
+        '400':
+          description: Invalid scope or malformed, unsupported or cross-scope page cursor. Invalid cursors use `invalid_cursor`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_cursor
+                  message: The pagination cursor is invalid.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ChatUnavailable' }
+    post:
+      tags: [Chat]
+      operationId: createChatMessage
+      summary: Post a chat message
+      description: |
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. The server derives
+        the author from the verified principal, resolves the public display name
+        and assigns the creation time and scope. A missing public name uses
+        `Name not set`; an unavailable profile is an error. The accepted message
+        may not immediately appear in the newest-page view.
+
+        This operation has no idempotency contract. A request whose result is
+        uncertain may have succeeded; clients must not automatically retry it.
+        All chat responses, including errors, use `Cache-Control: no-store`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatMessageRequest'
+      responses:
+        '201':
+          description: Accepted server representation of the created message.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMessage'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ChatUnavailable' }
+  /chat/{scope_type}/{scope_id}/messages/{message_id}:
+    parameters:
+      - $ref: '#/components/parameters/ChatScopeType'
+      - $ref: '#/components/parameters/ChatScopeId'
+      - $ref: '#/components/parameters/ChatMessageId'
+    delete:
+      tags: [Chat]
+      operationId: deleteChatMessage
+      summary: Delete a chat message
+      description: |
+        Requires authentication and `canChat`. A caller may delete their own
+        message; deleting another user's message
+        additionally requires `canDeleteAnyMessage`. Global administrators
+        inherit both permissions. Missing messages and messages outside the
+        requested scope return 404. The newest-page view may temporarily lag
+        a successful deletion. All chat responses, including errors, use
+        `Cache-Control: no-store`.
+      responses:
+        '204':
+          description: Message deleted.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ChatUnavailable' }
+  /chat/{scope_type}/{scope_id}/stream:
+    parameters:
+      - $ref: '#/components/parameters/ChatScopeType'
+      - $ref: '#/components/parameters/ChatScopeId'
+    get:
+      tags: [Chat]
+      operationId: streamChatMessages
+      summary: Stream the newest chat messages
+      description: |
+        Requires authentication and `canChat`, including inherited
+        global-administrator permission. Each connection
+        receives a complete replacement snapshot of the newest 50 messages,
+        then further replacements for relevant changes; intermediate states may
+        be coalesced. Older pages are not live subscriptions.
+
+        `Last-Event-ID` takes precedence over `after`. Every connection receives
+        a fresh full snapshot, even for an invalid, stale or wrong-scope stream
+        cursor. The event ID and payload `cursor` are the same stream cursor;
+        `next_cursor` is a separate pagination cursor. A permission change,
+        deleted Meet or detected source failure sends a cursorless `view_reset`
+        event with data `{}`, then closes the stream. All chat responses,
+        including errors, use `Cache-Control: no-store`.
+      parameters:
+        - name: after
+          in: query
+          required: false
+          description: Opaque stream cursor, not a pagination cursor.
+          schema: { type: string }
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: Opaque stream cursor from a previous event.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Server-sent events containing complete newest-page snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, example: 'no-cache, no-store' }
+            X-Accel-Buffering:
+              schema: { type: string, example: 'no' }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  `event: chat_messages` carries a ChatStreamSnapshot JSON
+                  payload. `event: view_reset` has no event ID and carries
+                  `data: {}`. The stream may also send heartbeat comments.
+              example: |
+                id: opaque-stream-cursor
+                event: chat_messages
+                data: {"scope_type":"global","scope_id":"main","messages":[],"next_cursor":null,"cursor":"opaque-stream-cursor"}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ChatUnavailable' }
   /account/export:
     get:
       tags: [Account]
@@ -1501,6 +1686,50 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /account/messages/cleanup:
+    post:
+      tags: [Account]
+      operationId: cleanupMyMessages
+      summary: Anonymise the authenticated user's chat messages
+      description: |
+        Anonymises chat messages attributable to the Firebase principal.
+        The target UID is derived solely from the bearer token; no target UID or
+        chat scope may be supplied. Authentication alone is sufficient; this
+        operation does not require canChat. The scan and writes are not atomic.
+        Partial failures return an error rather than a success count, and retries
+        are safe because already-anonymised messages no longer match the caller.
+        The result uses the same anonymisation fields and attribution compatible
+        with administrator deletion. Later or concurrent writes are not prevented.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Number of message documents anonymised by this successful attempt.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updatedDocuments]
+                properties:
+                  updatedDocuments:
+                    type: integer
+                    minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: Message cleanup or authentication is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /account/attendance/cleanup:
     post:
       tags: [Attendance]
@@ -1870,6 +2099,30 @@ components:
       bearerFormat: Firebase ID token
       description: Firebase Authentication ID token supplied as a bearer token.
   parameters:
+    ChatScopeType:
+      name: scope_type
+      in: path
+      required: true
+      description: Global chat or the chat belonging to a Meet.
+      schema:
+        type: string
+        enum: [global, meet]
+    ChatScopeId:
+      name: scope_id
+      in: path
+      required: true
+      description: Must be `main` for global chat or an existing Meet ID for Meet chat.
+      schema:
+        type: string
+        minLength: 1
+    ChatMessageId:
+      name: message_id
+      in: path
+      required: true
+      description: Opaque message ID within the requested chat scope.
+      schema:
+        type: string
+        minLength: 1
     GroupId:
       name: group_id
       in: path
@@ -1907,6 +2160,27 @@ components:
         type: string
         minLength: 1
   responses:
+    ChatUnavailable:
+      description: |
+        Chat capacity is exhausted (`chat_capacity_exhausted`), or a required
+        projection, authorisation decision or data source is temporarily
+        unavailable. Retry after the indicated delay; do not automatically
+        retry an uncertain post.
+      headers:
+        Cache-Control:
+          required: true
+          schema: { type: string, const: no-store }
+        Retry-After:
+          description: Delay in seconds before retrying when supplied; included for capacity exhaustion.
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: chat_capacity_exhausted
+              message: Chat is temporarily at capacity.
     BadRequest:
       description: Invalid request or domain validation failure.
       content:
@@ -1978,6 +2252,58 @@ components:
               code: internal_error
               message: An unexpected error occurred.
   schemas:
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required: [id, author_user_id, text, display_name, created_at]
+      properties:
+        id: { type: string, minLength: 1 }
+        author_user_id: { type: string, minLength: 1 }
+        text: { type: string }
+        display_name: { type: string }
+        created_at: { type: string, format: date-time }
+    CreateChatMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          description: Non-whitespace text of at most 4,096 UTF-8 bytes.
+    ChatMessagePage:
+      type: object
+      additionalProperties: false
+      required: [scope_type, scope_id, messages, next_cursor]
+      properties:
+        scope_type: { type: string, enum: [global, meet] }
+        scope_id: { type: string, minLength: 1 }
+        messages:
+          type: array
+          maxItems: 50
+          description: Messages in chronological order.
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque pagination cursor, or null when no older messages exist.
+    ChatStreamSnapshot:
+      type: object
+      additionalProperties: false
+      required: [scope_type, scope_id, messages, next_cursor, cursor]
+      properties:
+        scope_type: { type: string, enum: [global, meet] }
+        scope_id: { type: string, minLength: 1 }
+        messages:
+          type: array
+          maxItems: 50
+          description: Complete newest-page replacement in chronological order.
+          items: { $ref: '#/components/schemas/ChatMessage' }
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque pagination cursor, or null when no older messages exist.
+        cursor:
+          type: string
+          description: Opaque stream cursor equal to the SSE event ID, distinct from next_cursor.
     VotingSnapshot:
       type: object
       required: [options, selected_option_ids]
