@@ -147,6 +147,87 @@ func TestConcurrentAcquireSharesWatchAndWaitsForCommittedBaseline(t *testing.T) 
 	}
 }
 
+func TestConfirmedAbsenceRetiresEntryAndAllowsFreshAdmission(t *testing.T) {
+	source := &absenceTestSource{}
+	var admissions atomic.Int32
+	var deletions atomic.Int32
+	deleted := make(chan struct{})
+	lifecycle, err := New(Config[string, string]{
+		Source: source,
+		Admit: func(context.Context, string, string, time.Time) error {
+			admissions.Add(1)
+			return nil
+		},
+		Apply: func(context.Context, string, string, string) error { return nil },
+		Delete: func(context.Context, string, string) error {
+			deletions.Add(1)
+			close(deleted)
+			return nil
+		},
+		Absent: func(value string) bool { return value == "missing" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lifecycle.Close)
+
+	first, err := lifecycle.Acquire(t.Context(), "meet-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.WithReady(t.Context(), func(string) error { return nil }); !errors.Is(err, ErrAbsent) {
+		t.Fatalf("confirmed absence error=%v, want ErrAbsent", err)
+	}
+	select {
+	case <-deleted:
+	case <-time.After(time.Second):
+		t.Fatal("confirmed absence did not delete the owned admission")
+	}
+
+	second, err := lifecycle.Acquire(t.Context(), "meet-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.WithReady(t.Context(), func(string) error { return nil }); err != nil {
+		t.Fatalf("use freshly admitted entry: %v", err)
+	}
+	if got := admissions.Load(); got != 2 {
+		t.Fatalf("admissions=%d, want a fresh admission after absence", got)
+	}
+	if got := deletions.Load(); got != 1 {
+		t.Fatalf("deletions=%d, want the absent entry's owned row removed", got)
+	}
+}
+
+type absenceTestSource struct {
+	calls atomic.Int32
+}
+
+func (source *absenceTestSource) Watch(ctx context.Context, _ string) (Stream[string], error) {
+	value := "missing"
+	if source.calls.Add(1) > 1 {
+		value = "baseline"
+	}
+	return &absenceTestStream{ctx: ctx, value: value}, nil
+}
+
+type absenceTestStream struct {
+	ctx   context.Context
+	value string
+	sent  bool
+}
+
+func (stream *absenceTestStream) Next() (string, error) {
+	if !stream.sent {
+		stream.sent = true
+		return stream.value, nil
+	}
+	<-stream.ctx.Done()
+	return "", stream.ctx.Err()
+}
+
+func (*absenceTestStream) Stop() {}
+
 func TestUseReadyReturnsContextErrorBeforeBaseline(t *testing.T) {
 	source := &testSource{started: make(chan struct{}, 1), release: make(chan struct{})}
 	lifecycle, err := New(Config[string, string]{
