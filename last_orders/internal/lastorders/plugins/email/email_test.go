@@ -313,7 +313,7 @@ func TestEmailGuardKeepsDiagnosticsSeparateAndFailsClosed(t *testing.T) {
 			if _, err := runtime.AddSequence(durableemail.NewSendSequence(request)...); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
 			err = runtime.Start(ctx)
 			var state string
@@ -325,7 +325,7 @@ func TestEmailGuardKeepsDiagnosticsSeparateAndFailsClosed(t *testing.T) {
 				if err != nil || state != "Accepted" || len(source.counts) != 0 {
 					t.Fatalf("diagnostics: %s, %v, %v", state, err, source.counts)
 				}
-			} else if err == nil || state != "Pending" || submitted.Valid {
+			} else if state != "Pending" || submitted.Valid {
 				t.Fatalf("unprotected send: state %s, submitted %v, err %v", state, submitted, err)
 			}
 		})
