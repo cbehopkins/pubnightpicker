@@ -581,40 +581,16 @@ func New(cfg Config) (application *App, err error) {
 	if cfg.Component == "handpump" {
 		cellarRuntime := cellar.New(cellarStore, cellar.Config{PollDelay: cfg.PollDelay, Clock: cfg.Clock})
 		var periodicTimers []*cellar.Timer
-		if meetCacheService != nil {
-			timer, err := registerMeetProjectionHousekeeping(cellarRuntime, meetCacheService, cfg.Clock, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			periodicTimers = append(periodicTimers, timer)
+		housekeepingTimer, err := registerOnDemandProjectionHousekeeping(cellarRuntime, cfg.Clock, cfg.Logger, projectionExpirySweeps(
+			meetCacheService, votingCacheService, attendanceCacheService, currentMeetCacheService, chatCacheService,
+		))
+		if err != nil {
+			return nil, err
 		}
-		if votingCacheService != nil {
-			timer, err := registerVotingProjectionHousekeeping(cellarRuntime, votingCacheService, cfg.Clock, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			periodicTimers = append(periodicTimers, timer)
-		}
-		if chatCacheService != nil {
-			timer, err := registerChatProjectionHousekeeping(cellarRuntime, chatCacheService, cfg.Clock, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			periodicTimers = append(periodicTimers, timer)
-		}
-		if attendanceCacheService != nil {
-			timer, err := registerAttendanceProjectionHousekeeping(cellarRuntime, attendanceCacheService, cfg.Clock, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			periodicTimers = append(periodicTimers, timer)
+		if housekeepingTimer != nil {
+			periodicTimers = append(periodicTimers, housekeepingTimer)
 		}
 		if currentMeetCacheService != nil {
-			housekeepingTimer, err := registerCurrentMeetProjectionHousekeeping(cellarRuntime, currentMeetCacheService, cfg.Clock, cfg.Logger)
-			if err != nil {
-				return nil, err
-			}
-			periodicTimers = append(periodicTimers, housekeepingTimer)
 			midnightTimer, err := registerCurrentMeetProjectionMidnightRetirement(cellarRuntime, currentMeetCacheService, cfg.Logger)
 			if err != nil {
 				return nil, err
@@ -963,39 +939,17 @@ func New(cfg Config) (application *App, err error) {
 	admindeleteplugin.Register()
 
 	cellarRuntime := cellar.New(cellarStore, cellar.Config{PollDelay: cfg.PollDelay, Clock: cfg.Clock})
-	var meetProjectionTimer *cellar.Timer
-	var votingProjectionTimer *cellar.Timer
-	var currentMeetProjectionTimer *cellar.Timer
-	if meetCacheService != nil {
-		meetProjectionTimer, err = registerMeetProjectionHousekeeping(cellarRuntime, meetCacheService, cfg.Clock, cfg.Logger)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if votingCacheService != nil {
-		votingProjectionTimer, err = registerVotingProjectionHousekeeping(cellarRuntime, votingCacheService, cfg.Clock, cfg.Logger)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if chatCacheService != nil {
-		if _, err := registerChatProjectionHousekeeping(cellarRuntime, chatCacheService, cfg.Clock, cfg.Logger); err != nil {
-			return nil, err
-		}
-	}
-	var attendanceProjectionTimer *cellar.Timer
-	if attendanceCacheService != nil {
-		attendanceProjectionTimer, err = registerAttendanceProjectionHousekeeping(cellarRuntime, attendanceCacheService, cfg.Clock, cfg.Logger)
+	var onDemandProjectionTimer *cellar.Timer
+	if cfg.Component != "landlord" {
+		onDemandProjectionTimer, err = registerOnDemandProjectionHousekeeping(cellarRuntime, cfg.Clock, cfg.Logger, projectionExpirySweeps(
+			meetCacheService, votingCacheService, attendanceCacheService, currentMeetCacheService, chatCacheService,
+		))
 		if err != nil {
 			return nil, err
 		}
 	}
 	var currentMeetMidnightTimer *cellar.Timer
 	if currentMeetCacheService != nil {
-		currentMeetProjectionTimer, err = registerCurrentMeetProjectionHousekeeping(cellarRuntime, currentMeetCacheService, cfg.Clock, cfg.Logger)
-		if err != nil {
-			return nil, err
-		}
 		currentMeetMidnightTimer, err = registerCurrentMeetProjectionMidnightRetirement(cellarRuntime, currentMeetCacheService, cfg.Logger)
 		if err != nil {
 			return nil, err
@@ -1184,17 +1138,8 @@ func New(cfg Config) (application *App, err error) {
 		}
 	}
 	periodicTimers := []*cellar.Timer{autoCompleteTimer, reevaluateTimer}
-	if meetProjectionTimer != nil {
-		periodicTimers = append(periodicTimers, meetProjectionTimer)
-	}
-	if votingProjectionTimer != nil {
-		periodicTimers = append(periodicTimers, votingProjectionTimer)
-	}
-	if attendanceProjectionTimer != nil {
-		periodicTimers = append(periodicTimers, attendanceProjectionTimer)
-	}
-	if currentMeetProjectionTimer != nil {
-		periodicTimers = append(periodicTimers, currentMeetProjectionTimer)
+	if onDemandProjectionTimer != nil {
+		periodicTimers = append(periodicTimers, onDemandProjectionTimer)
 	}
 	if currentMeetMidnightTimer != nil {
 		periodicTimers = append(periodicTimers, currentMeetMidnightTimer)
@@ -1550,14 +1495,51 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	return nil
 }
 
-func registerMeetProjectionHousekeeping(runtime *cellar.Cellar, service *meetcache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
-	timer, err := cellar.NewTimer("meet-projection.housekeeping", cellar.TimerConfig{
+type projectionExpirySweep struct {
+	name  string
+	sweep func(context.Context, time.Time) error
+}
+
+func projectionExpirySweeps(meets *meetcache.Service, voting *votecache.Service, attendance *attendancecache.Service, currentMeets *currentmeetcache.Service, chat *chatcache.Service) []projectionExpirySweep {
+	sweeps := make([]projectionExpirySweep, 0, 5)
+	if voting != nil {
+		sweeps = append(sweeps, projectionExpirySweep{name: "voting", sweep: voting.EvictExpired})
+	}
+	if attendance != nil {
+		sweeps = append(sweeps, projectionExpirySweep{name: "attendance", sweep: attendance.EvictExpired})
+	}
+	if meets != nil {
+		sweeps = append(sweeps, projectionExpirySweep{name: "individual Meet", sweep: meets.EvictExpired})
+	}
+	if currentMeets != nil {
+		sweeps = append(sweeps, projectionExpirySweep{name: "current/open Meet", sweep: currentMeets.EvictExpired})
+	}
+	if chat != nil {
+		sweeps = append(sweeps, projectionExpirySweep{name: "chat", sweep: chat.EvictExpired})
+	}
+	return sweeps
+}
+
+func sweepOnDemandProjections(ctx context.Context, now time.Time, logger *slog.Logger, sweeps []projectionExpirySweep) {
+	for _, projection := range sweeps {
+		if err := projection.sweep(ctx, now); err != nil {
+			logger.Error("on-demand projection housekeeping failed", "projection", projection.name, "err", err)
+		}
+	}
+}
+
+func registerOnDemandProjectionHousekeeping(runtime *cellar.Cellar, clock cellar.Clock, logger *slog.Logger, sweeps []projectionExpirySweep) (*cellar.Timer, error) {
+	if err := registerRetiredProjectionHousekeepingTimers(runtime); err != nil {
+		return nil, err
+	}
+	if len(sweeps) == 0 {
+		return nil, nil
+	}
+	timer, err := cellar.NewTimer("on-demand-projection.housekeeping", cellar.TimerConfig{
 		Interval: time.Minute,
 		Mode:     cellar.TimerFixedRate,
 	}, func(ctx context.Context) error {
-		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
-			logger.Error("Meet projection housekeeping failed", "err", err)
-		}
+		sweepOnDemandProjections(ctx, clock.Now(), logger, sweeps)
 		return nil
 	})
 	if err != nil {
@@ -1572,92 +1554,26 @@ func registerMeetProjectionHousekeeping(runtime *cellar.Cellar, service *meetcac
 	return timer, nil
 }
 
-func registerChatProjectionHousekeeping(runtime *cellar.Cellar, service *chatcache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
-	timer, err := cellar.NewTimer("chat-projection.housekeeping", cellar.TimerConfig{
-		Interval: time.Minute,
-		Mode:     cellar.TimerFixedRate,
-	}, func(ctx context.Context) error {
-		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
-			logger.Error("chat projection housekeeping failed", "err", err)
+func registerRetiredProjectionHousekeepingTimers(runtime *cellar.Cellar) error {
+	for _, name := range []cellar.HandlerName{
+		"meet-projection.housekeeping",
+		"voting-projection.housekeeping",
+		"attendance-projection.housekeeping",
+		"current-meet-projection.housekeeping",
+		"chat-projection.housekeeping",
+	} {
+		timer, err := cellar.NewTimer(name, cellar.TimerConfig{Interval: time.Minute, Mode: cellar.TimerFixedRate}, func(context.Context) error {
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := timer.Register(runtime); err != nil {
-		return nil, err
-	}
-	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
-		return nil, err
-	}
-	return timer, nil
-}
-
-func registerVotingProjectionHousekeeping(runtime *cellar.Cellar, service *votecache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
-	timer, err := cellar.NewTimer("voting-projection.housekeeping", cellar.TimerConfig{
-		Interval: time.Minute,
-		Mode:     cellar.TimerFixedRate,
-	}, func(ctx context.Context) error {
-		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
-			logger.Error("voting projection housekeeping failed", "err", err)
+		if err := timer.Register(runtime); err != nil {
+			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		timer.StopProduction()
 	}
-	if err := timer.Register(runtime); err != nil {
-		return nil, err
-	}
-	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
-		return nil, err
-	}
-	return timer, nil
-}
-
-func registerAttendanceProjectionHousekeeping(runtime *cellar.Cellar, service *attendancecache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
-	timer, err := cellar.NewTimer("attendance-projection.housekeeping", cellar.TimerConfig{
-		Interval: time.Minute,
-		Mode:     cellar.TimerFixedRate,
-	}, func(ctx context.Context) error {
-		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
-			logger.Error("attendance projection housekeeping failed", "err", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := timer.Register(runtime); err != nil {
-		return nil, err
-	}
-	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
-		return nil, err
-	}
-	return timer, nil
-}
-
-func registerCurrentMeetProjectionHousekeeping(runtime *cellar.Cellar, service *currentmeetcache.Service, clock cellar.Clock, logger *slog.Logger) (*cellar.Timer, error) {
-	timer, err := cellar.NewTimer("current-meet-projection.housekeeping", cellar.TimerConfig{
-		Interval: time.Minute,
-		Mode:     cellar.TimerFixedRate,
-	}, func(ctx context.Context) error {
-		if err := service.EvictExpired(ctx, clock.Now()); err != nil {
-			logger.Error("current-Meets projection housekeeping failed", "err", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := timer.Register(runtime); err != nil {
-		return nil, err
-	}
-	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
-		return nil, err
-	}
-	return timer, nil
+	return nil
 }
 
 func registerCurrentMeetProjectionMidnightRetirement(runtime *cellar.Cellar, service *currentmeetcache.Service, logger *slog.Logger) (*cellar.Timer, error) {
