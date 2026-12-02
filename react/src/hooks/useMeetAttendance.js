@@ -22,12 +22,12 @@ import { runAttendanceAction } from "../utils/asyncErrorHandler";
  * Handles attendance for both main venue and restaurant venue
  * Returns: handlers for setting/clearing attendance on both venues
  * @param {string | null | undefined} currUserId
- * @param {(venueId: string, userId: string, status: AttendanceStatus) => Promise<void>} setAttendanceStatus
- * @param {(venueId: string, userId: string) => Promise<void>} clearAttendance
+ * @param {(venueId: string, status: AttendanceStatus) => Promise<void>} setAttendanceStatus
+ * @param {(venueId: string) => Promise<void>} clearAttendance
  * @param {string} mainVenueId
  * @param {string | null | undefined} restaurantVenueId
- * @param {(venueId: string, userId: string, eta: string) => Promise<void>} setEta
- * @param {(venueId: string, userId: string) => Promise<void>} clearEta
+ * @param {(venueId: string, eta: string) => Promise<void>} setEta
+ * @param {(venueId: string) => Promise<void>} clearEta
  * @returns {MeetAttendanceHandlers}
  */
 export function useMeetAttendance(
@@ -47,7 +47,7 @@ export function useMeetAttendance(
         return;
       }
 
-      await setAttendanceStatus(mainVenueId, currUserId, status);
+      await setAttendanceStatus(mainVenueId, status);
     },
     [currUserId, mainVenueId, setAttendanceStatus]
   );
@@ -58,7 +58,7 @@ export function useMeetAttendance(
         return;
       }
 
-      await clearAttendance(mainVenueId, currUserId);
+      await clearAttendance(mainVenueId);
     },
     [currUserId, mainVenueId, clearAttendance]
   );
@@ -71,7 +71,7 @@ export function useMeetAttendance(
         return;
       }
 
-      await setAttendanceStatus(restaurantVenueId, currUserId, status);
+      await setAttendanceStatus(restaurantVenueId, status);
     },
     [currUserId, restaurantVenueId, setAttendanceStatus]
   );
@@ -82,7 +82,7 @@ export function useMeetAttendance(
         return;
       }
 
-      await clearAttendance(restaurantVenueId, currUserId);
+      await clearAttendance(restaurantVenueId);
     },
     [currUserId, restaurantVenueId, clearAttendance]
   );
@@ -96,14 +96,14 @@ export function useMeetAttendance(
       /** @type {(eta: string) => Promise<void>} */
       async (eta) => {
         if (!currUserId) return;
-        await runAttendanceAction(() => setEta(mainVenueId, currUserId, eta));
+        await runAttendanceAction(() => setEta(mainVenueId, eta));
       },
       [currUserId, mainVenueId, setEta]
     ),
     clearMainEta: useCallback(
       async () => {
         if (!currUserId) return;
-        await runAttendanceAction(() => clearEta(mainVenueId, currUserId), "Unable to clear your ETA.");
+        await runAttendanceAction(() => clearEta(mainVenueId), "Unable to clear your ETA.");
       },
       [currUserId, mainVenueId, clearEta]
     ),
@@ -111,14 +111,14 @@ export function useMeetAttendance(
       /** @type {(eta: string) => Promise<void>} */
       async (eta) => {
         if (!currUserId || !restaurantVenueId) return;
-        await runAttendanceAction(() => setEta(restaurantVenueId, currUserId, eta));
+        await runAttendanceAction(() => setEta(restaurantVenueId, eta));
       },
       [currUserId, restaurantVenueId, setEta]
     ),
     clearRestaurantEta: useCallback(
       async () => {
         if (!currUserId || !restaurantVenueId) return;
-        await runAttendanceAction(() => clearEta(restaurantVenueId, currUserId), "Unable to clear your restaurant ETA.");
+        await runAttendanceAction(() => clearEta(restaurantVenueId), "Unable to clear your restaurant ETA.");
       },
       [currUserId, restaurantVenueId, clearEta]
     ),

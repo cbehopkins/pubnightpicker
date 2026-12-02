@@ -17,7 +17,7 @@ import { runAttendanceAction } from "../utils/asyncErrorHandler";
  * Returns handlers for setting all venues to "can come" or "cannot come"
  * @param {{ venues?: Record<string, unknown> } | null | undefined} pollData
  * @param {string | null | undefined} currUserId
- * @param {(venueIds: string[] | null | undefined, userId: string, status: AttendanceStatus) => Promise<void>} setGlobalAttendanceStatus
+ * @param {(status: AttendanceStatus) => Promise<void>} setGlobalAttendanceStatus
  * @returns {BallotActionsResult}
  */
 export function useBallotActions(pollData, currUserId, setGlobalAttendanceStatus) {
@@ -33,7 +33,7 @@ export function useBallotActions(pollData, currUserId, setGlobalAttendanceStatus
     }
 
     await runAttendanceAction(() =>
-      setGlobalAttendanceStatus(pollVenueIds, currUserId, "canCome")
+      setGlobalAttendanceStatus("canCome")
     );
   }, [currUserId, pollVenueIds, setGlobalAttendanceStatus]);
 
@@ -44,7 +44,7 @@ export function useBallotActions(pollData, currUserId, setGlobalAttendanceStatus
     }
 
     await runAttendanceAction(() =>
-      setGlobalAttendanceStatus(pollVenueIds, currUserId, "cannotCome")
+      setGlobalAttendanceStatus("cannotCome")
     );
   }, [currUserId, pollVenueIds, setGlobalAttendanceStatus]);
 

@@ -154,15 +154,18 @@ describe("PollVote attendance display mode", () => {
             retryVote: retryVoteMock,
             errorMessage: "",
         });
-        useAttendanceMock.mockReturnValue([
-            {},
-            vi.fn(),
-            vi.fn(),
-            vi.fn(),
-            setGlobalAttendanceMock,
-            vi.fn(),
-            vi.fn(),
-        ]);
+        useAttendanceMock.mockReturnValue({
+            attendance: {},
+            setAttendanceStatus: vi.fn(),
+            clearAttendance: vi.fn(),
+            setAttendanceForMultipleVenues: vi.fn(),
+            setGlobalAttendanceStatus: setGlobalAttendanceMock,
+            setEta: vi.fn(),
+            clearEta: vi.fn(),
+            attendanceProfiles: {},
+            isLoading: false,
+            errorMessage: "",
+        });
         useRoleMock.mockImplementation((roleName) => roleName === "canShowVoters" || roleName === "canVote");
         useUserPrivateDataMock.mockReturnValue(null);
         useUsersMock.mockReturnValue({
@@ -215,21 +218,37 @@ describe("PollVote attendance display mode", () => {
 
     it("keeps Any-Venue attendance off restaurant voting rows but shows explicit responses", () => {
         const venue = { "venue-1": { name: "Bistro 12", venueType: "restaurant" } };
-        useAttendanceMock.mockReturnValue([
-            { any: { canCome: ["user-1"], cannotCome: [] } },
-            vi.fn(), vi.fn(), vi.fn(), setGlobalAttendanceMock, vi.fn(), vi.fn(),
-        ]);
+        useAttendanceMock.mockReturnValue({
+            attendance: { any: { canCome: ["user-1"], cannotCome: [] } },
+            setAttendanceStatus: vi.fn(),
+            clearAttendance: vi.fn(),
+            setAttendanceForMultipleVenues: vi.fn(),
+            setGlobalAttendanceStatus: setGlobalAttendanceMock,
+            setEta: vi.fn(),
+            clearEta: vi.fn(),
+            attendanceProfiles: {},
+            isLoading: false,
+            errorMessage: "",
+        });
         const { rerender } = renderPollVote(false, venue);
         const restaurantRow = screen.getByText("Bistro 12").closest("tr");
         expect(within(restaurantRow).queryByTitle("You said you can come")).toBeNull();
 
-        useAttendanceMock.mockReturnValue([
-            {
+        useAttendanceMock.mockReturnValue({
+            attendance: {
                 any: { canCome: ["user-1"], cannotCome: [] },
                 "venue-1": { canCome: ["user-1"], cannotCome: [] },
             },
-            vi.fn(), vi.fn(), vi.fn(), setGlobalAttendanceMock, vi.fn(), vi.fn(),
-        ]);
+            setAttendanceStatus: vi.fn(),
+            clearAttendance: vi.fn(),
+            setAttendanceForMultipleVenues: vi.fn(),
+            setGlobalAttendanceStatus: setGlobalAttendanceMock,
+            setEta: vi.fn(),
+            clearEta: vi.fn(),
+            attendanceProfiles: {},
+            isLoading: false,
+            errorMessage: "",
+        });
         rerender(
             <PollVote
                 poll_id="poll-1"
@@ -245,22 +264,25 @@ describe("PollVote attendance display mode", () => {
 
     it("lets members withdraw their standing attendance response", async () => {
         const clearAttendanceMock = vi.fn();
-        useAttendanceMock.mockReturnValue([
-            { any: { canCome: ["user-1"], cannotCome: [] } },
-            vi.fn(),
-            clearAttendanceMock,
-            vi.fn(),
-            setGlobalAttendanceMock,
-            vi.fn(),
-            vi.fn(),
-        ]);
+        useAttendanceMock.mockReturnValue({
+            attendance: { any: { canCome: ["user-1"], cannotCome: [] } },
+            setAttendanceStatus: vi.fn(),
+            clearAttendance: clearAttendanceMock,
+            setAttendanceForMultipleVenues: vi.fn(),
+            setGlobalAttendanceStatus: setGlobalAttendanceMock,
+            setEta: vi.fn(),
+            clearEta: vi.fn(),
+            attendanceProfiles: {},
+            isLoading: false,
+            errorMessage: "",
+        });
         renderPollVote(false);
 
         const globalRow = screen.getByText("Global").closest("tr");
         fireEvent.click(within(globalRow).getByRole("button", { name: "Respond" }));
         fireEvent.click(await within(globalRow).findByRole("button", { name: "Clear response" }));
 
-        expect(clearAttendanceMock).toHaveBeenCalledWith("any", "user-1");
+        expect(clearAttendanceMock).toHaveBeenCalledWith("any");
     });
 
     it("renders a streamed candidate using its catalogue name", () => {
@@ -369,6 +391,6 @@ describe("PollVote attendance display mode", () => {
         const row = screen.getByText("Global").closest("tr");
         fireEvent.click(within(row).getByRole("button", { name: "Respond" }));
         fireEvent.click(within(row).getByRole("button", { name: "I'm coming (any venue)" }));
-        await waitFor(() => expect(setGlobalAttendanceMock).toHaveBeenCalledWith(["venue-1"], "user-1", "canCome"));
+        await waitFor(() => expect(setGlobalAttendanceMock).toHaveBeenCalledWith("canCome"));
     });
 });

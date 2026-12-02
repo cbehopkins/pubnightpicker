@@ -194,18 +194,17 @@ function startGroupAttendance(stream, meetIds, meetKey) {
 /** @typedef {"canCome" | "cannotCome"} AttendanceStatus */
 
 /**
- * @typedef {[ 
- *  AttendanceMap,
- *  (venueId: string, userId: string, status: AttendanceStatus) => Promise<void>,
- *  (venueId: string, userId: string) => Promise<void>,
- *  (venueIds: string[] | null | undefined, userId: string, status: AttendanceStatus) => Promise<void>,
- *  (venueIds: string[] | null | undefined, userId: string, status: AttendanceStatus) => Promise<void>,
- *  (venueId: string, userId: string, eta: string) => Promise<void>,
- *  (venueId: string, userId: string) => Promise<void>,
- *  AttendanceProfiles,
- *  boolean,
- *  string
- * ]} UseAttendanceResult
+ * @typedef {Object} UseAttendanceResult
+ * @property {AttendanceMap} attendance
+ * @property {(venueId: string, status: AttendanceStatus) => Promise<void>} setAttendanceStatus
+ * @property {(venueId: string) => Promise<void>} clearAttendance
+ * @property {(venueIds: string[] | null | undefined, status: AttendanceStatus) => Promise<void>} setAttendanceForMultipleVenues
+ * @property {(status: AttendanceStatus) => Promise<void>} setGlobalAttendanceStatus
+ * @property {(venueId: string, eta: string) => Promise<void>} setEta
+ * @property {(venueId: string) => Promise<void>} clearEta
+ * @property {AttendanceProfiles} attendanceProfiles
+ * @property {boolean} isLoading
+ * @property {string} errorMessage
  */
 
 /**
@@ -339,25 +338,23 @@ function useAttendance(meetId, enabled = true) {
         }
     }, [meetId]);
 
-    /** @type {(venueId: string, userId: string, status: AttendanceStatus) => Promise<void>} */
-    const setAttendanceStatus = useCallback(async (venueId, _userId, status) => {
-        void _userId;
+    /** @type {(venueId: string, status: AttendanceStatus) => Promise<void>} */
+    const setAttendanceStatus = useCallback(async (venueId, status) => {
         await writeVenueAttendance(venueId, {
             method: "PUT",
             body: { status: status === "canCome" ? "attending" : "not_attending" },
         });
     }, [writeVenueAttendance]);
 
-    /** @type {(venueId: string, userId: string) => Promise<void>} */
-    const clearAttendance = useCallback(async (venueId, _userId) => {
-        void _userId;
+    /** @type {(venueId: string) => Promise<void>} */
+    const clearAttendance = useCallback(async (venueId) => {
         await writeVenueAttendance(venueId, {
             method: "DELETE",
         });
     }, [writeVenueAttendance]);
 
-    /** @type {(venueIds: string[] | null | undefined, userId: string, status: AttendanceStatus) => Promise<void>} */
-    const setAttendanceForMultipleVenues = useCallback(async (venueIds, userId, status) => {
+    /** @type {(venueIds: string[] | null | undefined, status: AttendanceStatus) => Promise<void>} */
+    const setAttendanceForMultipleVenues = useCallback(async (venueIds, status) => {
         if (!venueIds || venueIds.length === 0) {
             return;
         }
@@ -368,35 +365,31 @@ function useAttendance(meetId, enabled = true) {
         })));
     }, [writeVenueAttendance]);
 
-    /** @type {(venueIds: string[] | null | undefined, userId: string, status: AttendanceStatus) => Promise<void>} */
-    const setGlobalAttendanceStatus = useCallback(async (venueIds, userId, status) => {
-        void venueIds;
-        void userId;
+    /** @type {(status: AttendanceStatus) => Promise<void>} */
+    const setGlobalAttendanceStatus = useCallback(async (status) => {
         await writeVenueAttendance(ATTENDANCE_GLOBAL_KEY, {
             method: "PUT",
             body: { status: status === "canCome" ? "attending" : "not_attending" },
         });
     }, [writeVenueAttendance]);
 
-    /** @type {(venueId: string, userId: string, eta: string) => Promise<void>} */
-    const setEta = useCallback(async (venueId, _userId, eta) => {
-        void _userId;
+    /** @type {(venueId: string, eta: string) => Promise<void>} */
+    const setEta = useCallback(async (venueId, eta) => {
         await writeVenueAttendance(venueId, {
             method: "PATCH",
             body: { eta },
         });
     }, [writeVenueAttendance]);
 
-    /** @type {(venueId: string, userId: string) => Promise<void>} */
-    const clearEta = useCallback(async (venueId, _userId) => {
-        void _userId;
+    /** @type {(venueId: string) => Promise<void>} */
+    const clearEta = useCallback(async (venueId) => {
         await writeVenueAttendance(venueId, {
             method: "PATCH",
             body: { eta: null },
         });
     }, [writeVenueAttendance]);
 
-    return [
+    return {
         attendance,
         setAttendanceStatus,
         clearAttendance,
@@ -407,7 +400,7 @@ function useAttendance(meetId, enabled = true) {
         attendanceProfiles,
         isLoading,
         errorMessage,
-    ];
+    };
 }
 
 export default useAttendance;

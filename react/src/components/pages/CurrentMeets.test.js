@@ -19,6 +19,7 @@ const {
   setAttendanceStatusMock,
   clearAttendanceMock,
   runAttendanceActionMock,
+  notifyErrorMock,
   currentGroup,
 } = vi.hoisted(() => {
   return {
@@ -35,6 +36,7 @@ const {
     setAttendanceStatusMock: vi.fn(async () => undefined),
     clearAttendanceMock: vi.fn(async () => undefined),
     runAttendanceActionMock: vi.fn(async (fn) => fn()),
+    notifyErrorMock: vi.fn(),
     currentGroup: { value: "group-a" },
   };
 });
@@ -102,6 +104,8 @@ vi.mock("../../utils/attendance", () => {
     runAttendanceAction: runAttendanceActionMock,
   };
 });
+
+vi.mock("../../utils/notify", () => ({ notifyError: notifyErrorMock }));
 
 vi.mock("../UI/AttendanceActions", () => {
   return {
@@ -177,6 +181,7 @@ describe("CurrentMeets", () => {
     setAttendanceStatusMock.mockReset();
     clearAttendanceMock.mockReset();
     runAttendanceActionMock.mockReset();
+    notifyErrorMock.mockReset();
 
     runAttendanceActionMock.mockImplementation(async (fn) => fn());
     useSelectorMock.mockImplementation((selector) => selector({
@@ -184,7 +189,18 @@ describe("CurrentMeets", () => {
       group: { groupId: currentGroup.value },
     }));
     useVotesMock.mockReturnValue({ optionsById: {}, voterProfiles: {} });
-    useAttendanceMock.mockReturnValue([{}, setAttendanceStatusMock, clearAttendanceMock]);
+    useAttendanceMock.mockReturnValue({
+      attendance: {},
+      setAttendanceStatus: setAttendanceStatusMock,
+      clearAttendance: clearAttendanceMock,
+      setAttendanceForMultipleVenues: vi.fn(),
+      setGlobalAttendanceStatus: vi.fn(),
+      setEta: vi.fn(),
+      clearEta: vi.fn(),
+      attendanceProfiles: {},
+      isLoading: false,
+      errorMessage: "",
+    });
     useRoleMock.mockReturnValue(false);
     useAdminMock.mockReturnValue(false);
     usePastMeetsMock.mockReturnValue({
@@ -403,8 +419,8 @@ describe("CurrentMeets", () => {
     fireEvent.click(statusButtons[1]);
 
     await waitFor(() => {
-      expect(setAttendanceStatusMock).toHaveBeenCalledWith("venue-main", "user-1", "canCome");
-      expect(setAttendanceStatusMock).toHaveBeenCalledWith("venue-restaurant", "user-1", "canCome");
+      expect(setAttendanceStatusMock).toHaveBeenCalledWith("venue-main", "canCome");
+      expect(setAttendanceStatusMock).toHaveBeenCalledWith("venue-restaurant", "canCome");
     });
   });
 
@@ -512,6 +528,37 @@ describe("PastMeets", () => {
       </MemoryRouter>
     );
   }
+
+  it("notifies when removing ETA from a Past Meet fails", async () => {
+    const error = new Error("Attendance is temporarily unavailable.");
+    const clearEtaMock = vi.fn(async () => { throw error; });
+    usePastMeetsMock.mockReturnValue({
+      meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
+      hasNextPage: false,
+      nextCursor: null,
+      isLoading: false,
+      errorMessage: null,
+      retry: vi.fn(),
+    });
+    useAttendanceMock.mockReturnValue({
+      attendance: { "venue-main": { eta: { "user-1": "19:15" } } },
+      setAttendanceStatus: vi.fn(),
+      clearAttendance: vi.fn(),
+      setAttendanceForMultipleVenues: vi.fn(),
+      setGlobalAttendanceStatus: vi.fn(),
+      setEta: vi.fn(),
+      clearEta: clearEtaMock,
+      attendanceProfiles: {},
+      isLoading: false,
+      errorMessage: "",
+    });
+
+    renderPastMeets();
+    fireEvent.click(screen.getByRole("button", { name: "Remove ETA" }));
+
+    await waitFor(() => expect(notifyErrorMock).toHaveBeenCalledWith(error.message));
+    expect(clearEtaMock).toHaveBeenCalledWith("venue-main");
+  });
 
   it("requests page size changes as numbers", () => {
     usePastMeetsMock.mockReturnValue({

@@ -93,7 +93,7 @@ function PastMeet({ value, meetId, canChat }) {
       return typeof uid === "string" && uid.length > 0 ? uid : null;
     }
   );
-  const [attendance, , , , , , clearEta, , attendanceLoading, attendanceError] = useAttendance(meetId, Boolean(currUserId));
+  const { attendance, clearEta, isLoading: attendanceLoading, errorMessage: attendanceError } = useAttendance(meetId, Boolean(currUserId));
   const [hasImageLoadError, setHasImageLoadError] = useState(false);
   const [isChatOpen, setIsChatOpen] = useState(false);
 
@@ -147,7 +147,13 @@ function PastMeet({ value, meetId, canChat }) {
                 type="button"
                 variant="outline-danger"
                 className="btn-sm"
-                onClick={() => clearEta(value.selectedVenueId, currUserId)}
+                onClick={async () => {
+                  try {
+                    await clearEta(value.selectedVenueId);
+                  } catch (error) {
+                    notifyError(getUserFacingErrorMessage(error, "Unable to remove your ETA."));
+                  }
+                }}
               >
                 Remove ETA
               </Button>
@@ -386,7 +392,16 @@ function CurrentMeet({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const { isOnline } = useOnlineStatus();
   const { optionsById: votes, voterProfiles } = useVotes(meetId, normalizedUserId, canReadProtectedMeetData);
-  const [attendance, setAttendanceStatus, clearAttendance, , , setEta, clearEta, attendanceProfiles, attendanceLoading, attendanceError] = useAttendance(
+  const {
+    attendance,
+    setAttendanceStatus,
+    clearAttendance,
+    setEta,
+    clearEta,
+    attendanceProfiles,
+    isLoading: attendanceLoading,
+    errorMessage: attendanceError,
+  } = useAttendance(
     meetId,
     canReadProtectedMeetData
   );

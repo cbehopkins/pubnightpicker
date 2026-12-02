@@ -46,12 +46,12 @@ import { getEffectiveAttendanceState } from "../utils/attendanceState";
  * @param {string[]} pendingOptionIds
  * @param {Record<string, boolean>} retrySelections
  * @param {AttendanceMap | null | undefined} attendance
- * @param {(venueId: string, userId: string, status: AttendanceStatus) => Promise<void>} setAttendanceStatus
- * @param {(venueId: string, userId: string) => Promise<void>} clearAttendance
+ * @param {(venueId: string, status: AttendanceStatus) => Promise<void>} setAttendanceStatus
+ * @param {(venueId: string) => Promise<void>} clearAttendance
  * @param {(venueId: string, selected: boolean) => Promise<boolean>} changeVote
  * @param {(venueId: string) => Promise<boolean>} retryVote
- * @param {(venueId: string, userId: string, eta: string) => Promise<void>} setEta
- * @param {(venueId: string, userId: string) => Promise<void>} clearEta
+ * @param {(venueId: string, eta: string) => Promise<void>} setEta
+ * @param {(venueId: string) => Promise<void>} clearEta
  * @param {string} pollId
  * @param {string} [venueType="pub"]
  * @returns {VotableRowState}
@@ -89,13 +89,13 @@ export function useVotableRow(venueId, currUserId, votes, selectedOptionIds, pen
   /** @type {(status: AttendanceStatus) => Promise<void>} */
   const setAttendanceStatusHandler = useCallback(async (status) => {
     if (!currUserId || venueId === "any") return;
-    await setAttendanceStatus(venueId, currUserId, status);
+    await setAttendanceStatus(venueId, status);
   }, [currUserId, venueId, setAttendanceStatus]);
 
   // Clear attendance handler
   const clearAttendanceHandler = useCallback(async () => {
     if (!currUserId) return;
-    await clearAttendance(venueId, currUserId);
+    await clearAttendance(venueId);
   }, [clearAttendance, currUserId, venueId]);
 
   // Delete venue from poll handler
@@ -111,12 +111,12 @@ export function useVotableRow(venueId, currUserId, votes, selectedOptionIds, pen
   /** @type {(eta: string) => Promise<void>} */
   const setEtaHandler = useCallback(async (eta) => {
     if (!currUserId || venueId === "any") return;
-    await runAttendanceAction(() => setEta(venueId, currUserId, eta));
+    await runAttendanceAction(() => setEta(venueId, eta));
   }, [currUserId, venueId, setEta]);
 
   const clearEtaHandler = useCallback(async () => {
     if (!currUserId || venueId === "any") return;
-    await runAttendanceAction(() => clearEta(venueId, currUserId));
+    await runAttendanceAction(() => clearEta(venueId));
   }, [clearEta, currUserId, venueId]);
 
   return {
