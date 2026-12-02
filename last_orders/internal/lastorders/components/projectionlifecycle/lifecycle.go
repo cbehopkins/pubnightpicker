@@ -33,8 +33,30 @@ type ExpiredEntry[K comparable] struct {
 	Owner string
 }
 
+type VictimCandidate[K comparable] struct {
+	Key        K
+	LastActive time.Time
+}
+
+type CapacityPolicy[K comparable] func([]VictimCandidate[K]) (K, bool)
+
+func LeastRecentlyActive[K comparable](candidates []VictimCandidate[K]) (K, bool) {
+	if len(candidates) == 0 {
+		var zero K
+		return zero, false
+	}
+	victim := candidates[0]
+	for _, candidate := range candidates[1:] {
+		if candidate.LastActive.Before(victim.LastActive) {
+			victim = candidate
+		}
+	}
+	return victim.Key, true
+}
+
 type Config[K comparable, T any] struct {
 	Capacity        int
+	CapacityPolicy  CapacityPolicy[K]
 	CapacityEvicted func(limit, currentCount int)
 	Source          Source[K, T]
 	Admit           func(context.Context, K, string, time.Time) error
@@ -76,8 +98,9 @@ type runtimeEntry[K comparable, T any] struct {
 }
 
 type Entry[K comparable, T any] struct {
-	lifecycle *Lifecycle[K, T]
-	current   *runtimeEntry[K, T]
+	lifecycle    *Lifecycle[K, T]
+	current      *runtimeEntry[K, T]
+	waitDeadline time.Time
 }
 
 type managedWatch[T any] struct {
@@ -96,6 +119,9 @@ func New[K comparable, T any](config Config[K, T]) (*Lifecycle[K, T], error) {
 	if config.Capacity < 0 {
 		return nil, fmt.Errorf("projection capacity cannot be negative")
 	}
+	if config.Capacity > 0 && config.CapacityPolicy == nil {
+		return nil, fmt.Errorf("projection capacity policy is required when capacity is set")
+	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
@@ -106,6 +132,7 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	waitDeadline := time.Now().Add(initialWait)
 	for {
 		lifecycle.mu.Lock()
 		if lifecycle.closed {
@@ -114,7 +141,7 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 		}
 		if current := lifecycle.entries[key]; current != nil && !current.retired {
 			if lifecycle.config.Now().Before(current.validUntil) {
-				entry := newEntry(lifecycle, current)
+				entry := newEntry(lifecycle, current, waitDeadline)
 				lifecycle.mu.Unlock()
 				return entry, nil
 			}
@@ -127,15 +154,15 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 			continue
 		}
 		if capacity := lifecycle.config.Capacity; capacity > 0 && len(lifecycle.entries) >= capacity {
-			var victim *runtimeEntry[K, T]
-			for _, candidate := range lifecycle.entries {
-				if victim == nil || candidate.lastActive.Before(victim.lastActive) {
-					victim = candidate
-				}
+			candidates := make([]VictimCandidate[K], 0, len(lifecycle.entries))
+			for candidateKey, candidate := range lifecycle.entries {
+				candidates = append(candidates, VictimCandidate[K]{Key: candidateKey, LastActive: candidate.lastActive})
 			}
-			if victim == nil {
+			victimKey, ok := lifecycle.config.CapacityPolicy(candidates)
+			victim := lifecycle.entries[victimKey]
+			if !ok || victim == nil {
 				lifecycle.mu.Unlock()
-				return nil, ErrUnavailable
+				return nil, fmt.Errorf("capacity policy did not select an active projection entry")
 			}
 			watch := lifecycle.retireLocked(victim)
 			currentCount := len(lifecycle.entries) + 1
@@ -153,8 +180,11 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 		owner := uuid.NewString()
 		now := lifecycle.config.Now()
 		validUntil := now.Add(entryLifetime)
-		admitCtx, cancelAdmit := context.WithTimeout(context.Background(), initialWait)
+		admitCtx, cancelAdmit := context.WithDeadline(ctx, waitDeadline)
 		err := lifecycle.config.Admit(admitCtx, key, owner, validUntil)
+		if err == nil {
+			err = admitCtx.Err()
+		}
 		cancelAdmit()
 		if err != nil {
 			lifecycle.mu.Unlock()
@@ -168,7 +198,7 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 		lifecycle.entries[key] = current
 		lifecycle.workers.Add(1)
 		go lifecycle.observe(current)
-		entry := newEntry(lifecycle, current)
+		entry := newEntry(lifecycle, current, waitDeadline)
 		lifecycle.mu.Unlock()
 		return entry, nil
 	}
@@ -184,11 +214,11 @@ func (lifecycle *Lifecycle[K, T]) Lookup(key K) (*Entry[K, T], bool) {
 	if current == nil || current.retired || !lifecycle.config.Now().Before(current.validUntil) {
 		return nil, false
 	}
-	return newEntry(lifecycle, current), true
+	return newEntry(lifecycle, current, time.Now().Add(initialWait)), true
 }
 
-func newEntry[K comparable, T any](lifecycle *Lifecycle[K, T], current *runtimeEntry[K, T]) *Entry[K, T] {
-	return &Entry[K, T]{lifecycle: lifecycle, current: current}
+func newEntry[K comparable, T any](lifecycle *Lifecycle[K, T], current *runtimeEntry[K, T], waitDeadline time.Time) *Entry[K, T] {
+	return &Entry[K, T]{lifecycle: lifecycle, current: current, waitDeadline: waitDeadline}
 }
 
 func (entry *Entry[K, T]) Owner() string {
@@ -218,12 +248,12 @@ func (entry *Entry[K, T]) WithReady(ctx context.Context, use func(string) error)
 	if use == nil {
 		return fmt.Errorf("projection use callback is required")
 	}
-	return entry.lifecycle.withReady(ctx, entry.current, use)
+	return entry.lifecycle.withReady(ctx, entry.current, entry.waitDeadline, use)
 }
 
-func (lifecycle *Lifecycle[K, T]) withReady(ctx context.Context, current *runtimeEntry[K, T], use func(string) error) error {
-	timer := time.NewTimer(initialWait)
-	defer timer.Stop()
+func (lifecycle *Lifecycle[K, T]) withReady(ctx context.Context, current *runtimeEntry[K, T], waitDeadline time.Time, use func(string) error) error {
+	waitCtx, cancelWait := context.WithDeadline(ctx, waitDeadline)
+	defer cancelWait()
 	for {
 		lifecycle.mu.Lock()
 		if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
@@ -260,9 +290,10 @@ func (lifecycle *Lifecycle[K, T]) withReady(ctx context.Context, current *runtim
 			changed := current.changed
 			lifecycle.mu.Unlock()
 			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-timer.C:
+			case <-waitCtx.Done():
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return ErrUnavailable
 			case <-changed:
 			}
