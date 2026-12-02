@@ -360,6 +360,85 @@ func TestRetireResetsStopsAndDeletesTheOwnedEntry(t *testing.T) {
 	}
 }
 
+func TestCapacityEvictsLeastRecentlyActiveEntry(t *testing.T) {
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	var resetKeys, deletedKeys []string
+	lifecycle, err := New(Config[string, string]{
+		Source:   capacityTestSource{},
+		Capacity: 2,
+		Admit:    func(context.Context, string, string, time.Time) error { return nil },
+		Apply:    func(context.Context, string, string, string) error { return nil },
+		Delete: func(_ context.Context, key, _ string) error {
+			deletedKeys = append(deletedKeys, key)
+			return nil
+		},
+		Reset: func(key string) { resetKeys = append(resetKeys, key) },
+		Now:   func() time.Time { return instant },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lifecycle.Close)
+
+	leastRecent, err := lifecycle.Acquire(t.Context(), "least-recent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant = instant.Add(time.Second)
+	mostRecent, err := lifecycle.Acquire(t.Context(), "most-recent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []*Entry[string, string]{leastRecent, mostRecent} {
+		if err := entry.WithReady(t.Context(), func(string) error { return nil }); err != nil {
+			t.Fatalf("wait for baseline: %v", err)
+		}
+	}
+
+	instant = instant.Add(time.Second)
+	if !leastRecent.Touch() {
+		t.Fatal("could not update recency of active entry")
+	}
+	instant = instant.Add(time.Second)
+	if _, err := lifecycle.Acquire(t.Context(), "new-entry"); err != nil {
+		t.Fatalf("admit entry at capacity: %v", err)
+	}
+	if err := mostRecent.WithReady(t.Context(), func(string) error { return nil }); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("least-recent entry error=%v, want retired entry", err)
+	}
+	if err := leastRecent.WithReady(t.Context(), func(string) error { return nil }); err != nil {
+		t.Fatalf("touched entry was evicted: %v", err)
+	}
+	if len(resetKeys) != 1 || resetKeys[0] != "most-recent" {
+		t.Fatalf("reset keys=%v, want [most-recent]", resetKeys)
+	}
+	if len(deletedKeys) != 1 || deletedKeys[0] != "most-recent" {
+		t.Fatalf("deleted keys=%v, want [most-recent]", deletedKeys)
+	}
+}
+
+type capacityTestSource struct{}
+
+func (capacityTestSource) Watch(ctx context.Context, _ string) (Stream[string], error) {
+	return &capacityTestStream{ctx: ctx}, nil
+}
+
+type capacityTestStream struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (stream *capacityTestStream) Next() (string, error) {
+	if !stream.sent {
+		stream.sent = true
+		return "baseline", nil
+	}
+	<-stream.ctx.Done()
+	return "", stream.ctx.Err()
+}
+
+func (*capacityTestStream) Stop() {}
+
 type retrySource struct {
 	mu          sync.Mutex
 	calls       int

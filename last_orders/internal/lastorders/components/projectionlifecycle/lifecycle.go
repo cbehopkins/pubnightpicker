@@ -34,18 +34,21 @@ type ExpiredEntry[K comparable] struct {
 }
 
 type Config[K comparable, T any] struct {
-	Source      Source[K, T]
-	Admit       func(context.Context, K, string, time.Time) error
-	Apply       func(context.Context, K, string, T) error
-	Absent      func(T) bool
-	OnAbsent    func(K)
-	Delete      func(context.Context, K, string) error
-	Expired     func(context.Context, time.Time) ([]ExpiredEntry[K], error)
-	Reset       func(K)
-	WatchOpened func(K)
-	Baseline    func(K)
-	Failure     func(K, error)
-	Now         func() time.Time
+	Capacity        int
+	CapacityEvicted func(limit, currentCount int)
+	Source          Source[K, T]
+	Admit           func(context.Context, K, string, time.Time) error
+	Apply           func(context.Context, K, string, T) error
+	Recent          func(T) bool
+	Absent          func(T) bool
+	OnAbsent        func(K)
+	Delete          func(context.Context, K, string) error
+	Expired         func(context.Context, time.Time) ([]ExpiredEntry[K], error)
+	Reset           func(K)
+	WatchOpened     func(K)
+	Baseline        func(K)
+	Failure         func(K, error)
+	Now             func() time.Time
 }
 
 type Lifecycle[K comparable, T any] struct {
@@ -60,6 +63,7 @@ type runtimeEntry[K comparable, T any] struct {
 	key           K
 	owner         string
 	validUntil    time.Time
+	lastActive    time.Time
 	ctx           context.Context
 	cancel        context.CancelFunc
 	changed       chan struct{}
@@ -88,6 +92,9 @@ func New[K comparable, T any](config Config[K, T]) (*Lifecycle[K, T], error) {
 	}
 	if config.Admit == nil || config.Apply == nil || config.Delete == nil {
 		return nil, fmt.Errorf("projection admission, apply, and delete callbacks are required")
+	}
+	if config.Capacity < 0 {
+		return nil, fmt.Errorf("projection capacity cannot be negative")
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -119,9 +126,33 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 			}
 			continue
 		}
+		if capacity := lifecycle.config.Capacity; capacity > 0 && len(lifecycle.entries) >= capacity {
+			var victim *runtimeEntry[K, T]
+			for _, candidate := range lifecycle.entries {
+				if victim == nil || candidate.lastActive.Before(victim.lastActive) {
+					victim = candidate
+				}
+			}
+			if victim == nil {
+				lifecycle.mu.Unlock()
+				return nil, ErrUnavailable
+			}
+			watch := lifecycle.retireLocked(victim)
+			currentCount := len(lifecycle.entries) + 1
+			lifecycle.mu.Unlock()
+			if lifecycle.config.CapacityEvicted != nil {
+				lifecycle.config.CapacityEvicted(capacity, currentCount)
+			}
+			watch.stop()
+			if err := lifecycle.deleteWithTimeout(victim.key, victim.owner); err != nil {
+				return nil, fmt.Errorf("retire least-recently-active projection: %w", err)
+			}
+			continue
+		}
 
 		owner := uuid.NewString()
-		validUntil := lifecycle.config.Now().Add(entryLifetime)
+		now := lifecycle.config.Now()
+		validUntil := now.Add(entryLifetime)
 		admitCtx, cancelAdmit := context.WithTimeout(context.Background(), initialWait)
 		err := lifecycle.config.Admit(admitCtx, key, owner, validUntil)
 		cancelAdmit()
@@ -131,7 +162,7 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 		}
 		watchCtx, cancel := context.WithCancel(context.Background())
 		current := &runtimeEntry[K, T]{
-			key: key, owner: owner, validUntil: validUntil,
+			key: key, owner: owner, validUntil: validUntil, lastActive: now,
 			ctx: watchCtx, cancel: cancel, changed: make(chan struct{}),
 		}
 		lifecycle.entries[key] = current
@@ -143,12 +174,44 @@ func (lifecycle *Lifecycle[K, T]) Acquire(ctx context.Context, key K) (*Entry[K,
 	}
 }
 
+func (lifecycle *Lifecycle[K, T]) Lookup(key K) (*Entry[K, T], bool) {
+	lifecycle.mu.Lock()
+	defer lifecycle.mu.Unlock()
+	if lifecycle.closed {
+		return nil, false
+	}
+	current := lifecycle.entries[key]
+	if current == nil || current.retired || !lifecycle.config.Now().Before(current.validUntil) {
+		return nil, false
+	}
+	return newEntry(lifecycle, current), true
+}
+
 func newEntry[K comparable, T any](lifecycle *Lifecycle[K, T], current *runtimeEntry[K, T]) *Entry[K, T] {
 	return &Entry[K, T]{lifecycle: lifecycle, current: current}
 }
 
 func (entry *Entry[K, T]) Owner() string {
 	return entry.current.owner
+}
+
+func (lifecycle *Lifecycle[K, T]) Len() int {
+	lifecycle.mu.Lock()
+	defer lifecycle.mu.Unlock()
+	return len(lifecycle.entries)
+}
+
+func (entry *Entry[K, T]) Touch() bool {
+	lifecycle := entry.lifecycle
+	current := entry.current
+	lifecycle.mu.Lock()
+	defer lifecycle.mu.Unlock()
+	now := lifecycle.config.Now()
+	if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current || !now.Before(current.validUntil) {
+		return false
+	}
+	current.lastActive = now
+	return true
 }
 
 func (entry *Entry[K, T]) WithReady(ctx context.Context, use func(string) error) error {
@@ -297,6 +360,9 @@ func (lifecycle *Lifecycle[K, T]) apply(current *runtimeEntry[K, T], change T, b
 		lifecycle.mu.Unlock()
 		stopped.stop()
 		return err
+	}
+	if lifecycle.config.Recent != nil && lifecycle.config.Recent(change) {
+		current.lastActive = lifecycle.config.Now()
 	}
 	if baseline {
 		current.ready = true

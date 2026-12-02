@@ -3,12 +3,16 @@ package chatcache
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
 
 	"last_orders/internal/lastorders/basestore"
+	"last_orders/internal/lastorders/components/sse"
 )
 
 type lifecycleEmptySource struct{}
@@ -60,3 +64,368 @@ func TestNewestReturnsEmptyBaseline(t *testing.T) {
 		t.Fatalf("Newest messages=%+v, want empty", messages)
 	}
 }
+
+func TestChatScopeExpiryIsFixedAtSixHours(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service, err := NewService(store, fixedBaselineSource{}, nil, nil, func() time.Time { return instant })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+
+	ctx := t.Context()
+	if _, _, _, err := service.Newest(ctx, "global", "main"); err != nil {
+		t.Fatalf("admit empty chat scope: %v", err)
+	}
+	instant = instant.Add(6*time.Hour - time.Second)
+	streamContext, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	if err := service.AcceptStream(streamContext, "global", "main"); err != nil {
+		t.Fatalf("accept stream before fixed expiry: %v", err)
+	}
+	entry, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: "main"})
+	if !ok {
+		t.Fatal("admitted scope was not found")
+	}
+	service.ReleaseStream("global", "main", entry.Owner())
+	if _, _, _, err := service.Newest(ctx, "global", "main"); err != nil {
+		t.Fatalf("read scope before its fixed expiry: %v", err)
+	}
+	expired, err := store.Expired(ctx, instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(expired) != 0 {
+		t.Fatalf("scope expired before six hours: %+v", expired)
+	}
+
+	instant = instant.Add(time.Second)
+	expired, err = store.Expired(ctx, instant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(expired) != 1 {
+		t.Fatalf("expired scopes=%d at six hours, want 1", len(expired))
+	}
+}
+
+func TestNewMessageRecencyEvictsAndResetsLeastRecentStream(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	source := newControlledChatSource()
+	hub := sse.NewHub()
+	t.Cleanup(hub.Shutdown)
+	service, err := NewService(store, source, hub, nil, func() time.Time { return instant })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+
+	for index := 0; index < ScopeLimit; index++ {
+		instant = time.Date(2026, 12, 2, 12, index, 0, 0, time.UTC)
+		if _, _, _, err := service.Newest(t.Context(), "global", scopeID(index)); err != nil {
+			t.Fatalf("admit scope %d: %v", index, err)
+		}
+	}
+
+	streamedID := scopeID(1)
+	streamedView := "chat:global:" + streamedID
+	streamedEntry, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: streamedID})
+	if !ok {
+		t.Fatal("streamed scope was not found before eviction")
+	}
+	previousOwner := streamedEntry.Owner()
+	subscription := hub.Register(streamedView, streamedView, "test-user")
+	streamContext, cancelStream := context.WithCancel(t.Context())
+	t.Cleanup(cancelStream)
+	instant = time.Date(2026, 12, 2, 12, 1, 30, 0, time.UTC)
+	if err := service.AcceptStream(streamContext, "global", streamedID); err != nil {
+		t.Fatalf("accept stream: %v", err)
+	}
+
+	newMessageStream := source.stream(chatKey("global", scopeID(0)))
+	instant = time.Date(2026, 12, 2, 12, 20, 0, 0, time.UTC)
+	changeSubscription := hub.Register("chat:global:"+scopeID(0), "chat:global:"+scopeID(0), "test-user")
+	newMessageStream.updates <- []Document{{
+		ID: "new-message", Exists: true, Version: instant,
+		Data: map[string]any{"text": "hello", "uid": "user", "createdAt": instant},
+	}}
+	select {
+	case <-changeSubscription.Changed():
+	case <-time.After(time.Second):
+		t.Fatal("new message delta was not applied")
+	}
+	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(0)); err != nil {
+		t.Fatalf("read scope after new message: %v", err)
+	}
+
+	instant = time.Date(2026, 12, 2, 12, 21, 0, 0, time.UTC)
+	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(ScopeLimit)); err != nil {
+		t.Fatalf("admit scope beyond capacity: %v", err)
+	}
+	select {
+	case <-subscription.Invalidated():
+	case <-time.After(time.Second):
+		t.Fatal("evicted streamed scope did not receive a view reset")
+	}
+	select {
+	case <-source.stream(chatKey("global", streamedID)).stopped:
+	case <-time.After(time.Second):
+		t.Fatal("evicted streamed scope did not stop source observation")
+	}
+	select {
+	case <-newMessageStream.stopped:
+		t.Fatal("new-message activity failed to protect its scope from LRU eviction")
+	default:
+	}
+	if _, _, _, err := service.Newest(t.Context(), "global", streamedID); err != nil {
+		t.Fatalf("read evicted scope after reconnect: %v", err)
+	}
+	replacement, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: streamedID})
+	if !ok || replacement.Owner() == previousOwner {
+		t.Fatal("reconnected scope did not receive a fresh owner after baseline admission")
+	}
+}
+
+func TestAcceptedStreamRecencyProtectsScopeFromEviction(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service, err := NewService(store, fixedBaselineSource{}, nil, nil, func() time.Time { return instant })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+
+	for index := 0; index < ScopeLimit; index++ {
+		instant = time.Date(2026, 12, 2, 12, index, 0, 0, time.UTC)
+		if _, _, _, err := service.Newest(t.Context(), "global", scopeID(index)); err != nil {
+			t.Fatalf("admit scope %d: %v", index, err)
+		}
+	}
+	streamContext, cancelStream := context.WithCancel(t.Context())
+	defer cancelStream()
+	instant = instant.Add(time.Minute)
+	if err := service.AcceptStream(streamContext, "global", scopeID(0)); err != nil {
+		t.Fatalf("accept stream: %v", err)
+	}
+
+	instant = instant.Add(time.Minute)
+	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(ScopeLimit)); err != nil {
+		t.Fatalf("admit scope beyond capacity: %v", err)
+	}
+	if _, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(0)}); !ok {
+		t.Fatal("accepted stream did not update scope recency")
+	}
+	if _, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(1)}); ok {
+		t.Fatal("least-recent scope was not evicted")
+	}
+}
+
+func TestFinalStreamDisconnectUpdatesScopeRecency(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service, err := NewService(store, fixedBaselineSource{}, nil, nil, func() time.Time { return instant })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(0)); err != nil {
+		t.Fatalf("admit streamed scope: %v", err)
+	}
+	streamContext, cancelStream := context.WithCancel(t.Context())
+	instant = instant.Add(time.Second)
+	if err := service.AcceptStream(streamContext, "global", scopeID(0)); err != nil {
+		t.Fatalf("accept stream: %v", err)
+	}
+	for index := 1; index < ScopeLimit; index++ {
+		instant = time.Date(2026, 12, 2, 12, index, 0, 0, time.UTC)
+		if _, _, _, err := service.Newest(t.Context(), "global", scopeID(index)); err != nil {
+			t.Fatalf("admit scope %d: %v", index, err)
+		}
+	}
+
+	instant = time.Date(2026, 12, 2, 13, 0, 0, 0, time.UTC)
+	entry, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(0)})
+	if !ok {
+		t.Fatal("streamed scope was not found before disconnect")
+	}
+	service.ReleaseStream("global", scopeID(0), entry.Owner())
+	cancelStream()
+
+	instant = instant.Add(time.Second)
+	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(ScopeLimit)); err != nil {
+		t.Fatalf("admit scope beyond capacity: %v", err)
+	}
+	if _, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(0)}); !ok {
+		t.Fatal("final stream disconnect did not update scope recency")
+	}
+	if _, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(1)}); ok {
+		t.Fatal("least-recent scope was not evicted")
+	}
+}
+
+func TestStreamLimitRejectsConnection101(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(store, fixedBaselineSource{}, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	if _, _, _, err := service.Newest(t.Context(), "global", "main"); err != nil {
+		t.Fatalf("admit chat scope: %v", err)
+	}
+
+	cancels := make([]context.CancelFunc, 0, StreamLimit)
+	for index := 0; index < StreamLimit; index++ {
+		streamContext, cancelStream := context.WithCancel(t.Context())
+		cancels = append(cancels, cancelStream)
+		if err := service.AcceptStream(streamContext, "global", "main"); err != nil {
+			t.Fatalf("accept stream %d: %v", index+1, err)
+		}
+	}
+
+	if err := service.AcceptStream(t.Context(), "global", "main"); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("stream 101 error=%v, want capacity error", err)
+	}
+	if service.streamCount != StreamLimit {
+		t.Fatalf("accepted stream count=%d, want %d", service.streamCount, StreamLimit)
+	}
+	for _, cancelStream := range cancels {
+		cancelStream()
+	}
+}
+
+func scopeID(index int) string {
+	return fmt.Sprintf("scope-%d", index)
+}
+
+type controlledChatSource struct {
+	mu      sync.Mutex
+	streams map[string]*controlledChatStream
+}
+
+func newControlledChatSource() *controlledChatSource {
+	return &controlledChatSource{streams: make(map[string]*controlledChatStream)}
+}
+
+func (source *controlledChatSource) Watch(ctx context.Context, scopeType, scopeID string) (Stream, error) {
+	stream := &controlledChatStream{ctx: ctx, updates: make(chan []Document, 1), stopped: make(chan struct{})}
+	source.mu.Lock()
+	source.streams[chatKey(scopeType, scopeID)] = stream
+	source.mu.Unlock()
+	return stream, nil
+}
+
+func (source *controlledChatSource) stream(key string) *controlledChatStream {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return source.streams[key]
+}
+
+type controlledChatStream struct {
+	ctx     context.Context
+	updates chan []Document
+	stopped chan struct{}
+	once    sync.Once
+	sent    bool
+}
+
+func (stream *controlledChatStream) Next() ([]Document, error) {
+	if !stream.sent {
+		stream.sent = true
+		return []Document{}, nil
+	}
+	select {
+	case documents := <-stream.updates:
+		return documents, nil
+	case <-stream.ctx.Done():
+		return nil, stream.ctx.Err()
+	}
+}
+
+func (stream *controlledChatStream) Stop() {
+	stream.once.Do(func() { close(stream.stopped) })
+}
+
+type fixedBaselineSource struct{}
+
+func (fixedBaselineSource) Watch(ctx context.Context, _, _ string) (Stream, error) {
+	return &fixedBaselineStream{ctx: ctx}, nil
+}
+
+type fixedBaselineStream struct {
+	ctx  context.Context
+	sent bool
+}
+
+func (stream *fixedBaselineStream) Next() ([]Document, error) {
+	if !stream.sent {
+		stream.sent = true
+		return []Document{}, nil
+	}
+	<-stream.ctx.Done()
+	return nil, stream.ctx.Err()
+}
+
+func (*fixedBaselineStream) Stop() {}
