@@ -17,6 +17,7 @@ const (
 )
 
 var ErrUnavailable = errors.New("projection lifecycle entry unavailable")
+var ErrAbsent = errors.New("projection source confirmed absence")
 
 type Stream[T any] interface {
 	Next() (T, error)
@@ -36,6 +37,8 @@ type Config[K comparable, T any] struct {
 	Source      Source[K, T]
 	Admit       func(context.Context, K, string, time.Time) error
 	Apply       func(context.Context, K, string, T) error
+	Absent      func(T) bool
+	OnAbsent    func(K)
 	Delete      func(context.Context, K, string) error
 	Expired     func(context.Context, time.Time) ([]ExpiredEntry[K], error)
 	Reset       func(K)
@@ -63,6 +66,7 @@ type runtimeEntry[K comparable, T any] struct {
 	ready         bool
 	available     bool
 	retired       bool
+	terminalErr   error
 	failureLogged bool
 	watch         *managedWatch[T]
 }
@@ -160,6 +164,10 @@ func (lifecycle *Lifecycle[K, T]) withReady(ctx context.Context, current *runtim
 	for {
 		lifecycle.mu.Lock()
 		if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
+			if errors.Is(current.terminalErr, ErrAbsent) {
+				lifecycle.mu.Unlock()
+				return ErrAbsent
+			}
 			lifecycle.mu.Unlock()
 			return ErrUnavailable
 		}
@@ -269,6 +277,19 @@ func (lifecycle *Lifecycle[K, T]) apply(current *runtimeEntry[K, T], change T, b
 	if lifecycle.closed || current.retired || lifecycle.entries[current.key] != current {
 		lifecycle.mu.Unlock()
 		return ErrUnavailable
+	}
+	if lifecycle.config.Absent != nil && lifecycle.config.Absent(change) {
+		current.terminalErr = ErrAbsent
+		watch := lifecycle.retireLocked(current)
+		lifecycle.mu.Unlock()
+		watch.stop()
+		if lifecycle.config.OnAbsent != nil {
+			lifecycle.config.OnAbsent(current.key)
+		}
+		if err := lifecycle.deleteWithTimeout(current.key, current.owner); err != nil {
+			return fmt.Errorf("%w: delete absent projection: %v", ErrUnavailable, err)
+		}
+		return ErrAbsent
 	}
 	err := lifecycle.config.Apply(current.ctx, current.key, current.owner, change)
 	if err != nil {
