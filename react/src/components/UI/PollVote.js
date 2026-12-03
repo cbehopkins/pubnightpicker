@@ -77,7 +77,6 @@ const EMPTY_ATTENDANCE_PROFILES = {};
  * @property {string} defaultEta
  * @property {() => Promise<void>} setAllAttendanceToCanCome
  * @property {() => Promise<void>} setAllAttendanceToCannotCome
- * @property {string[]} pollVenueIds
  * @property {boolean} showDeleteColumn
  * @property {boolean} allowDelete
  * @property {boolean} allowCompletePoll
