@@ -6,6 +6,7 @@ import DeleteIcon from "../../img/x-close-delete.svg";
 import useRole from "../../hooks/useRole";
 import { getUserFacingErrorMessage } from "../../permissions";
 import { requestLastOrders } from "../../utils/lastOrdersApi";
+import { selectPublicProfilePhotoUrl } from "../../utils/publicProfiles";
 import { notifyError } from "../../utils/notify";
 import styles from "./chat.module.css"
 
@@ -21,6 +22,7 @@ import styles from "./chat.module.css"
 
 /**
  * @typedef {Object} ChatUser
+ * @property {string=} customPhotoUrl
  * @property {string=} photoUrl
  */
 
@@ -31,7 +33,7 @@ const Message = ({ message, users, scope, onDeleted }) => {
     const [deletePending, setDeletePending] = useState(false);
     const canDeleteAnyMessage = useRole("canDeleteAnyMessage");
     const uid = useSelector(/** @param {RootState} state */(state) => state.auth.uid);
-    const avatar = users[message.uid]?.photoUrl || "/unknown_user.webp";
+    const avatar = selectPublicProfilePhotoUrl(users[message.uid]) || "/unknown_user.webp";
     const name = message.name || "Name not set"
     const messageFromMe = message.uid === uid
     const deleteAllowed = canDeleteAnyMessage || messageFromMe

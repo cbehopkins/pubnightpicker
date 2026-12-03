@@ -41,6 +41,28 @@ beforeEach(() => {
     useSelectorMock.mockImplementation((selector) => selector({ auth: { uid: "owner-1" } }));
 });
 
+describe("Message avatar", () => {
+    it("prefers a custom photo and falls back to the provider or unknown avatar", () => {
+        const { rerender } = render(<Message
+            message={{ id: "message-avatar", uid: "other-1", name: "Other", text: "Avatar" }}
+            users={{ "other-1": { customPhotoUrl: "https://example.test/custom.png", photoUrl: "https://example.test/provider.png" } }}
+        />);
+        expect(screen.getByRole("img", { name: "user avatar" }).getAttribute("src")).toBe("https://example.test/custom.png");
+
+        rerender(<Message
+            message={{ id: "message-avatar", uid: "other-1", name: "Other", text: "Avatar" }}
+            users={{ "other-1": { customPhotoUrl: "", photoUrl: "https://example.test/provider.png" } }}
+        />);
+        expect(screen.getByRole("img", { name: "user avatar" }).getAttribute("src")).toBe("https://example.test/provider.png");
+
+        rerender(<Message
+            message={{ id: "message-avatar", uid: "other-1", name: "Other", text: "Avatar" }}
+            users={{ "other-1": { customPhotoUrl: "", photoUrl: "" } }}
+        />);
+        expect(screen.getByRole("img", { name: "user avatar" }).getAttribute("src")).toBe("/unknown_user.webp");
+    });
+});
+
 describe("Message deletion", () => {
     it("deletes an own global message through the authenticated scoped API", async () => {
         requestLastOrdersMock.mockResolvedValue(undefined);
