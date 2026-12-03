@@ -70,14 +70,13 @@ const EMPTY_ATTENDANCE_PROFILES = {};
  * @property {boolean} canShowVoters
  * @property {(venueId: string, selected: boolean) => Promise<boolean>} changeVote
  * @property {(venueId: string) => Promise<boolean>} retryVote
- * @property {(venueId: string, userId: string, status: "canCome" | "cannotCome") => Promise<void>} setAttendanceStatus
- * @property {(venueId: string, userId: string) => Promise<void>} clearAttendance
- * @property {(venueId: string, userId: string, eta: string) => Promise<void>} setEta
- * @property {(venueId: string, userId: string) => Promise<void>} clearEta
+ * @property {(venueId: string, status: "canCome" | "cannotCome") => Promise<void>} setAttendanceStatus
+ * @property {(venueId: string) => Promise<void>} clearAttendance
+ * @property {(venueId: string, eta: string) => Promise<void>} setEta
+ * @property {(venueId: string) => Promise<void>} clearEta
  * @property {string} defaultEta
  * @property {() => Promise<void>} setAllAttendanceToCanCome
  * @property {() => Promise<void>} setAllAttendanceToCannotCome
- * @property {string[]} pollVenueIds
  * @property {boolean} showDeleteColumn
  * @property {boolean} allowDelete
  * @property {boolean} allowCompletePoll
@@ -404,7 +403,6 @@ function VotableVenue({
   defaultEta,
   setAllAttendanceToCanCome,
   setAllAttendanceToCannotCome,
-  pollVenueIds,
   showDeleteColumn,
   allowDelete,
   allowCompletePoll,
@@ -597,7 +595,17 @@ function PollVote(props) {
   const defaultEta = normalizeArrivalTime(privateData?.defaultArrivalTime);
   const voteState = useVotes(props.poll_id, currUserId, canReadProtectedPollData);
   const { optionsById: votes, voterProfiles, selectedOptionIds, pendingOptionIds, retrySelections, errorMessage, changeVote, retryVote } = voteState;
-  const [attendance, setAttendanceStatus, clearAttendance, , setGlobalAttendanceStatus, setEta, clearEta, attendanceProfilesResult, attendanceLoading, attendanceError] = useAttendance(
+  const {
+    attendance,
+    setAttendanceStatus,
+    clearAttendance,
+    setGlobalAttendanceStatus,
+    setEta,
+    clearEta,
+    attendanceProfiles: attendanceProfilesResult,
+    isLoading: attendanceLoading,
+    errorMessage: attendanceError,
+  } = useAttendance(
     props.poll_id,
     canReadProtectedPollData
   );
@@ -767,7 +775,6 @@ function PollVote(props) {
                   clearEta={clearEta}
                   setAllAttendanceToCanCome={setAllAttendanceToCanCome}
                   setAllAttendanceToCannotCome={setAllAttendanceToCannotCome}
-                  pollVenueIds={pollVenueIds}
                   showDeleteColumn={allowDelete}
                   allowDelete={!isGlobal && allowDelete}
                   allowCompletePoll={!isGlobal && allowCompletePoll}
