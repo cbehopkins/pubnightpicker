@@ -27,6 +27,20 @@ type ViewQuery struct {
 	Date string
 }
 
+type projectionKey struct {
+	kind    ViewKind
+	groupID string
+	date    string
+}
+
+func (key projectionKey) viewKey() string {
+	return viewKey(key.kind, key.groupID, key.date)
+}
+
+func (key projectionKey) expiredEntry(owner string) ExpiredEntry {
+	return ExpiredEntry{Kind: key.kind, GroupID: key.groupID, Date: key.date, Owner: owner}
+}
+
 type Stream interface {
 	Next() (QuerySnapshot, error)
 	Stop()

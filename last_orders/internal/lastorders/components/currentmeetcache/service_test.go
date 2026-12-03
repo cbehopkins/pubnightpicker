@@ -245,7 +245,7 @@ func TestOpenAndCurrentViewsUseIndependentSharedGroupWatches(t *testing.T) {
 	}
 }
 
-func TestOpenViewStreamRenewalProtectsItsWatchUntilRenewedExpiry(t *testing.T) {
+func TestOpenViewStreamAcceptanceDoesNotRenewItsWatchExpiry(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func TestOpenViewStreamRenewalProtectsItsWatchUntilRenewedExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	clock := time.Date(2026, 11, 20, 23, 59, 0, 0, time.UTC)
 	source := &viewWatchSource{
 		calls: make(chan viewWatchCall, 2),
 		snapshots: map[ViewKind]QuerySnapshot{
@@ -286,29 +286,22 @@ func TestOpenViewStreamRenewalProtectsItsWatchUntilRenewedExpiry(t *testing.T) {
 		t.Fatalf("initial watch=%+v, want open view", watch)
 	}
 	clock = clock.Add(entryLifetime)
-	if err := service.RenewOpen(ctx, "group-a"); err != nil {
-		t.Fatalf("renew open-Meets stream lease: %v", err)
+	if err := service.RenewOpen(ctx, "group-a"); !errors.Is(err, ErrRetired) {
+		t.Fatalf("accept open-Meets stream at its fixed expiry: %v, want retired", err)
 	}
 	if err := service.EvictExpired(ctx, clock); err != nil {
 		t.Fatalf("evict at original deadline: %v", err)
 	}
 	if _, err := service.GetOpen(ctx, "group-a"); err != nil {
-		t.Fatalf("read renewed open-Meets view: %v", err)
-	}
-	select {
-	case duplicate := <-source.calls:
-		t.Fatalf("successful stream renewal did not protect the shared watch: %+v", duplicate)
-	default:
-	}
-	clock = clock.Add(entryLifetime + time.Minute)
-	if err := service.EvictExpired(ctx, clock); err != nil {
-		t.Fatalf("evict after renewed deadline: %v", err)
-	}
-	if _, err := service.GetOpen(ctx, "group-a"); err != nil {
 		t.Fatalf("admit open-Meets replacement after expiry: %v", err)
 	}
-	if replacement := waitForViewWatch(t, ctx, source.calls); replacement.query.Kind != OpenView {
-		t.Fatalf("replacement watch=%+v, want open view", replacement)
+	select {
+	case replacement := <-source.calls:
+		if replacement.query.Kind != OpenView {
+			t.Fatalf("replacement watch=%+v, want open view", replacement)
+		}
+	default:
+		t.Fatal("original six-hour deadline did not open a replacement watch")
 	}
 }
 
@@ -376,7 +369,7 @@ func TestNewDateAdmissionRacesRetirementAndCannotUseStaleWatch(t *testing.T) {
 	if err := venues.Put(context.Background(), venuecache.VenueProjection{ID: "venue-1", Name: "Test Venue", VenueType: "pub"}); err != nil {
 		t.Fatal(err)
 	}
-	clock := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	clock := time.Date(2026, 11, 20, 23, 59, 0, 0, time.UTC)
 	source := &trackedViewWatchSource{
 		calls:   make(chan trackedViewWatchCall, 4),
 		stopped: make(chan trackedViewWatchCall, 4),
@@ -466,7 +459,7 @@ func TestRetireBeforeRetiresOnlyStaleCurrentMeetsAndStopsWatch(t *testing.T) {
 	if err := venues.Put(context.Background(), venuecache.VenueProjection{ID: "venue-1", Name: "Test Venue", VenueType: "pub"}); err != nil {
 		t.Fatal(err)
 	}
-	clock := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	clock := time.Date(2026, 11, 20, 23, 59, 0, 0, time.UTC)
 	source := &trackedViewWatchSource{
 		calls:   make(chan trackedViewWatchCall, 2),
 		stopped: make(chan trackedViewWatchCall, 2),
@@ -501,7 +494,7 @@ func TestRetireBeforeRetiresOnlyStaleCurrentMeetsAndStopsWatch(t *testing.T) {
 	currentSubscription := hub.Register(viewKey(CurrentView, "group-a", "2026-11-20"), "current-meets-group:group-a", "")
 	defer currentSubscription.Unregister()
 
-	clock = clock.Add(24 * time.Hour)
+	clock = clock.Add(2 * time.Minute)
 	if err := service.RetireBefore(ctx, service.CurrentDate()); err != nil {
 		t.Fatalf("RetireBefore() error=%v", err)
 	}

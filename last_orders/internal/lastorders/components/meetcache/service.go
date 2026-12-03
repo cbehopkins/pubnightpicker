@@ -7,49 +7,15 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sync"
 	"time"
 
-	"last_orders/internal/lastorders/components/sourcewatch"
+	"last_orders/internal/lastorders/components/projectionlifecycle"
 	"last_orders/internal/lastorders/components/sse"
-
-	"github.com/google/uuid"
-)
-
-const (
-	entryLifetime = 6 * time.Hour
-	retryDelay    = 5 * time.Second
-	initialWait   = 5 * time.Second
 )
 
 type Service struct {
-	store         *Store
-	source        Source
-	logger        *slog.Logger
-	now           func() time.Time
-	diagnostics   bool
-	hub           *sse.Hub
-	attendanceHub *sse.Hub
-	chatHub       *sse.Hub
-	mu            sync.Mutex
-	entries       map[string]*entry
-	closed        bool
-}
-
-type entry struct {
-	id            string
-	owner         string
-	validUntil    time.Time
-	ctx           context.Context
-	cancel        context.CancelFunc
-	changed       chan struct{}
-	ready         bool
-	available     bool
-	missing       bool
-	retired       bool
-	failureLogged bool
-	watch         *sourcewatch.Watch
-	lifecycle     *sourcewatch.Lifecycle
+	store     *Store
+	lifecycle *projectionlifecycle.Lifecycle[string, meetLifecycleDocument]
 }
 
 func NewService(store *Store, source Source, logger *slog.Logger, now func() time.Time) (*Service, error) {
@@ -73,386 +39,192 @@ func NewServiceWithHubs(store *Store, source Source, logger *slog.Logger, now fu
 	if now == nil {
 		now = time.Now
 	}
-	service := &Service{
-		store:       store,
-		source:      source,
-		logger:      logger,
-		now:         now,
-		diagnostics: os.Getenv("LAST_ORDERS_MEET_PROJECTION_DIAGNOSTICS") == "true",
-		entries:     make(map[string]*entry),
-	}
+	diagnostics := os.Getenv("LAST_ORDERS_MEET_PROJECTION_DIAGNOSTICS") == "true"
+	var hub, attendanceHub, chatHub *sse.Hub
 	if len(hubs) > 0 {
-		service.hub = hubs[0]
+		hub = hubs[0]
 	}
 	if len(hubs) > 1 {
-		service.attendanceHub = hubs[1]
+		attendanceHub = hubs[1]
 	}
 	if len(hubs) > 2 {
-		service.chatHub = hubs[2]
+		chatHub = hubs[2]
 	}
-	return service, nil
+	lifecycle, err := projectionlifecycle.New(projectionlifecycle.Config[string, meetLifecycleDocument]{
+		Source: meetLifecycleSource{source: source},
+		Admit: func(ctx context.Context, meetID, owner string, validUntil time.Time) error {
+			if err := store.Admit(ctx, meetID, owner, validUntil); err != nil {
+				logger.Warn("Meet projection admission failed", "meet_id", maskedMeetID(meetID), "error_type", fmt.Sprintf("%T", err))
+				if diagnostics {
+					logger.Info("Meet projection admission failure detail", "meet_id", maskedMeetID(meetID), "err", err)
+				}
+				return err
+			}
+			if diagnostics {
+				logger.Info("Meet projection admitted", "meet_id", maskedMeetID(meetID), "valid_until", validUntil)
+			}
+			return nil
+		},
+		Apply: func(ctx context.Context, meetID, owner string, change meetLifecycleDocument) error {
+			document := change.document
+			projection, err := ProjectionFromDocument(document)
+			if err != nil {
+				return err
+			}
+			snapshot, err := store.Apply(ctx, meetID, owner, projection, document.Version)
+			if errors.Is(err, ErrStale) {
+				return nil
+			}
+			if err == nil && snapshot.Sequence > 0 {
+				sequence := int64(1)
+				if change.baseline {
+					sequence = snapshot.Sequence
+				}
+				publishMeetChanged(meetID, sequence, hub, attendanceHub)
+			}
+			return err
+		},
+		Absent: func(change meetLifecycleDocument) bool {
+			return !change.document.Exists
+		},
+		OnAbsent: func(meetID string) {
+			if diagnostics {
+				logger.Info("Meet projection retired after source deletion", "meet_id", maskedMeetID(meetID))
+			}
+			if chatHub != nil {
+				chatHub.ResetView("chat:meet:" + meetID)
+			}
+		},
+		Delete: func(ctx context.Context, meetID, owner string) error {
+			return store.DeleteIfOwner(ctx, meetID, owner)
+		},
+		Expired: func(ctx context.Context, now time.Time) ([]projectionlifecycle.ExpiredEntry[string], error) {
+			entries, err := store.Expired(ctx, now)
+			if err != nil {
+				return nil, err
+			}
+			expired := make([]projectionlifecycle.ExpiredEntry[string], 0, len(entries))
+			for _, entry := range entries {
+				expired = append(expired, projectionlifecycle.ExpiredEntry[string]{Key: entry.ID, Owner: entry.Owner})
+				if diagnostics {
+					logger.Info("Meet projection evicted", "meet_id", maskedMeetID(entry.ID))
+				}
+			}
+			return expired, nil
+		},
+		Reset: func(meetID string) {
+			if hub != nil {
+				hub.ResetView("voting:" + meetID)
+			}
+			if attendanceHub != nil {
+				attendanceHub.ResetView("attendance:" + meetID)
+			}
+		},
+		WatchOpened: func(meetID string) {
+			if diagnostics {
+				logger.Info("Meet projection watch opened", "meet_id", maskedMeetID(meetID))
+			}
+		},
+		Baseline: func(meetID string) {
+			if diagnostics {
+				logger.Info("Meet projection baseline committed", "meet_id", maskedMeetID(meetID))
+			}
+		},
+		Failure: func(meetID string, err error) {
+			logger.Warn("Meet projection source unavailable", "meet_id", maskedMeetID(meetID), "error_type", fmt.Sprintf("%T", err))
+			if diagnostics {
+				logger.Info("Meet projection baseline attempt failed", "meet_id", maskedMeetID(meetID), "err", err)
+			}
+		},
+		Now: now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Service{store: store, lifecycle: lifecycle}, nil
 }
 
 func (s *Service) Get(ctx context.Context, meetID string) (Snapshot, error) {
 	if meetID == "" {
 		return Snapshot{}, ErrNotFound
 	}
-	current, err := s.admit(meetID)
+	entry, err := s.lifecycle.Acquire(ctx, meetID)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, meetLifecycleError(err)
 	}
-	timer := time.NewTimer(initialWait)
-	defer timer.Stop()
-	for {
-		s.mu.Lock()
-		if current.missing {
-			s.mu.Unlock()
-			return Snapshot{}, ErrNotFound
-		}
-		if current.retired {
-			s.mu.Unlock()
-			return Snapshot{}, ErrUnavailable
-		}
-		if current.ready && current.available {
-			snapshot, readErr := s.store.Get(ctx, meetID, current.owner)
-			if readErr == nil {
-				s.mu.Unlock()
-				return snapshot, nil
-			}
-			if ctx.Err() != nil {
-				s.mu.Unlock()
-				return Snapshot{}, ctx.Err()
-			}
-			current.available = false
-			watch := current.watch
-			signal(current)
-			s.mu.Unlock()
-			if watch != nil {
-				watch.Stop()
-			}
-			s.markUnavailable(current, readErr)
-			continue
-		}
-		changed := current.changed
-		s.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return Snapshot{}, ctx.Err()
-		case <-timer.C:
-			return Snapshot{}, ErrUnavailable
-		case <-changed:
-		}
-	}
-}
-
-func (s *Service) admit(meetID string) (*entry, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil, ErrUnavailable
-	}
-	if current := s.entries[meetID]; current != nil && !current.retired {
-		return current, nil
-	}
-	owner := uuid.NewString()
-	validUntil := s.now().Add(entryLifetime)
-	storeCtx, cancelStore := context.WithTimeout(context.Background(), 5*time.Second)
-	err := s.store.Admit(storeCtx, meetID, owner, validUntil)
-	cancelStore()
+	var snapshot Snapshot
+	err = entry.WithReady(ctx, func(owner string) error {
+		var readErr error
+		snapshot, readErr = s.store.Get(ctx, meetID, owner)
+		return readErr
+	})
 	if err != nil {
-		s.logger.Warn("Meet projection admission failed", "meet_id", maskedMeetID(meetID), "error_type", fmt.Sprintf("%T", err))
-		if s.diagnostics {
-			s.logger.Info("Meet projection admission failure detail", "meet_id", maskedMeetID(meetID), "err", err)
-		}
-		return nil, fmt.Errorf("%w: persist projection admission: %v", ErrUnavailable, err)
+		return Snapshot{}, meetLifecycleError(err)
 	}
-	watchCtx, cancel := context.WithCancel(context.Background())
-	current := &entry{
-		id:         meetID,
-		owner:      owner,
-		validUntil: validUntil,
-		ctx:        watchCtx,
-		cancel:     cancel,
-		changed:    make(chan struct{}),
-		lifecycle:  sourcewatch.NewLifecycle(),
-	}
-	s.entries[meetID] = current
-	if s.diagnostics {
-		s.logger.Info("Meet projection admitted", "meet_id", maskedMeetID(meetID), "valid_until", validUntil)
-	}
-	go s.observe(current)
-	return current, nil
-}
-
-func (s *Service) observe(current *entry) {
-	for current.ctx.Err() == nil {
-		watchCtx, cancelWatch := context.WithCancel(current.ctx)
-		stream, err := s.source.Watch(watchCtx, current.id)
-		if err != nil {
-			cancelWatch()
-			s.markUnavailable(current, err)
-			if !waitRetry(current.ctx) {
-				return
-			}
-			continue
-		}
-		watch := sourcewatch.New(cancelWatch, stream)
-		stopStream := func() {
-			watch.Stop()
-			s.clearStream(current, watch)
-		}
-		s.setStream(current, watch)
-		document, err := stream.Next()
-		if err != nil {
-			stopStream()
-			s.markUnavailable(current, err)
-			if !waitRetry(current.ctx) {
-				return
-			}
-			continue
-		}
-		if !document.Exists {
-			stopStream()
-			s.retireMissing(current)
-			return
-		}
-		projection, err := ProjectionFromDocument(document)
-		if err != nil {
-			stopStream()
-			s.markUnavailable(current, err)
-			if !waitRetry(current.ctx) {
-				return
-			}
-			continue
-		}
-		if snapshot, err := s.apply(current, projection, document.Version); err != nil {
-			stopStream()
-			s.markUnavailable(current, err)
-			if !waitRetry(current.ctx) {
-				return
-			}
-			continue
-		} else if snapshot.Sequence > 0 {
-			s.publishChanged(current.id, snapshot.Sequence)
-		}
-		s.markAvailable(current)
-
-		for current.ctx.Err() == nil {
-			document, err = stream.Next()
-			if err != nil {
-				stopStream()
-				s.markUnavailable(current, err)
-				break
-			}
-			if !document.Exists {
-				stopStream()
-				s.retireMissing(current)
-				return
-			}
-			projection, err = ProjectionFromDocument(document)
-			if err == nil {
-				var snapshot Snapshot
-				snapshot, err = s.apply(current, projection, document.Version)
-				if err == nil && snapshot.Sequence > 0 {
-					s.publishChanged(current.id, 1)
-				}
-			}
-			if err != nil {
-				stopStream()
-				s.markUnavailable(current, err)
-				break
-			}
-		}
-		stopStream()
-		if !waitRetry(current.ctx) {
-			return
-		}
-	}
-}
-
-func (s *Service) apply(current *entry, projection Projection, sourceVersion time.Time) (Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[current.id] != current || current.retired {
-		return Snapshot{}, ErrRetired
-	}
-	snapshot, err := s.store.Apply(current.ctx, current.id, current.owner, projection, sourceVersion)
-	if errors.Is(err, ErrStale) {
-		return Snapshot{}, nil
-	}
-	return snapshot, err
-}
-
-func (s *Service) setStream(current *entry, watch *sourcewatch.Watch) {
-	s.mu.Lock()
-	if s.entries[current.id] != current || current.retired || !current.lifecycle.AttachWatch(watch) {
-		s.mu.Unlock()
-		watch.Stop()
-		return
-	}
-	current.watch = watch
-	if s.diagnostics {
-		s.logger.Info("Meet projection watch opened", "meet_id", maskedMeetID(current.id))
-	}
-	s.mu.Unlock()
-}
-
-func (s *Service) clearStream(current *entry, watch *sourcewatch.Watch) {
-	s.mu.Lock()
-	current.lifecycle.ClearWatch(watch)
-	if current.watch == watch {
-		current.watch = nil
-	}
-	s.mu.Unlock()
-}
-
-func (s *Service) markAvailable(current *entry) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[current.id] != current || current.retired {
-		return
-	}
-	current.ready = true
-	current.available = true
-	current.failureLogged = false
-	signal(current)
-	if s.diagnostics {
-		s.logger.Info("Meet projection baseline committed", "meet_id", maskedMeetID(current.id))
-	}
-}
-
-func (s *Service) markUnavailable(current *entry, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.entries[current.id] != current || current.retired {
-		return
-	}
-	current.available = false
-	signal(current)
-	if !current.failureLogged {
-		s.logger.Warn("Meet projection source unavailable", "meet_id", maskedMeetID(current.id), "error_type", fmt.Sprintf("%T", err))
-		current.failureLogged = true
-	}
-	if s.hub != nil {
-		s.hub.ResetView("voting:" + current.id)
-	}
-	if s.attendanceHub != nil {
-		s.attendanceHub.ResetView("attendance:" + current.id)
-	}
-	if s.diagnostics {
-		s.logger.Info("Meet projection baseline attempt failed", "meet_id", maskedMeetID(current.id), "err", err)
-	}
-}
-
-func (s *Service) retireMissing(current *entry) {
-	s.mu.Lock()
-	if s.entries[current.id] != current || current.retired {
-		s.mu.Unlock()
-		return
-	}
-	delete(s.entries, current.id)
-	current.missing = true
-	current.retired = true
-	current.cancel()
-	watch := current.lifecycle.Retire()
-	if watch == nil {
-		watch = current.watch
-	}
-	current.watch = nil
-	signal(current)
-	if s.diagnostics {
-		s.logger.Info("Meet projection retired after source deletion", "meet_id", maskedMeetID(current.id))
-	}
-	s.mu.Unlock()
-	watch.Stop()
-	if s.chatHub != nil {
-		s.chatHub.ResetView("chat:meet:" + current.id)
-	}
-	_ = s.store.DeleteIfOwner(context.Background(), current.id, current.owner)
-}
-
-func (s *Service) publishChanged(meetID string, sequence int64) {
-	if s.hub != nil {
-		s.hub.PublishChanged("voting:"+meetID, sequence)
-	}
-	if s.attendanceHub != nil {
-		s.attendanceHub.PublishChanged("attendance:"+meetID, sequence)
-	}
+	return snapshot, nil
 }
 
 func (s *Service) EvictExpired(ctx context.Context, now time.Time) error {
-	s.mu.Lock()
-	entries, err := s.store.Expired(ctx, now)
-	if err != nil {
-		s.mu.Unlock()
-		return err
-	}
-	watches := make([]*sourcewatch.Watch, 0, len(entries))
-	for _, expired := range entries {
-		if current := s.entries[expired.ID]; current != nil && current.owner == expired.Owner {
-			delete(s.entries, expired.ID)
-			current.retired = true
-			current.cancel()
-			if watch := current.lifecycle.Retire(); watch != nil {
-				watches = append(watches, watch)
-			}
-			current.watch = nil
-			signal(current)
-			if s.diagnostics {
-				s.logger.Info("Meet projection evicted", "meet_id", maskedMeetID(expired.ID))
-			}
-		}
-	}
-	s.mu.Unlock()
-	for _, watch := range watches {
-		watch.Stop()
-	}
-	for _, expired := range entries {
-		if err := s.store.DeleteIfOwner(ctx, expired.ID, expired.Owner); err != nil {
-			return fmt.Errorf("evict Meet projection %q: %w", maskedMeetID(expired.ID), err)
-		}
-	}
-	return nil
+	return s.lifecycle.Sweep(ctx, now)
 }
 
 func (s *Service) Close() {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	s.closed = true
-	watches := make([]*sourcewatch.Watch, 0, len(s.entries))
-	for id, current := range s.entries {
-		delete(s.entries, id)
-		current.retired = true
-		current.cancel()
-		if watch := current.lifecycle.Retire(); watch != nil {
-			watches = append(watches, watch)
-		}
-		current.watch = nil
-		signal(current)
-	}
-	s.mu.Unlock()
-	for _, watch := range watches {
-		watch.Stop()
-	}
+	s.lifecycle.Close()
 }
 
-func waitRetry(ctx context.Context) bool {
-	timer := time.NewTimer(retryDelay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
+type meetLifecycleDocument struct {
+	document Document
+	baseline bool
 }
 
-func signal(current *entry) {
-	close(current.changed)
-	current.changed = make(chan struct{})
+type meetLifecycleSource struct {
+	source Source
+}
+
+func (source meetLifecycleSource) Watch(ctx context.Context, meetID string) (projectionlifecycle.Stream[meetLifecycleDocument], error) {
+	stream, err := source.source.Watch(ctx, meetID)
+	if err != nil || stream == nil {
+		return nil, err
+	}
+	return &meetLifecycleStream{stream: stream, baseline: true}, nil
+}
+
+type meetLifecycleStream struct {
+	stream   Stream
+	baseline bool
+}
+
+func (stream *meetLifecycleStream) Next() (meetLifecycleDocument, error) {
+	document, err := stream.stream.Next()
+	if err != nil {
+		return meetLifecycleDocument{}, err
+	}
+	change := meetLifecycleDocument{document: document, baseline: stream.baseline}
+	stream.baseline = false
+	return change, nil
+}
+
+func (stream *meetLifecycleStream) Stop() {
+	stream.stream.Stop()
+}
+
+func meetLifecycleError(err error) error {
+	if errors.Is(err, projectionlifecycle.ErrAbsent) {
+		return ErrNotFound
+	}
+	if errors.Is(err, projectionlifecycle.ErrUnavailable) {
+		return ErrUnavailable
+	}
+	return err
+}
+
+func publishMeetChanged(meetID string, sequence int64, hub, attendanceHub *sse.Hub) {
+	if hub != nil {
+		hub.PublishChanged("voting:"+meetID, sequence)
+	}
+	if attendanceHub != nil {
+		attendanceHub.PublishChanged("attendance:"+meetID, sequence)
+	}
 }
 
 func maskedMeetID(meetID string) string {

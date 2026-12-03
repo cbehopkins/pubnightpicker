@@ -33,6 +33,9 @@ func NewStore(base *basestore.Store) (*Store, error) {
 	`); err != nil {
 		return nil, fmt.Errorf("create chat projection: %w", err)
 	}
+	if _, err := base.DB().ExecContext(context.Background(), `DELETE FROM chat_cache`); err != nil {
+		return nil, fmt.Errorf("discard chat projections from previous process: %w", err)
+	}
 	return &Store{base: base}, nil
 }
 
@@ -52,7 +55,7 @@ func (s *Store) Admit(ctx context.Context, scopeType, scopeID, owner string, val
 	return nil
 }
 
-func (s *Store) Apply(ctx context.Context, scopeType, scopeID, owner string, messages []Message, renewUntil *time.Time) (Snapshot, error) {
+func (s *Store) Apply(ctx context.Context, scopeType, scopeID, owner string, messages []Message) (Snapshot, error) {
 	if scopeType == "" || scopeID == "" || owner == "" {
 		return Snapshot{}, fmt.Errorf("chat scope and owner are required")
 	}
@@ -83,11 +86,6 @@ func (s *Store) Apply(ctx context.Context, scopeType, scopeID, owner string, mes
 			return Snapshot{}, err
 		}
 		if messagesEqual(previous, messages) {
-			if renewUntil != nil {
-				if _, err := tx.ExecContext(ctx, `UPDATE chat_cache SET valid_until=? WHERE scope_type=? AND scope_id=? AND owner_token=?`, renewUntil.UnixNano(), scopeType, scopeID, owner); err != nil {
-					return Snapshot{}, err
-				}
-			}
 			if err := tx.Commit(); err != nil {
 				return Snapshot{}, err
 			}
@@ -106,11 +104,6 @@ func (s *Store) Apply(ctx context.Context, scopeType, scopeID, owner string, mes
 	generation = sync.Generation
 	if _, err := tx.ExecContext(ctx, `UPDATE chat_cache SET projection_json=?, generation=?, sequence=? WHERE scope_type=? AND scope_id=? AND owner_token=?`, string(encoded), generation, sequence, scopeType, scopeID, owner); err != nil {
 		return Snapshot{}, err
-	}
-	if renewUntil != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE chat_cache SET valid_until=? WHERE scope_type=? AND scope_id=? AND owner_token=?`, renewUntil.UnixNano(), scopeType, scopeID, owner); err != nil {
-			return Snapshot{}, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Snapshot{}, err
@@ -136,18 +129,6 @@ func (s *Store) Get(ctx context.Context, scopeType, scopeID, owner string) (Snap
 		return Snapshot{}, err
 	}
 	return Snapshot{Messages: messages, Generation: generation, Sequence: sequence}, nil
-}
-
-func (s *Store) Renew(ctx context.Context, scopeType, scopeID, owner string, validUntil time.Time) error {
-	result, err := s.base.DB().ExecContext(ctx, `UPDATE chat_cache SET valid_until=? WHERE scope_type=? AND scope_id=? AND owner_token=?`, validUntil.UnixNano(), scopeType, scopeID, owner)
-	if err != nil {
-		return err
-	}
-	count, _ := result.RowsAffected()
-	if count == 0 {
-		return ErrRetired
-	}
-	return nil
 }
 
 func (s *Store) Expired(ctx context.Context, now time.Time) ([]ExpiredEntry, error) {

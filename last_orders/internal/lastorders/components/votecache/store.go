@@ -54,6 +54,9 @@ func NewStore(base *basestore.Store) (*Store, error) {
 			}
 		}
 	}
+	if _, err := db.ExecContext(context.Background(), `DELETE FROM vote_cache`); err != nil {
+		return nil, fmt.Errorf("discard voting projections from previous process: %w", err)
+	}
 	return &Store{base: base}, nil
 }
 

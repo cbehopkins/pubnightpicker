@@ -1,8 +1,9 @@
 # CDD: On-Demand Meet Projections
 
-**Status:** Behavioural contract agreed; implementation pending  
+**Status:** Behavioural contract agreed; shared lifecycle migration pending
 **Date:** 2026-11-17  
 **Clarified:** 2026-11-19  
+**Updated:** 2026-12-02
 **Related:** [API Architecture](../adr/0012-api-architecture.md);
 [Component Architecture and Deployment](../adr/0013-component-architecture.md);
 [Local Projection Streaming](0013-projection-streaming.md);
@@ -58,15 +59,14 @@ daylight-saving changes. An empty result is a valid, admitted, watched collectio
 Order the view by scheduled date, earliest first, then Meet ID as a deterministic
 tie-breaker.
 
-The initial expiry deadline is six hours after admission. Each successfully
-accepted, authorised current-Meets stream connection moves the shared deadline
-to six hours after that acceptance. This extends the lifetime for all subscribers
-of the entry, not only the new subscriber.
+The expiry deadline is fixed at six hours after admission. Successful stream
+acceptance, reads, source changes and traffic on open streams do not extend it.
+An expired view is retired through the shared on-demand lifecycle in CDD-0015;
+affected streams receive `view_reset` and reconnect for a fresh snapshot.
 
 Acceptance requires a usable initial snapshot and successful authorisation.
 Failed authorisation, missing resources, abandoned initialisation and recovery
-timeouts do not renew an existing entry. GETs, source changes and traffic on
-already-open streams do not renew it either.
+timeouts do not change the fixed expiry deadline.
 
 ### 2.3 Open Meets for a Group
 
@@ -80,11 +80,12 @@ scheduled date, ordered by date then Meet ID. Do not apply a date cutoff. Passin
 London midnight alone does not change open-Meets membership. An empty result is a
 valid, admitted, watched collection.
 
-The initial expiry deadline is six hours after admission. Each successfully
-accepted, authorised open-Meets stream connection moves the shared deadline to
-six hours after that acceptance. Failed authorisation, missing resources,
-abandoned initialisation and recovery timeouts do not renew it. GETs, source
-changes and traffic on already-open streams do not renew it either.
+The expiry deadline is fixed at six hours after admission. Successful stream
+acceptance, reads, source changes and traffic on open streams do not extend it.
+An expired view is retired through the shared on-demand lifecycle in CDD-0015;
+affected streams receive `view_reset` and reconnect for a fresh snapshot.
+Failed authorisation, missing resources, abandoned initialisation and recovery
+timeouts do not change the fixed expiry deadline.
 
 ### 2.4 Other Queries
 
@@ -199,9 +200,9 @@ concurrent changes are not lost. Rapid changes may coalesce into the latest view
 
 ## 5. Expiry and Eviction
 
-Run a periodic Cellar housekeeping Cell within HandPump, alongside the local
-resources it controls. Landlord must not need to access HandPump's SQLite file
-or manipulate its in-memory watches and streams.
+The shared one-minute HandPump housekeeping timer in CDD-0015 sweeps this
+projection alongside other on-demand projections. Landlord must not need to
+access HandPump's SQLite file or manipulate its in-memory watches and streams.
 
 Housekeeping finds entries where `valid_until <= now`. This deadline makes an
 entry eligible for eviction; physical removal occurs on a subsequent sweep,
@@ -213,9 +214,7 @@ resets and closes any associated current- or open-Meets streams, and removes its
 cached view and admission data. Eviction means local observation has ended; it
 does not mean the authoritative Meet has been deleted.
 
-Renewal and eviction must have an unambiguous winner. A renewal completed before
-eviction claims an entry protects it from that sweep, even if its deadline has
-already passed. Once retirement has begun,
+Expiry and eviction must have an unambiguous winner. Once retirement has begun,
 new requests create or join a replacement rather than reviving the retiring
 entry. Late callbacks and cleanup from an old watch cannot recreate its entry,
 populate a replacement or delete replacement data.
@@ -233,7 +232,7 @@ design and must not assume evicted history remains available.
 
 At London calendar midnight, explicitly retire all admitted current-Meets
 projections, cancel their query watches and send their clients a generic reset
-before closing the streams. Midnight overrides a renewed expiry deadline and
+before closing the streams. Midnight overrides ordinary six-hour expiry and
 does not wait for the ordinary housekeeping sweep.
 
 The date threshold in an existing Firestore query does not advance merely because
@@ -352,10 +351,10 @@ Implementation checks must demonstrate:
 - Initial views wait for committed baselines; empty results, missing Meets and
   unavailable sources remain distinct outcomes.
 - Group baseline reconciliation cannot affect another Group or individual cache.
-- Successful current- or open-Meets stream admission renews that view's shared deadline; GETs,
-  failed admissions, source updates and retries do not.
+- Successful current- or open-Meets stream admission does not renew the fixed
+  six-hour deadline; reads, source updates and retries do not renew it either.
 - Request cancellation does not cancel entry-owned work or other callers.
-- Expiry, renewal and replacement races cannot revive or corrupt retired entries.
+- Expiry and replacement races cannot revive or corrupt retired entries.
 - Midnight retires only current-Meets entries and new admissions use the new
   London date, including daylight-saving boundaries.
 - Source and application failures stop unhealthy reads and streams; recovery

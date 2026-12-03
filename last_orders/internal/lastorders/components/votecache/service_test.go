@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/basestore"
+	"last_orders/internal/lastorders/components/sse"
 
 	_ "modernc.org/sqlite"
 )
@@ -56,6 +57,10 @@ func (stream *votingTestStream) Next() (Document, error) {
 func (stream *votingTestStream) Stop() {}
 
 func newVotingTestService(t *testing.T, source Source) (*Service, *Store) {
+	return newVotingTestServiceWithHub(t, source, nil, time.Now)
+}
+
+func newVotingTestServiceWithHub(t *testing.T, source Source, hub *sse.Hub, now func() time.Time) (*Service, *Store) {
 	t.Helper()
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -71,12 +76,37 @@ func newVotingTestService(t *testing.T, source Source) (*Service, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(store, source, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Now)
+	service, err := NewServiceWithHub(store, source, hub, slog.New(slog.NewTextHandler(io.Discard, nil)), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(service.Close)
 	return service, store
+}
+
+func TestServiceExpiryResetsActiveVotingView(t *testing.T) {
+	instant := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { return instant }
+	source := &votingTestSource{document: Document{
+		ID: "meet-a", Exists: true, Data: map[string]any{"venue-1": []any{"voter-a"}},
+	}}
+	hub := sse.NewHub()
+	t.Cleanup(hub.Shutdown)
+	service, _ := newVotingTestServiceWithHub(t, source, hub, now)
+	subscription := hub.Register("voting:meet-a", "group-a", "voter-a")
+	if _, err := service.Get(t.Context(), "meet-a"); err != nil {
+		t.Fatalf("initial voting snapshot: %v", err)
+	}
+
+	instant = instant.Add(6 * time.Hour)
+	if err := service.EvictExpired(t.Context(), instant); err != nil {
+		t.Fatalf("sweep expired voting projection: %v", err)
+	}
+	select {
+	case <-subscription.Invalidated():
+	default:
+		t.Fatal("expiry did not reset the active voting view")
+	}
 }
 
 func TestProjectionFromDocumentDeduplicatesLegacyVotes(t *testing.T) {

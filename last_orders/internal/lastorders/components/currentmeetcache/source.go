@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"last_orders/internal/lastorders/components/meetcache"
+	"last_orders/internal/lastorders/components/projectionlifecycle"
 
 	"cloud.google.com/go/firestore"
 )
@@ -41,6 +42,22 @@ func (s *firestoreSource) Watch(ctx context.Context, groupID string, view ViewQu
 
 type firestoreStream struct {
 	iterator *firestore.QuerySnapshotIterator
+}
+
+type projectionSource struct {
+	source Source
+}
+
+func (source projectionSource) Watch(ctx context.Context, key projectionKey) (projectionlifecycle.Stream[QuerySnapshot], error) {
+	stream, err := source.source.Watch(ctx, key.groupID, ViewQuery{Kind: key.kind, Date: key.date})
+	if err != nil || stream == nil {
+		return nil, err
+	}
+	return projectionStream{Stream: stream}, nil
+}
+
+type projectionStream struct {
+	Stream
 }
 
 func (s *firestoreStream) Next() (QuerySnapshot, error) {
