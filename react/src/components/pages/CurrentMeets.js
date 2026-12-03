@@ -1,9 +1,10 @@
 // @ts-check
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useSelector } from "react-redux";
-import { NavLink, useSearchParams } from "react-router-dom";
-import { usePastMeets, useCurrentMeets } from "../../hooks/useMeets";
+import { NavLink } from "react-router-dom";
+import { useCurrentMeets } from "../../hooks/useMeets";
+import { usePastMeetNavigation } from "../../hooks/usePastMeetNavigation";
 import useVenues from "../../hooks/useVenues";
 import useVotes from "../../hooks/useVotes";
 import useAttendance from "../../hooks/useAttendance";
@@ -185,92 +186,29 @@ function PastMeet({ value, meetId, canChat }) {
 }
 
 export function PastMeets() {
-  const [searchParams, setSearchParams] = useSearchParams();
   const groupId = useSelector(
     /** @param {RootState} state */
     (state) => state.group?.groupId ?? null
   );
-  const [cursorGroupId, setCursorGroupId] = useState(groupId);
-  const groupChanged = cursorGroupId !== groupId;
-  const pageSizeParam = Number(searchParams.get("pastPageSize"));
-  const pageSize = [5, 10, 20].includes(pageSizeParam) ? pageSizeParam : 5;
-  const cursorTrail = (searchParams.get("pastCursorTrail") || "")
-    .split(",")
-    .filter(Boolean);
-  const currentCursorId = groupChanged ? null : cursorTrail[cursorTrail.length - 1] || null;
-
   const {
     meetData,
-    hasNextPage: pageHasNext,
-    nextCursor: pageNextCursor,
-    isLoading: pageIsLoading,
-    errorMessage: pageErrorMessage,
-    errorCode,
-    retry,
-  } = usePastMeets(
-    groupId,
+    pageNumber,
     pageSize,
-    currentCursorId
-  );
+    hasNextPage,
+    hasPreviousPage,
+    isLoading,
+    errorMessage,
+    retry,
+    setPageSize,
+    goToOlderPage,
+    goToNewerPage,
+  } = usePastMeetNavigation(groupId);
 
-  const hasNextPage = !groupChanged && pageHasNext;
-  const nextCursor = groupChanged ? null : pageNextCursor;
-  const isLoading = groupChanged || pageIsLoading;
-  const errorMessage = groupChanged ? null : pageErrorMessage;
-  const hasPreviousPage = !groupChanged && cursorTrail.length > 0;
-  const pageIndex = groupChanged ? 0 : cursorTrail.length;
-  const sortedMeetsByDate = groupChanged ? [] : Object.entries(meetData.meets).sort(
+  const sortedMeetsByDate = Object.entries(meetData.meets).sort(
     ([leftID, leftMeet], [rightID, rightMeet]) => rightMeet.date.localeCompare(leftMeet.date) || leftID.localeCompare(rightID)
   );
   const canChat = useRole("canChat");
   const canViewStats = useAdmin();
-
-  const writePaginationParams = useCallback(
-    (nextPageSize, nextCursorTrail) => {
-      const nextParams = new URLSearchParams(searchParams);
-      nextParams.set("pastPageSize", String(nextPageSize));
-      if (nextCursorTrail.length > 0) {
-        nextParams.set("pastCursorTrail", nextCursorTrail.join(","));
-      } else {
-        nextParams.delete("pastCursorTrail");
-      }
-      setSearchParams(nextParams);
-    },
-    [searchParams, setSearchParams]
-  );
-
-  useEffect(() => {
-    if (!groupChanged) return;
-    if (cursorTrail.length > 0) writePaginationParams(pageSize, []);
-    if (!pageIsLoading) setCursorGroupId(groupId);
-  }, [groupChanged, groupId, pageSize, pageIsLoading, cursorTrail.length, writePaginationParams]);
-
-  useEffect(() => {
-    if (errorCode !== "invalid_cursor" || cursorTrail.length === 0) return;
-    writePaginationParams(pageSize, []);
-  }, [errorCode, cursorTrail.length, pageSize, writePaginationParams]);
-
-  const selectPageSizeHandler = useCallback(
-    (event) => {
-      event.preventDefault();
-      writePaginationParams(Number(event.target.value), []);
-    },
-    [writePaginationParams]
-  );
-
-  const goToNextPage = useCallback(() => {
-    if (!hasNextPage || !nextCursor || isLoading) {
-      return;
-    }
-    writePaginationParams(pageSize, [...cursorTrail, nextCursor]);
-  }, [hasNextPage, nextCursor, isLoading, writePaginationParams, pageSize, cursorTrail]);
-
-  const goToPreviousPage = useCallback(() => {
-    if (!hasPreviousPage || isLoading) {
-      return;
-    }
-    writePaginationParams(pageSize, cursorTrail.slice(0, -1));
-  }, [hasPreviousPage, isLoading, writePaginationParams, pageSize, cursorTrail]);
 
   return (
     <section className="py-4 py-md-5">
@@ -290,7 +228,7 @@ export function PastMeets() {
               id="pastMeetCount"
               className="form-select"
               value={pageSize}
-              onChange={selectPageSizeHandler}
+              onChange={(event) => setPageSize(Number(event.target.value))}
             >
               <option>5</option>
               <option>10</option>
@@ -326,12 +264,12 @@ export function PastMeets() {
         </div>
 
         <div className="d-flex align-items-center justify-content-between mt-4 gap-3 flex-wrap">
-          <div className="text-body-secondary">Page {pageIndex + 1}</div>
+          <div className="text-body-secondary">Page {pageNumber}</div>
           <div className="d-flex gap-2">
             <button
               type="button"
               className="btn btn-outline-secondary"
-              onClick={goToPreviousPage}
+              onClick={goToNewerPage}
               disabled={!hasPreviousPage || isLoading}
             >
               Newer Meets
@@ -339,7 +277,7 @@ export function PastMeets() {
             <button
               type="button"
               className="btn btn-outline-secondary"
-              onClick={goToNextPage}
+              onClick={goToOlderPage}
               disabled={!hasNextPage || isLoading}
             >
               Older Meets

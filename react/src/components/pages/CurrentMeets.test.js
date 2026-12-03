@@ -9,7 +9,7 @@ const {
   reschedulePollMock,
   deletePollMock,
   useCurrentMeetsMock,
-  usePastMeetsMock,
+  usePastMeetNavigationMock,
   useVenuesMock,
   useVotesMock,
   useAttendanceMock,
@@ -26,7 +26,7 @@ const {
     reschedulePollMock: vi.fn(async () => undefined),
     deletePollMock: vi.fn(async () => undefined),
     useCurrentMeetsMock: vi.fn(),
-    usePastMeetsMock: vi.fn(),
+    usePastMeetNavigationMock: vi.fn(),
     useVenuesMock: vi.fn(),
     useVotesMock: vi.fn(),
     useAttendanceMock: vi.fn(),
@@ -51,9 +51,20 @@ vi.mock("../../dbtools/polls", () => {
 vi.mock("../../hooks/useMeets", () => {
   return {
     useCurrentMeets: useCurrentMeetsMock,
-    usePastMeets: usePastMeetsMock,
   };
 });
+
+vi.mock("../../hooks/usePastMeetNavigation", () => ({
+  usePastMeetNavigation: (...args) => ({
+    pageNumber: 1,
+    pageSize: 5,
+    hasPreviousPage: false,
+    setPageSize: vi.fn(),
+    goToOlderPage: vi.fn(),
+    goToNewerPage: vi.fn(),
+    ...usePastMeetNavigationMock(...args),
+  }),
+}));
 
 vi.mock("../../hooks/useVenues", () => {
   return {
@@ -168,7 +179,7 @@ function createPastPollData(pollValue) {
 describe("CurrentMeets", () => {
   beforeEach(() => {
     useCurrentMeetsMock.mockReset();
-    usePastMeetsMock.mockReset();
+    usePastMeetNavigationMock.mockReset();
     useVenuesMock.mockReset();
     useVotesMock.mockReset();
     useAttendanceMock.mockReset();
@@ -203,14 +214,13 @@ describe("CurrentMeets", () => {
     });
     useRoleMock.mockReturnValue(false);
     useAdminMock.mockReturnValue(false);
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({
         selectedVenueId: "venue-main",
         date: "2026-03-20",
       }),
       hasNextPage: false,
       hasPreviousPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
@@ -372,7 +382,7 @@ describe("CurrentMeets", () => {
 
   it("shows stats links for admins on the past meets page", () => {
     useAdminMock.mockReturnValue(true);
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({
         selectedVenueId: "venue-main",
         date: "2026-03-20",
@@ -511,7 +521,7 @@ describe("CurrentMeets", () => {
 
 describe("PastMeets", () => {
   beforeEach(() => {
-    usePastMeetsMock.mockReset();
+    usePastMeetNavigationMock.mockReset();
     useVenuesMock.mockReset();
   });
 
@@ -532,10 +542,9 @@ describe("PastMeets", () => {
   it("notifies when removing ETA from a Past Meet fails", async () => {
     const error = new Error("Attendance is temporarily unavailable.");
     const clearEtaMock = vi.fn(async () => { throw error; });
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
@@ -560,98 +569,31 @@ describe("PastMeets", () => {
     expect(clearEtaMock).toHaveBeenCalledWith("venue-main");
   });
 
-  it("requests page size changes as numbers", () => {
-    usePastMeetsMock.mockReturnValue({
+  it("passes a numeric page size to navigation when changed", () => {
+    const setPageSize = vi.fn();
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
-    });
-
-    renderPastMeets("/past_meets?pastPageSize=5&pastCursorTrail=poll-older");
-
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "10" } });
-
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-a", 10, null);
-  });
-
-  it("uses URL cursor trail for older/newer navigation", () => {
-    usePastMeetsMock.mockReturnValue({
-      meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
-      hasNextPage: true,
-      nextCursor: "opaque-next-cursor",
-      isLoading: false,
-      errorMessage: null,
-      retry: vi.fn(),
+      setPageSize,
     });
 
     renderPastMeets();
 
-    fireEvent.click(screen.getByText("Older Meets"));
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-a", 5, "opaque-next-cursor");
-    expect(screen.getByText("Page 2")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "10" } });
 
-    fireEvent.click(screen.getByText("Newer Meets"));
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-a", 5, null);
-    expect(screen.getByText("Page 1")).toBeTruthy();
-  });
-
-  it("resets the cursor trail when the selected Group changes", () => {
-    usePastMeetsMock.mockImplementation((groupId) => ({
-      meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
-      hasNextPage: false,
-      nextCursor: null,
-      isLoading: groupId === "group-b",
-      errorMessage: null,
-      retry: vi.fn(),
-    }));
-    const page = () => (
-      <MemoryRouter initialEntries={["/past_meets?pastPageSize=5&pastCursorTrail=old-group-cursor"]}>
-        <Routes>
-          <Route path="/past_meets" element={<PastMeets />} />
-        </Routes>
-      </MemoryRouter>
-    );
-    const view = render(page());
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-a", 5, "old-group-cursor");
-
-    currentGroup.value = "group-b";
-    view.rerender(page());
-
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-b", 5, null);
-    expect(screen.getByText("Page 1")).toBeTruthy();
-    expect(screen.queryByText("The Maypole")).toBeNull();
-    currentGroup.value = "group-a";
-  });
-
-  it("resets an expired cursor after the API reports a date-boundary rejection", () => {
-    usePastMeetsMock.mockReturnValue({
-      meetData: createPastPollData({ selectedVenueId: "venue-main", date: "2026-03-20" }),
-      hasNextPage: false,
-      nextCursor: null,
-      isLoading: false,
-      errorMessage: "The past-Meets cursor is invalid.",
-      errorCode: "invalid_cursor",
-      retry: vi.fn(),
-    });
-
-    renderPastMeets("/past_meets?pastPageSize=5&pastCursorTrail=expired-cursor");
-
-    expect(usePastMeetsMock).toHaveBeenLastCalledWith("group-a", 5, null);
-    expect(screen.getByText("Page 1")).toBeTruthy();
+    expect(setPageSize).toHaveBeenCalledWith(10);
   });
 
   it("shows a retry control for temporary Past Meets API failures", () => {
     const retry = vi.fn();
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: { meets: {} },
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: "Past Meets are temporarily unavailable.",
-      errorCode: "past_meets_unavailable",
       retry,
     });
 
@@ -663,13 +605,12 @@ describe("PastMeets", () => {
   });
 
   it("shows a placeholder when the Venue image URL is invalid", () => {
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({
         selectedVenueId: "venue-main", date: "2026-03-20",
         selectedVenueSummary: { id: "venue-main", status: "active", name: "The Maypole", image: "invalid" },
       }),
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
@@ -682,13 +623,12 @@ describe("PastMeets", () => {
   });
 
   it("falls back to placeholder when image request fails", () => {
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({
         selectedVenueId: "venue-main", date: "2026-03-20",
         selectedVenueSummary: { id: "venue-main", status: "active", name: "The Maypole", image: "https://img.example.com/maypole.png" },
       }),
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
@@ -704,13 +644,12 @@ describe("PastMeets", () => {
   });
 
   it("keeps a historical Meet visible when its Venue is confirmed missing", () => {
-    usePastMeetsMock.mockReturnValue({
+    usePastMeetNavigationMock.mockReturnValue({
       meetData: createPastPollData({
         selectedVenueId: "missing-venue", date: "2026-03-20",
         selectedVenueSummary: { id: "missing-venue", status: "missing", name: "" },
       }),
       hasNextPage: false,
-      nextCursor: null,
       isLoading: false,
       errorMessage: null,
       retry: vi.fn(),
@@ -719,6 +658,24 @@ describe("PastMeets", () => {
     renderPastMeets();
 
     expect(screen.getByText("Venue unavailable")).toBeTruthy();
+    expect(screen.getByText("2026-03-20")).toBeTruthy();
+  });
+
+  it("keeps a historical Meet visible when its Venue has been deleted", () => {
+    usePastMeetNavigationMock.mockReturnValue({
+      meetData: createPastPollData({
+        selectedVenueId: "deleted-venue", date: "2026-03-20",
+        selectedVenueSummary: { id: "deleted-venue", status: "deleted", name: "The Old Crown" },
+      }),
+      hasNextPage: false,
+      isLoading: false,
+      errorMessage: null,
+      retry: vi.fn(),
+    });
+
+    renderPastMeets();
+
+    expect(screen.getByText("The Old Crown")).toBeTruthy();
     expect(screen.getByText("2026-03-20")).toBeTruthy();
   });
 });

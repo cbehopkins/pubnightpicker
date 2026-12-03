@@ -12,6 +12,9 @@ A user who has all application permissions, including Group-scoped permissions.
 A gathering scheduled for a date, from its voting phase through to its completion and beyond.
 _Avoid_: Event, poll as a name for the gathering
 
+**Past Meet**:
+A Meet dated before today in London whose Poll has completed with a Venue selected.
+
 **Poll**:
 The voting activity for a Meet.
 
