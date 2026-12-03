@@ -480,7 +480,8 @@ export async function action({ request }) {
     await savePreferences({
       uid: authObj.uid,
       formData,
-      currentPhotoUrl: authObj.photoUrl,
+      providerPhotoUrl: authObj.providerPhotoUrl || authObj.photoUrl,
+      customPhotoUrl: authObj.customPhotoUrl,
     });
   }
   return redirect("/");

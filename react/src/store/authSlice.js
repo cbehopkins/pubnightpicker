@@ -12,6 +12,8 @@ import { createSlice } from "@reduxjs/toolkit";
  * @property {string} email
  * @property {RolesMap} roles
  * @property {string | null} photoUrl
+ * @property {string | null=} providerPhotoUrl
+ * @property {string | null=} customPhotoUrl
  */
 
 /**
@@ -20,10 +22,12 @@ import { createSlice } from "@reduxjs/toolkit";
  * @property {string | null=} uid
  * @property {string=} email
  * @property {string | null=} photoUrl
+ * @property {string | null=} providerPhotoUrl
+ * @property {string | null=} customPhotoUrl
  */
 
 /** @type {AuthState} */
-const initialState = { name: "", uid: null, loggedIn: false, email: "", roles: {}, photoUrl: null };
+const initialState = { name: "", uid: null, loggedIn: false, email: "", roles: {}, photoUrl: null, providerPhotoUrl: null, customPhotoUrl: null };
 
 const authSlice = createSlice({
   name: "auth",
@@ -42,6 +46,8 @@ const authSlice = createSlice({
       state.email = action.payload.email || "";
       state.roles = sameUser ? state.roles : {};
       state.photoUrl = action.payload.photoUrl ?? null;
+      state.providerPhotoUrl = action.payload.providerPhotoUrl ?? null;
+      state.customPhotoUrl = action.payload.customPhotoUrl ?? null;
     },
     /** @param {AuthState} state */
     clearAuth(state) {
@@ -51,6 +57,8 @@ const authSlice = createSlice({
       state.email = "";
       state.roles = {};
       state.photoUrl = null;
+      state.providerPhotoUrl = null;
+      state.customPhotoUrl = null;
     },
     /** @param {AuthState} state @param {{ payload: RolesMap }} action */
     setRoles(state, action) {

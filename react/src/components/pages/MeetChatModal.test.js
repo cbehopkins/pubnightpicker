@@ -7,13 +7,11 @@ import MeetChatModal from "./MeetChatModal";
 
 const {
     useSelectorMock,
-    getDocMock,
-    docMock,
+    requestLastOrdersMock,
     setEventChatMutedMock,
 } = vi.hoisted(() => ({
     useSelectorMock: vi.fn(),
-    getDocMock: vi.fn(),
-    docMock: vi.fn(),
+    requestLastOrdersMock: vi.fn(),
     setEventChatMutedMock: vi.fn(),
 }));
 
@@ -21,13 +19,8 @@ vi.mock("react-redux", () => ({
     useSelector: useSelectorMock,
 }));
 
-vi.mock("firebase/firestore", () => ({
-    doc: docMock,
-    getDoc: getDocMock,
-}));
-
-vi.mock("../../firebase", () => ({
-    db: {},
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
 }));
 
 vi.mock("../../push/webPush", () => ({
@@ -63,15 +56,13 @@ vi.mock("../chat/ChatMuteButton", () => ({
 describe("MeetChatModal", () => {
     beforeEach(() => {
         useSelectorMock.mockReset();
-        getDocMock.mockReset();
-        docMock.mockReset();
+        requestLastOrdersMock.mockReset();
         setEventChatMutedMock.mockReset();
 
         useSelectorMock.mockImplementation((selector) =>
             selector({ auth: { uid: "user-1" } })
         );
-        docMock.mockReturnValue({});
-        getDocMock.mockResolvedValue({ data: () => ({ webPushEnabled: true, pushPreferences: {} }) });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: true, pushPreferences: {} });
         setEventChatMutedMock.mockResolvedValue(undefined);
     });
 
@@ -99,7 +90,7 @@ describe("MeetChatModal", () => {
     });
 
     it("hides the mute button when push notifications are not enabled", async () => {
-        getDocMock.mockResolvedValue({ data: () => ({ webPushEnabled: false, pushPreferences: {} }) });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: false, pushPreferences: {} });
 
         const rendered = render(
             <MemoryRouter>
@@ -108,7 +99,10 @@ describe("MeetChatModal", () => {
         );
 
         await waitFor(() => {
-            expect(getDocMock).toHaveBeenCalled();
+            expect(requestLastOrdersMock).toHaveBeenCalledWith(
+                "/api/users/user-1/private-profile",
+                { method: "GET" },
+            );
         });
         expect(within(rendered.container).queryByTestId("mute-button")).toBeNull();
     });

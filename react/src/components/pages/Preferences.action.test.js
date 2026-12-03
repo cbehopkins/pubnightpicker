@@ -142,7 +142,8 @@ describe("savePreferences API writes", () => {
         await savePreferences({
             uid: "other-user",
             formData,
-            currentPhotoUrl: "https://example.com/provider.png",
+            providerPhotoUrl: "https://example.com/provider.png",
+            customPhotoUrl: "",
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith(
@@ -188,7 +189,8 @@ describe("savePreferences", () => {
         await savePreferences({
             uid: "other-user",
             formData,
-            currentPhotoUrl: "https://example.com/bob.png",
+            providerPhotoUrl: "https://example.com/bob.png",
+            customPhotoUrl: "",
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith(
@@ -219,7 +221,8 @@ describe("savePreferences", () => {
         const saved = await savePreferences({
             uid: "user-1",
             formData,
-            currentPhotoUrl: "https://example.com/provider.png",
+            providerPhotoUrl: "https://example.com/provider.png",
+            customPhotoUrl: "",
         });
 
         expect(saved).toBe(true);

@@ -9,9 +9,11 @@ import { normalizeArrivalTime } from "../../utils/arrivalTime";
 import { notifyError } from "../../utils/notify";
 
 // Shared by the self-service preferences route action and the admin "edit for another user" modal.
-export async function savePreferences({ uid, formData, currentPhotoUrl }) {
+export async function savePreferences({ uid, formData, currentPhotoUrl, providerPhotoUrl, customPhotoUrl }) {
   const avatarUrl = formData.get("avatar");
-  const defaultAvatar = avatarUrl === "" || avatarUrl === currentPhotoUrl;
+  const providerUrl = providerPhotoUrl ?? currentPhotoUrl ?? "";
+  const existingCustomUrl = customPhotoUrl || "";
+  const defaultAvatar = avatarUrl === "" || avatarUrl === providerUrl;
 
   const privateData = {
     notificationEmail: formData.get("email"),
@@ -30,8 +32,8 @@ export async function savePreferences({ uid, formData, currentPhotoUrl }) {
 
   const publicData = {
     name: formData.get("name"),
-    photoUrl: currentPhotoUrl,
-    customPhotoUrl: defaultAvatar ? "" : avatarUrl,
+    photoUrl: providerUrl,
+    customPhotoUrl: defaultAvatar ? "" : (avatarUrl || existingCustomUrl),
     votesVisible: Boolean(formData.get("votes_visible")),
   };
 
@@ -291,8 +293,9 @@ function PreferencesForm({ method, uid: targetUid, isAdminEditing = false, onCan
 
   const webPushEnabled = loggedIn ? currUserDoc?.webPushEnabled === true : false;
   const pushPreferences = loggedIn ? currUserDoc?.pushPreferences ?? null : null;
-  const currentPhotoUrl = publicUserDoc?.photoUrl
+  const providerPhotoUrl = publicUserDoc?.photoUrl
     ?? (isAdminEditing ? "" : authPhotoUrl);
+  const customPhotoUrl = publicUserDoc?.customPhotoUrl || "";
   const navigate = useNavigate();
   const navigation = useNavigation();
 
@@ -310,7 +313,7 @@ function PreferencesForm({ method, uid: targetUid, isAdminEditing = false, onCan
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     setIsSavingForUser(true);
-    const saved = await savePreferences({ uid, formData, currentPhotoUrl });
+    const saved = await savePreferences({ uid, formData, providerPhotoUrl, customPhotoUrl });
     setIsSavingForUser(false);
     if (saved && onCancel) {
       onCancel();
