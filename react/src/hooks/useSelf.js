@@ -17,6 +17,8 @@ export default function useSelf() {
             name: authUser.displayName || authUser.email || "",
             email: authUser.email || "",
             photoUrl: authUser.photoURL || null,
+            providerPhotoUrl: authUser.photoURL || null,
+            customPhotoUrl: null,
         }));
     }, [dispatch]);
     const logInUser = useCallback(async (authUser, cancelled) => {
@@ -28,11 +30,15 @@ export default function useSelf() {
             if (cancelled() || auth.currentUser?.uid !== authUser.uid) {
                 return;
             }
+            const providerPhotoUrl = publicData?.photoUrl || authUser.photoURL || null;
+            const customPhotoUrl = publicData?.customPhotoUrl || null;
             dispatch(authAdded({
                 name: publicData?.name || authUser.displayName || authUser.email || "",
                 uid: authUser.uid,
                 email: authUser.email || "",
-                photoUrl: publicData?.customPhotoUrl || publicData?.photoUrl || authUser.photoURL || null,
+                photoUrl: customPhotoUrl || providerPhotoUrl,
+                providerPhotoUrl,
+                customPhotoUrl,
             }));
         } catch (err) {
             console.error("Failed to load signed-in public profile", err);

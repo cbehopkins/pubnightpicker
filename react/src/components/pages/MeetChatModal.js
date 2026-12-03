@@ -3,13 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSelector } from "react-redux";
-import { doc, getDoc } from "firebase/firestore";
 import Modal from "../UI/Modal";
 import ChatBox from "../chat/ChatBox";
 import ChatMuteButton from "../chat/ChatMuteButton";
 import Button from "../UI/Button";
-import { db } from "../../firebase";
 import { setEventChatMuted } from "../../push/webPush";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 
 /** @typedef {import("../../store").RootState} RootState */
 
@@ -33,8 +32,10 @@ export default function MeetChatModal({ meetId, onClose }) {
                 return;
             }
             try {
-                const userSnap = await getDoc(doc(db, "users", uid));
-                const userData = userSnap.data() || {};
+                const userData = await requestLastOrders(
+                    `/api/users/${encodeURIComponent(uid)}/private-profile`,
+                    { method: "GET" },
+                );
                 setWebPushEnabled(userData.webPushEnabled === true);
                 const pushPreferences = userData.pushPreferences || {};
                 const mutedMeetIds = pushPreferences.eventChatMutedPollIds || [];

@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { useAuthState } from "react-firebase-hooks/auth";
-import { doc, getDoc } from "firebase/firestore";
 import ChatBox from "../chat/ChatBox";
 import ChatMuteButton from "../chat/ChatMuteButton";
-import { auth, db } from "../../firebase";
+import { auth } from "../../firebase";
 import { setEventChatMuted, setGlobalChatMuted } from "../../push/webPush";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 import styles from "../chat/chat.module.css";
 
 /** @typedef {import("../../store").RootState} RootState */
@@ -45,8 +45,10 @@ export default function ChatPage() {
                 return;
             }
             try {
-                const userSnap = await getDoc(doc(db, "users", uid));
-                const userData = userSnap.data() || {};
+                const userData = await requestLastOrders(
+                    `/api/users/${encodeURIComponent(uid)}/private-profile`,
+                    { method: "GET" },
+                );
                 setWebPushEnabled(userData.webPushEnabled === true);
                 const pushPreferences = userData.pushPreferences || {};
                 const mutedPollIds = pushPreferences.eventChatMutedPollIds || [];
@@ -68,8 +70,10 @@ export default function ChatPage() {
                 return;
             }
             try {
-                const userSnap = await getDoc(doc(db, "users", uid));
-                const userData = userSnap.data() || {};
+                const userData = await requestLastOrders(
+                    `/api/users/${encodeURIComponent(uid)}/private-profile`,
+                    { method: "GET" },
+                );
                 setWebPushEnabled(userData.webPushEnabled === true);
                 const pushPreferences = userData.pushPreferences || {};
                 // globalChat: true means enabled; false (or missing) means muted

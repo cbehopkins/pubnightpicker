@@ -49,6 +49,8 @@ describe("useSelf profile hydration", () => {
             name: "Auth Name",
             email: "user@example.com",
             photoUrl: "https://provider.example/avatar.png",
+            providerPhotoUrl: "https://provider.example/avatar.png",
+            customPhotoUrl: null,
         }));
 
         await waitFor(() => {
@@ -61,6 +63,8 @@ describe("useSelf profile hydration", () => {
                 name: "Public preferred name",
                 email: "user@example.com",
                 photoUrl: "https://public.example/custom.png",
+                providerPhotoUrl: "https://public.example/avatar.png",
+                customPhotoUrl: "https://public.example/custom.png",
             }));
         });
     });
@@ -77,6 +81,8 @@ describe("useSelf profile hydration", () => {
                 name: "Auth Name",
                 email: "user@example.com",
                 photoUrl: "https://provider.example/avatar.png",
+                providerPhotoUrl: "https://provider.example/avatar.png",
+                customPhotoUrl: null,
             }));
         });
     });

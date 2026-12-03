@@ -124,7 +124,8 @@ describe("PreferencesForm", () => {
             }
             : {
                 name: "Managed User",
-                photoUrl: "https://example.com/old-avatar.png",
+                photoUrl: "https://example.com/provider-avatar.png",
+                customPhotoUrl: "https://example.com/old-avatar.png",
                 votesVisible: false,
             }));
         const onCancel = vi.fn();
@@ -177,7 +178,7 @@ describe("PreferencesForm", () => {
                 method: "PATCH",
                 body: expect.objectContaining({
                     name: "Updated User",
-                    photoUrl: "https://example.com/old-avatar.png",
+                    photoUrl: "https://example.com/provider-avatar.png",
                     customPhotoUrl: "https://example.com/new-avatar.png",
                     votesVisible: true,
                 }),
