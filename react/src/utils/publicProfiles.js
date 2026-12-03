@@ -10,6 +10,20 @@ export function clearPublicProfileCache() {
     publicProfileRequests.clear();
 }
 
+export function selectPublicProfilePhotoUrl(profile) {
+    if (!profile || typeof profile !== "object") {
+        return undefined;
+    }
+
+    const customPhotoUrl = profile.customPhotoUrl;
+    if (typeof customPhotoUrl === "string" && customPhotoUrl.trim().length > 0) {
+        return customPhotoUrl;
+    }
+
+    const photoUrl = profile.photoUrl;
+    return typeof photoUrl === "string" && photoUrl.length > 0 ? photoUrl : undefined;
+}
+
 export function getCachedPublicProfile(uid) {
     if (typeof uid !== "string" || uid.length === 0) {
         return undefined;

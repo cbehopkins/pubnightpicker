@@ -14,6 +14,7 @@ import {
     clearPublicProfileCache,
     fetchPublicProfile,
     getCachedPublicProfile,
+    selectPublicProfilePhotoUrl,
 } from "./publicProfiles";
 
 describe("publicProfiles", () => {
@@ -33,6 +34,20 @@ describe("publicProfiles", () => {
         expect(getCachedPublicProfile("user-a")).toBe(first);
         expect(requestLastOrdersMock).toHaveBeenCalledTimes(1);
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/users/user-a/public-profile", { method: "GET" });
+    });
+
+    it("selects a non-empty custom photo before the provider photo", () => {
+        expect(selectPublicProfilePhotoUrl({
+            customPhotoUrl: "https://example.test/custom.png",
+            photoUrl: "https://example.test/provider.png",
+        })).toBe("https://example.test/custom.png");
+
+        expect(selectPublicProfilePhotoUrl({
+            customPhotoUrl: "  ",
+            photoUrl: "https://example.test/provider.png",
+        })).toBe("https://example.test/provider.png");
+
+        expect(selectPublicProfilePhotoUrl({ customPhotoUrl: "", photoUrl: "" })).toBeUndefined();
     });
 
     it("clears cached profiles and pending lookups", () => {
