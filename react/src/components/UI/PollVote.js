@@ -404,7 +404,6 @@ function VotableVenue({
   defaultEta,
   setAllAttendanceToCanCome,
   setAllAttendanceToCannotCome,
-  pollVenueIds,
   showDeleteColumn,
   allowDelete,
   allowCompletePoll,
@@ -777,7 +776,6 @@ function PollVote(props) {
                   clearEta={clearEta}
                   setAllAttendanceToCanCome={setAllAttendanceToCanCome}
                   setAllAttendanceToCannotCome={setAllAttendanceToCannotCome}
-                  pollVenueIds={pollVenueIds}
                   showDeleteColumn={allowDelete}
                   allowDelete={!isGlobal && allowDelete}
                   allowCompletePoll={!isGlobal && allowCompletePoll}
