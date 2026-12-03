@@ -3,8 +3,6 @@ import { useSelector } from "react-redux";
 import {
     Timestamp,
     collection,
-    doc,
-    getDoc,
     limit,
     onSnapshot,
     orderBy,
@@ -33,6 +31,7 @@ import { formatLocalDateTime } from "../../utils/dateTimeFormatting";
 import { useOpenMeets } from "../../hooks/useMeets";
 import { previewMeetCandidatePools } from "../../dbtools/polls";
 import { DEFAULT_NOTIFICATION_SETTINGS, setAdminDeletePaused, setNotificationSetting, watchAdminDeletePaused, watchNotificationSettings } from "../../dbtools/diagnosticsConfig";
+import { fetchPublicProfile } from "../../utils/publicProfiles";
 
 const AUDIT_ACTION_FILTER_ALL = "all";
 const DEFAULT_AUDIT_DAYS = 7;
@@ -306,13 +305,9 @@ export function PollActionAuditPanel() {
             await Promise.all(
                 missingUids.map(async (uid) => {
                     try {
-                        const snapshot = await getDoc(doc(db, "user-public", uid));
-                        if (!snapshot.exists()) {
-                            return;
-                        }
-                        const profile = snapshot.data() || {};
+                        const profile = await fetchPublicProfile(uid);
                         const displayName =
-                            typeof profile.name === "string" && profile.name.length > 0
+                            typeof profile?.name === "string" && profile.name.length > 0
                                 ? profile.name
                                 : null;
                         if (displayName) {

@@ -31,6 +31,7 @@ import { setGroupId } from "./store/groupSlice";
 import { DEFAULT_GROUP_NAME } from "./constants/groups";
 import { lastOrdersApiURL } from "./utils/lastOrdersApiURL";
 import DefaultGroupMembership from "./components/DefaultGroupMembership";
+import { clearPublicProfileCache } from "./utils/publicProfiles";
 
 const ManageVenues = lazy(() => import("./components/pages/ManageVenues"));
 const ManageUsers = lazy(() => import("./components/pages/ManageUsers"));
@@ -170,6 +171,9 @@ function ResolvedApplication({ groupId }) {
   const [user, loading] = useAuthState(auth);
   const uid = useSelector((state) => state.auth.uid);
   const authUid = user?.uid || null;
+  useEffect(() => {
+    clearPublicProfileCache();
+  }, [authUid]);
   useSelf();
   useWebPushLifecycle(user?.uid || null);
   const [databaseError, setDatabaseError] = useState(null)

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Alert, Form, Table } from "react-bootstrap";
-import useUsers from "../../hooks/useUsers";
 import { useAllRoles } from "../../hooks/useRoles";
 import { useIsMobileView } from "../../hooks/useIsMobileView";
 import ProtectedRoute from "../ProtectedRoute";
 import { db } from "../../firebase";
-import { collection, doc, deleteField, onSnapshot, updateDoc, setDoc } from "firebase/firestore";
+import { doc, deleteField, updateDoc, setDoc } from "firebase/firestore";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 import Modal from "../UI/Modal";
 import Button from "../UI/Button";
 import ConfirmModal from "../UI/ConfirmModal";
@@ -73,48 +73,34 @@ function UIDModal({ uid, onClose }) {
 }
 
 function useManageUsersState() {
-    const publicUsers = useUsers();
-    const [privateUsers, setPrivateUsers] = useState({});
+    const [mergedUsers, setMergedUsers] = useState({});
 
     useEffect(() => {
-        const unsubscribe = onSnapshot(
-            collection(db, "users"),
-            (snapshot) => {
-                const nextPrivateUsers = {};
-                snapshot.forEach((userDoc) => {
-                    const data = userDoc.data();
-                    const normalizedUid = userDoc.id;
-                    nextPrivateUsers[normalizedUid] = {
-                        ...data,
-                        uid: normalizedUid,
-                    };
+        let active = true;
+        void requestLastOrders("/api/admin/users", { method: "GET" })
+            .then((payload) => {
+                if (!active || !Array.isArray(payload?.users)) {
+                    return;
+                }
+                const nextUsers = {};
+                payload.users.forEach((user) => {
+                    if (typeof user?.uid !== "string" || user.uid.length === 0) {
+                        return;
+                    }
+                    nextUsers[user.uid] = { ...user, uid: user.uid };
                 });
-                setPrivateUsers(nextPrivateUsers);
-            },
-            (error) => {
-                console.error("Error loading private users for admin view", error);
-                setPrivateUsers({});
-            }
-        );
-        return unsubscribe;
+                setMergedUsers(nextUsers);
+            })
+            .catch((error) => {
+                if (active) {
+                    console.error("Error loading users for admin view", error);
+                    setMergedUsers({});
+                }
+            });
+        return () => {
+            active = false;
+        };
     }, []);
-
-    const mergedUsers = useMemo(() => {
-        // Private settings stay in users; display profile fields come only from user-public.
-        const merged = {};
-        Object.keys(privateUsers).forEach((uid) => {
-            const publicUser = publicUsers[uid] || {};
-            merged[uid] = {
-                ...(privateUsers[uid] || {}),
-                name: publicUser.name,
-                photoUrl: publicUser.photoUrl,
-                customPhotoUrl: publicUser.customPhotoUrl,
-                votesVisible: publicUser.votesVisible !== false,
-                uid,
-            };
-        });
-        return merged;
-    }, [privateUsers, publicUsers]);
 
     const sortedUsers = useMemo(() => {
         return Object.entries(mergedUsers).sort(([, a], [, b]) => {
