@@ -129,18 +129,18 @@ class JourneyRunnerTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "unavailable"):
                     runner._require_free_ports((port,))
 
-    def test_frontend_does_not_build_or_launch_backend(self) -> None:
+    def test_frontend_builds_and_launches_backend(self) -> None:
         with patch.object(runner, "E2E_DIR", self.root), patch.object(
             runner, "_preflight"
         ), patch.object(runner, "_discover"), patch.object(
-            runner, "_build_backend"
+            runner, "_build_backend", return_value=self.root / "last-orders"
         ) as build, patch.object(
             runner, "_run_group", return_value=0
         ) as group:
             self.assertEqual(runner.main(["--group", "frontend"]), 0)
-        build.assert_not_called()
+        build.assert_called_once()
         self.assertEqual(group.call_args.args[0], "frontend")
-        self.assertIsNone(group.call_args.args[1])
+        self.assertEqual(group.call_args.args[1], self.root / "last-orders")
 
     def test_default_runs_only_safe_groups_with_different_state_paths(self) -> None:
         def build_command(command: list[str], cwd: Path, env: dict[str, str]) -> int:

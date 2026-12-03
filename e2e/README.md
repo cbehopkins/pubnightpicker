@@ -15,7 +15,6 @@ is never started.
 - Firebase CLI (`npm install -g firebase-tools`)
 - Java 21+ for the Firebase emulators
 - Go as specified by `last_orders/go.mod`, with `GOTOOLCHAIN=auto` if needed
-  (not required for the focused frontend-only command)
 - The browser journey starts emulators on ports 8080 and 9099, plus Firebase hub
   port 4400, logging port 4500 and Firestore websocket port 9150. Vite uses 3000
   and Last Orders uses 8081. The selected group's ports must be free.
@@ -70,11 +69,11 @@ run and is not included in the default command:
 
 | Group | Cucumber selection | Infrastructure |
 | --- | --- | --- |
-| Frontend-only | `not @last_orders` | Fresh emulators and Vite; no backend |
+| Frontend/API | `not @last_orders` | Fresh emulators, Vite and Last Orders |
 | Backend-dependent | `@last_orders` | Different fresh emulators, Vite and Last Orders |
 | Account deletion (opt-in) | `@last_orders and @account_deletion` | Fresh emulators, Vite and Last Orders with real Auth deletion enabled only for this group |
 
-Frontend-only scenarios fulfil the default Group discovery request at the
+Frontend/API scenarios fulfil the default Group discovery request at the
 browser boundary with a synthetic public `ampubnight` Group. This fixture is
 installed for every actor context and also fulfils the synthetic Group's
 self-join `PUT` requests. It does not intercept other API requests.
