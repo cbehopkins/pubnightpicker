@@ -1,8 +1,8 @@
 # CDD: Chat API
 
-**Status:** Implemented; shared lifecycle migration pending
+**Status:** Implemented
 **Date:** 2026-12-01
-**Updated:** 2026-12-02
+**Updated:** 2026-12-03
 **Related:** [API Architecture](../adr/0012-api-architecture.md);
 [Global Change Tracking and Opaque SSE Cursors](0014-sse-cursors.md);
 [Reusable Projection Listeners](0015-projection-listeners.md);

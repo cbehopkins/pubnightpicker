@@ -361,6 +361,7 @@ export function usePastMeets(groupId, pageSize = 5, cursor = null) {
       query: { limit: String(pageSize), ...(cursor ? { before: cursor } : {}) },
       signal: controller.signal,
     }).then((payload) => {
+      if (controller.signal.aborted) return;
       try {
         const page = pastMeetData(payload);
         setState({
