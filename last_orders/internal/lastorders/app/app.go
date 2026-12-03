@@ -1616,6 +1616,10 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	// Must precede Cellar so interrupted submissions are verified before any resend.
 	if err := a.emailPlugin.RecoverSubmissions(ctx); err != nil {
+		// Recovery is idempotent and reruns on the next start.
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("recover email submissions: %w", err)
 	}
 

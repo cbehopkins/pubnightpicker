@@ -220,6 +220,20 @@ func TestRunRecoversInterruptedEmailSubmissionsBeforeStarting(t *testing.T) {
 	}
 }
 
+// SQLite can report a committed recovery UPDATE as cancelled when the WAL checkpoint is interrupted.
+func TestRunTreatsCancellationDuringSubmissionRecoveryAsShutdown(t *testing.T) {
+	t.Parallel()
+
+	a := mustNewApp(t, filepath.Join(t.TempDir(), "email-recovery-cancel.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true), nil)
+	defer a.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := a.Run(ctx); err != nil {
+		t.Fatalf("run app: %v", err)
+	}
+}
+
 func TestPollOpenedTruthEmailsOptedInRecipients(t *testing.T) {
 	t.Parallel()
 
