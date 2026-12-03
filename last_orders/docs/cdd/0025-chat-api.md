@@ -1,9 +1,11 @@
 # CDD: Chat API
 
-**Status:** Implemented
+**Status:** Implemented; shared lifecycle migration pending
 **Date:** 2026-12-01
+**Updated:** 2026-12-02
 **Related:** [API Architecture](../adr/0012-api-architecture.md);
 [Global Change Tracking and Opaque SSE Cursors](0014-sse-cursors.md);
+[Reusable Projection Listeners](0015-projection-listeners.md);
 [Reusable SSE Stream Prototype](0017-sse-stream-prototype.md);
 [On-Demand Meet Projections](0019-on-demand-meet-projections.md);
 [Voting API and Cache](0023-voting-api-cache.md);
@@ -199,32 +201,29 @@ separate projections and watches. An empty chat is a valid view. Do not serve
 an admitted view until its initial authoritative watch baseline is validated and
 committed. Process restart, cache loss or watch recovery rebuilds a fresh view.
 
-Keep an entry while it has an open stream. Otherwise it becomes eligible for
-eviction two hours after the last relevant activity. Admission, an accepted new
-stream, a newly observed message and the last stream disconnect establish or
-renew the deadline; the watch's initial or recovery baseline is not itself a
-new message. Ordinary reads and failed or unauthorised stream attempts do not
-renew an existing entry. A new message may therefore retain a watched scope
-even when nobody is currently viewing it. Stop observation and remove the
-projection and admission data on eviction; messages posted after that are
-discovered when the next request rebuilds the view.
+An admitted scope has a fixed six-hour expiry from admission. Reads, accepted
+stream connections, newly observed messages and the final stream disconnect do
+not extend that deadline. These successful activity signals update LRU recency for capacity
+selection; ordinary reads and failed or unauthorised stream attempts do not.
+The watch's initial or recovery baseline is not itself a new message.
 
-Use the established on-demand projection lifecycle: share initialisation,
-prevent callbacks from retired watches from changing replacement entries, and
-make renewal and retirement races unambiguous. Eviction must not delete
-authoritative messages or unrelated projections, reset the shared database
-generation or sequence, or remove durable work. Extract and reuse common
-admission, watch ownership and eviction machinery with Meet and voting
-projections where it genuinely preserves their different policies; do not copy
-another endpoint's lifecycle wholesale or force unlike policies into one.
+Use the shared on-demand projection lifecycle in CDD-0015. At the scope limit,
+evict the least-recently-active scope, including one with open streams. Retire it
+through the shared path: reset and close its streams, stop observation, and
+remove only its owned projection and admission data. Reconnecting clients receive
+a complete snapshot. Eviction must not delete authoritative messages or
+unrelated projections, reset the shared database generation or sequence, or
+remove durable work. Failed initialisation and retirement races must not leak
+capacity or let callbacks from retired watches change replacement entries.
 
 Use compile-time limits of 20 admitted chat scopes and 100 concurrent chat
 streams per HandPump instance. No new environment variables are required.
-When admission reaches the scope limit, evict the least recently active entry
-without an open stream. If every entry has an open stream, reject the new
-admission with `503`; do not evict an active view. Reject excess stream
-connections with `503`. Document retry behaviour and a stable error code in
-OpenAPI; releases and failed initialisation must not leak capacity.
+When admission reaches the scope limit, evict the least recently active entry,
+even if it has an open stream; the retired view receives `view_reset`. The scope
+limit does not itself reject admission while all entries have streams. Reject
+excess stream connections with `503`. Document retry behaviour and the stable
+stream-capacity error code in OpenAPI; releases and failed initialisation must
+not leak capacity.
 
 Emit structured operational logs when either capacity limit is approached or
 causes a rejection, including the limit and current count without message
@@ -273,9 +272,10 @@ Verification should cover:
   cancellation cleanup and no-store headers.
 - Older-page refresh, displaced messages, bounded backfill, visible gaps and
   reconciliation without duplicates or silently missing messages.
-- Shared per-scope watches, two-hour idle expiry, active-stream retention,
-  admission and retirement races, source baselines, scope and stream caps,
-  capacity release and structured capacity logging.
+- Shared per-scope watches, fixed six-hour expiry, LRU recency signals, eviction
+  of scopes with open streams and their reset/reconnect behavior, admission and
+  retirement races, source baselines, scope and stream caps, capacity release
+  and structured capacity logging.
 - React API use and coordinated Firestore rules denial, while preserving
   explicitly retained account and admin operations.
 

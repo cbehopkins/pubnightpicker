@@ -1,14 +1,17 @@
 # CDD: Reusable Projection Listeners
 
-**Status:** Draft - proposed direction for review  
+**Status:** On-demand lifecycle accepted; always-on runner follow-ups remain
 **Date:** 2026-10-21  
+**Updated:** 2026-12-02
 **Related:** [CDD-0013: Local Projection Streaming](0013-projection-streaming.md); [CDD-0014: Global Change Tracking and Opaque SSE Cursors](0014-sse-cursors.md); [CDD-0002: Base Store](0002-base-store.md)
 
 ## 1. Purpose
 
-Define a reusable framework for maintaining local SQLite projections from
-authoritative remote sources such as Firestore. Venue cache is the first example;
-future projections may include Meets, users, votes, and other read models.
+Define reusable mechanisms for maintaining local SQLite projections from
+authoritative remote sources such as Firestore. This CDD covers the always-on
+runner, used by Venue, Group and notification-profile projections, and the keyed
+on-demand lifecycle now used by Meets, voting, attendance and chat. Future
+keyed projections may include Groups, Locations, users and other read models.
 
 This CDD concerns remote-to-local projection maintenance. It does not define
 client-facing SSE delivery, which is covered by [CDD-0013](0013-projection-streaming.md),
@@ -33,7 +36,7 @@ the Base Store.
 
 ### 3.1 Separate shared stream mechanics from projection semantics
 
-A common runner owns the lifecycle of a source change stream:
+The always-on runner owns the lifecycle of a source change stream:
 
 - open the stream;
 - read and forward typed batches;
@@ -51,7 +54,7 @@ The projection adapter owns:
 - reconnect reconciliation and any projection-specific readiness or freshness
   information.
 
-The common runner does not know Firestore document fields, local table schemas,
+The always-on runner does not know Firestore document fields, local table schemas,
 or whether a source listener creates derived work rather than updating a
 projection.
 
@@ -127,9 +130,16 @@ readiness meaning that its first baseline has been atomically applied; this
 does not imply that every projection has loaded or that remote ingestion never
 lags.
 
-The common runner has no `Ready` method or application-wide readiness channel.
-If a projection needs to expose baseline-applied readiness, that remains an
+The always-on runner has no `Ready` method or application-wide readiness
+channel. For always-on projections, baseline-applied readiness remains an
 adapter-level capability.
+
+This rule describes the always-on runner. Keyed on-demand projections also use
+a shared lifecycle module, which owns per-key admission, readiness, bounded
+waits, availability during recovery, expiry and retirement. It does not create
+an application-wide readiness barrier. The on-demand lifecycle reuses the typed
+source and adapter separation described here, but has its own lifecycle contract
+because callers may request a key before its baseline has been observed.
 
 ### 3.4 Make projection writes sequence-aware at the owning persistence boundary
 
@@ -137,14 +147,14 @@ Every committed change to an independently synchronizable local resource must
 update its projection data and latest change version atomically with allocation
 of the global sequence defined by CDD-0014. This applies to listener ingestion,
 read-through population, and future backend mutations, not only to writes made
-by the common runner.
+by the always-on runner.
 
 The design should provide a transaction-aware projection write capability to
 the projection store/adapter. It must preserve component ownership of schemas
 and projection semantics; it must not add a duplicate event history or put
 venue/user-specific methods in the Base Store.
 
-The common runner only invokes the adapter's write operation. It does not
+The always-on runner only invokes the adapter's write operation. It does not
 allocate sequence numbers itself, because source changes are not necessarily
 identical to committed local projection changes.
 
@@ -172,7 +182,7 @@ the backend becomes the sole user-deletion path.
 
 ### 3.5 Rebuild projections from a complete baseline on stream restart
 
-When the runner opens a new stream after a failure, the source adapter supplies
+When the always-on runner opens a new stream after a failure, the source adapter supplies
 a complete baseline before subsequent deltas. The adapter maps and validates
 the complete baseline, then diffs its projected values against the committed
 local projection within one SQLite transaction. It inserts new resources,
@@ -187,7 +197,7 @@ stream was down: rows absent from the complete baseline are removed as part of
 the diff. Projection data, sequence allocation, resource versions, and any
 required deletion markers must be committed consistently in the same
 transaction. The adapter remains responsible for comparing its projection's
-domain values; the common runner does not clear or diff arbitrary tables.
+domain values; the always-on runner does not clear or diff arbitrary tables.
 
 The Firestore adapter must test that the pinned SDK's first returned query
 snapshot is applied as a complete baseline and that later deltas are ordered
@@ -224,6 +234,72 @@ projection intact and is reported. Handling invalid items in ordinary delta
 batches, including whether they are skipped or fail/reopen the stream, must be
 explicit and observable.
 
+### 3.8 Keyed on-demand projection lifecycle
+
+Use a shared, typed lifecycle module for on-demand projections that admit and
+observe individual keys. This currently covers individual Meets, current- and
+open-Meet views, voting, attendance and chat. It does not replace
+`projectionwatch.Run` for always-on listeners such as Venue, Group and
+notification-profile projections.
+
+The lifecycle module owns the runtime entry for each key, concurrent admission
+and initialisation sharing, readiness and bounded waits, source-watch startup
+and cancellation, retry coordination, expiry and retirement. Each projection
+family uses typed source changes; the shared module does not interpret source
+documents, own SQLite schemas, or allocate projection sequences.
+
+The projection adapter owns its typed source mapping and validation, atomic
+projection writes, sequence/version updates, and deletion of rows it owns. A
+watch is available only after the adapter has committed a valid complete
+baseline. Every reopened watch must provide a fresh complete baseline before
+the entry becomes available again. Owner tokens prevent callbacks from a
+retired watch from changing a replacement entry.
+
+For on-demand watches, any watch-run failure makes the entry unavailable and
+restarts observation after a fixed five-second delay. This includes open, read,
+conversion and projection-apply failures. A retry applies a fresh baseline
+before reads or streams use the projection again. A request waiting for its
+first usable baseline returns temporarily unavailable after five seconds; the
+background entry may continue retrying. This policy is specific to on-demand
+projections and does not change the always-on runner's handling of local apply
+failures.
+
+On-demand entries have a fixed six-hour lifetime from admission. Reads, source
+changes and stream activity do not extend expiry. Expiry is separate from LRU
+recency: where a projection has a capacity limit, relevant activity may update
+its last-active time for victim selection without extending its expiry.
+
+The lifecycle module supports bounded admission and least-recently-active
+eviction as general capabilities, not as chat-only mechanics. A projection may
+configure a capacity limit and define which successful activity updates its
+recency. Capacity policy selects the victim; the shared retirement path stops
+its watch, removes its entry, invokes projection-owned cleanup, and resets any
+affected live views. Entries with open streams are eligible for eviction; those
+streams receive `view_reset` and reconnect for a complete replacement snapshot.
+Future keyed Group or Location projections may use the same capability when
+bounded admission is appropriate; no capacity limit is inferred for a
+projection without an established need.
+
+Chat retains its current limits of 20 admitted scopes and 100 concurrent
+streams per HandPump instance. Its least-recently-active scope may be evicted
+even with open streams. Chat's recency is updated by successful admission,
+accepted stream connections, newly observed messages, and the final stream
+disconnect. The stream-count limit remains a chat-specific connection limit;
+it is not imposed on every projection.
+
+All on-demand projections use one one-minute application housekeeping timer to
+ask their lifecycle modules to sweep expired entries. Each projection adapter
+retains ownership of its store cleanup. Current- and open-Meet projections
+additionally retire at London midnight as required by CDD-0019; this is a
+separate date-correctness trigger, not a different expiry lifetime.
+
+Retirement due to expiry, capacity, London midnight, confirmed source deletion
+or explicit retirement resets affected live views before they are considered
+retired. The SSE handler emits `view_reset` and closes the stream; reconnect
+performs a fresh authorisation check and receives a complete current snapshot.
+Process shutdown stops and joins the lifecycle workers through the normal
+application shutdown path.
+
 ## 4. Out of Scope
 
 - Client-facing SSE cursors, snapshots, subscriptions, and recovery envelopes.
@@ -243,10 +319,10 @@ explicit and observable.
 Resolve these while implementing the first adapter, before treating the runner
 as a stable shared contract:
 
-1. **Retry policy:** Define the retryable operational errors, terminal
+1. **Always-on retry policy:** Define retryable operational errors, terminal
    configuration/permission errors, backoff policy, and how listener health is
-   exposed. Source open/read errors close the current stream; they do not resume
-   a failed iterator.
+   exposed for always-on listeners using `projectionwatch.Run`. On-demand
+   projection retry behaviour is defined in section 3.8.
 2. **Delta validation failure:** Decide which validation/conversion errors fail
    the batch and reopen from a baseline versus which can be skipped safely.
    Skipped invalid documents must be observable and must not be mistaken for a
@@ -282,6 +358,22 @@ The design and implementation must demonstrate:
 - No application-wide readiness dependency on Firebase listener catch-up.
 - Reuse of the same stream runner by at least two projection adapters before
   considering its contract stable.
+- For on-demand projections, concurrent requests for one key share one watch
+   and initialisation; no caller serves the projection before a committed
+   baseline.
+- On-demand open, read, conversion and apply failures make the entry unavailable;
+   retry begins after five seconds and requires a fresh committed baseline.
+- On-demand expiry is six hours from admission and is not renewed by reads,
+   source changes or stream activity.
+- One-minute housekeeping retires expired on-demand entries. Capacity eviction
+   uses the configured LRU activity signals, may retire entries with open
+   streams, and resets affected views before removing their owned rows.
+- Chat's 20-scope and 100-stream limits remain enforced; an LRU-evicted scope
+   with open streams is reset and can be admitted again on reconnect.
+- Current/open-Meet midnight retirement remains independent of ordinary expiry.
+- A shared lifecycle test suite covers readiness, retry, cancellation, expiry,
+   capacity selection and reset ordering. Adapter tests cover typed mapping and
+   projection persistence; focused integration tests verify their composition.
 
 ## 7. Migration Sketch
 
@@ -296,8 +388,18 @@ The design and implementation must demonstrate:
    shape, such as notification profiles, to validate what should be shared.
 5. Keep event-producing listeners on their existing path unless a separate CDD
    establishes that they share the same semantics.
+6. Implement the keyed on-demand lifecycle as a typed module and migrate one
+   simple projection first, using an in-memory source adapter for deterministic
+   lifecycle tests.
+7. Migrate the remaining on-demand projections incrementally. Preserve
+   projection-specific mapping and persistence, adopt the shared fixed expiry
+   and retirement path, and configure bounded LRU admission only where needed.
+8. Replace the five on-demand housekeeping timers with one one-minute timer;
+   retain the separate London-midnight trigger for current/open Meets.
 
-## 8. Implementation Status (2026-10-23)
+## 8. Implementation Status
+
+### Always-on runner (through 2026-10-23)
 
 The shared runner is used by venue and notification-profile listeners. Venue
 stores now use shared transaction-aware sequence allocation, projection-owned
@@ -327,3 +429,12 @@ through Step H of CDD-0016. Step I retains final eligibility and integration
 verification before closing the combined-profile milestone.
 See [CDD-0016](0016-projection-sync-implementation.md) for detailed verification
 and the remaining work. Cursors and SSE remain unimplemented.
+
+### On-demand lifecycle direction (2026-12-02)
+
+This accepted direction has not yet been implemented. It uses typed lifecycle instances and
+projection-owned adapters; all five on-demand families use a fixed six-hour
+expiry, five-second retry after watch-run failures, reset-on-retirement, and
+one shared one-minute sweep. Bounded LRU admission is a reusable lifecycle
+capability, with chat's existing scope and stream limits retained. The
+always-on `projectionwatch.Run` remains separate.

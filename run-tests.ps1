@@ -81,7 +81,12 @@ if ($Go) {
         Push-Location (Join-Path $WorkspaceRoot $module)
         try {
             Write-Host "[Runner] Checking Go formatting..." -ForegroundColor Gray
-            $unformattedFiles = & gofmt -l .
+            $goRoot = & go env GOROOT
+            if ($LASTEXITCODE -ne 0 -or -not $goRoot) {
+                throw "Unable to resolve the selected Go toolchain"
+            }
+            $gofmt = Join-Path $goRoot "bin/gofmt.exe"
+            $unformattedFiles = & $gofmt -l .
             if ($LASTEXITCODE -ne 0) {
                 $FailedSuites += "Go Formatting ($module)"
                 Write-Host "[FAILED] Go formatting check ($module) FAILED" -ForegroundColor Red
