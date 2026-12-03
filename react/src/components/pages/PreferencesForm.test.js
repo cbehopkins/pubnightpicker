@@ -5,20 +5,10 @@ import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-libra
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 
 const useWebPushSettingsMock = vi.hoisted(() => vi.fn());
-const getDocMock = vi.hoisted(() => vi.fn());
-const firestoreDocMock = vi.hoisted(() => vi.fn());
-const setDocMock = vi.hoisted(() => vi.fn(async () => undefined));
-const updateDocMock = vi.hoisted(() => vi.fn(async () => undefined));
+const requestLastOrdersMock = vi.hoisted(() => vi.fn(async () => ({})));
 
-vi.mock("firebase/firestore", () => ({
-    doc: firestoreDocMock,
-    getDoc: getDocMock,
-    setDoc: setDocMock,
-    updateDoc: updateDocMock,
-}));
-
-vi.mock("../../firebase", () => ({
-    db: {},
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
 }));
 
 vi.mock("react-redux", () => ({
@@ -62,8 +52,7 @@ describe("PreferencesForm", () => {
             resolvePublicProfile = resolve;
         });
 
-        firestoreDocMock.mockImplementation((_db, collection, uid) => ({ collection, uid }));
-        getDocMock.mockImplementation(({ collection }) => collection === "users"
+        requestLastOrdersMock.mockImplementation((path) => path.endsWith("/private-profile")
             ? privateProfile
             : publicProfile);
         useWebPushSettingsMock.mockReturnValue({ featureEnabled: false });
@@ -88,21 +77,15 @@ describe("PreferencesForm", () => {
 
         await act(async () => {
             resolvePrivateProfile({
-                exists: () => true,
-                data: () => ({
-                    notificationEmail: "alerts@example.com",
-                    notificationEmailEnabled: true,
-                    openPollEmailEnabled: true,
-                    defaultArrivalTime: "18:45",
-                }),
+                notificationEmail: "alerts@example.com",
+                notificationEmailEnabled: true,
+                openPollEmailEnabled: true,
+                defaultArrivalTime: "18:45",
             });
             resolvePublicProfile({
-                exists: () => true,
-                data: () => ({
-                    name: "Managed User",
-                    photoUrl: "https://example.com/avatar.png",
-                    votesVisible: false,
-                }),
+                name: "Managed User",
+                photoUrl: "https://example.com/avatar.png",
+                votesVisible: false,
             });
             await Promise.all([privateProfile, publicProfile]);
         });
@@ -114,34 +97,36 @@ describe("PreferencesForm", () => {
         expect(votesVisibleCheckbox.checked).toBe(false);
         expect(openPollEmailCheckbox.checked).toBe(true);
         expect(arrivalTimeInput.value).toBe("18:45");
-        expect(firestoreDocMock).toHaveBeenCalledWith({}, "users", "managed-user");
-        expect(firestoreDocMock).toHaveBeenCalledWith({}, "user-public", "managed-user");
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/managed-user/private-profile",
+            { method: "GET" },
+        );
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/managed-user/public-profile",
+            { method: "GET" },
+        );
     });
 
     it("saves edited private and public preferences for the managed user", async () => {
-        firestoreDocMock.mockImplementation((_db, collection, uid) => ({ collection, uid }));
-        getDocMock.mockImplementation(({ collection }) => Promise.resolve({
-            exists: () => true,
-            data: () => collection === "users"
-                ? {
-                    notificationEmail: "old@example.com",
-                    notificationEmailEnabled: true,
-                    openPollEmailEnabled: true,
-                    defaultArrivalTime: "18:45",
-                    webPushEnabled: true,
-                    pushPreferences: {
-                        pollOpens: true,
-                        pollCompletes: false,
-                        globalChat: false,
-                        eventChat: true,
-                    },
-                }
-                : {
-                    name: "Managed User",
-                    photoUrl: "https://example.com/old-avatar.png",
-                    votesVisible: false,
+        requestLastOrdersMock.mockImplementation((path) => Promise.resolve(path.endsWith("/private-profile")
+            ? {
+                notificationEmail: "old@example.com",
+                notificationEmailEnabled: true,
+                openPollEmailEnabled: true,
+                defaultArrivalTime: "18:45",
+                webPushEnabled: true,
+                pushPreferences: {
+                    pollOpens: true,
+                    pollCompletes: false,
+                    globalChat: false,
+                    eventChat: true,
                 },
-        }));
+            }
+            : {
+                name: "Managed User",
+                photoUrl: "https://example.com/old-avatar.png",
+                votesVisible: false,
+            }));
         const onCancel = vi.fn();
 
         render(
@@ -168,45 +153,46 @@ describe("PreferencesForm", () => {
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
         await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
-        expect(updateDocMock).toHaveBeenCalledWith(
-            { collection: "users", uid: "managed-user" },
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/managed-user/private-profile",
             expect.objectContaining({
-                notificationEmail: "new@example.com",
-                notificationEmailEnabled: false,
-                openPollEmailEnabled: false,
-                defaultArrivalTime: "20:15",
-                pushPreferences: {
-                    pollOpens: true,
-                    pollCompletes: false,
-                    globalChat: true,
-                    eventChat: true,
-                },
-            })
-        );
-        expect(setDocMock).toHaveBeenCalledWith(
-            { collection: "user-public", uid: "managed-user" },
-            expect.objectContaining({
-                name: "Updated User",
-                photoUrl: "https://example.com/old-avatar.png",
-                customPhotoUrl: "https://example.com/new-avatar.png",
-                votesVisible: true,
+                method: "PATCH",
+                body: expect.objectContaining({
+                    notificationEmail: "new@example.com",
+                    notificationEmailEnabled: false,
+                    openPollEmailEnabled: false,
+                    defaultArrivalTime: "20:15",
+                    pushPreferences: {
+                        pollOpens: true,
+                        pollCompletes: false,
+                        globalChat: true,
+                        eventChat: true,
+                    },
+                }),
             }),
-            { merge: true }
+        );
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/managed-user/public-profile",
+            expect.objectContaining({
+                method: "PATCH",
+                body: expect.objectContaining({
+                    name: "Updated User",
+                    photoUrl: "https://example.com/old-avatar.png",
+                    customPhotoUrl: "https://example.com/new-avatar.png",
+                    votesVisible: true,
+                }),
+            }),
         );
     });
 
     it("does not restore public profile fields from stale private values", async () => {
-        firestoreDocMock.mockImplementation((_db, collection, uid) => ({ collection, uid }));
-        getDocMock.mockImplementation(({ collection }) => Promise.resolve({
-            exists: () => true,
-            data: () => collection === "users"
-                ? {
-                    name: "Legacy private name",
-                    photoUrl: "https://legacy.example/avatar.png",
-                    votesVisible: false,
-                }
-                : { uid: "managed-user" },
-        }));
+        requestLastOrdersMock.mockImplementation((path) => Promise.resolve(path.endsWith("/private-profile")
+            ? {
+                name: "Legacy private name",
+                photoUrl: "https://legacy.example/avatar.png",
+                votesVisible: false,
+            }
+            : { uid: "managed-user" }));
         useWebPushSettingsMock.mockReturnValue({ featureEnabled: false });
 
         render(<PreferencesForm method="post" uid="managed-user" isAdminEditing />);
@@ -219,17 +205,13 @@ describe("PreferencesForm", () => {
     });
 
     it("loads the self-service avatar from user-public", async () => {
-        firestoreDocMock.mockImplementation((_db, collection, uid) => ({ collection, uid }));
-        getDocMock.mockImplementation(({ collection }) => Promise.resolve({
-            exists: () => true,
-            data: () => collection === "users"
-                ? { photoUrl: "https://legacy.example/avatar.png" }
-                : {
-                    name: "Public User",
-                    photoUrl: "https://public.example/avatar.png",
-                    votesVisible: false,
-                },
-        }));
+        requestLastOrdersMock.mockImplementation((path) => Promise.resolve(path.endsWith("/private-profile")
+            ? { photoUrl: "https://legacy.example/avatar.png" }
+            : {
+                name: "Public User",
+                photoUrl: "https://public.example/avatar.png",
+                votesVisible: false,
+            }));
         useWebPushSettingsMock.mockReturnValue({ featureEnabled: false });
 
         const router = createMemoryRouter([
@@ -245,8 +227,7 @@ describe("PreferencesForm", () => {
     });
 
     it("closes admin editing without saving when cancelled", () => {
-        firestoreDocMock.mockImplementation((_db, collection, uid) => ({ collection, uid }));
-        getDocMock.mockResolvedValue({ exists: () => false });
+        requestLastOrdersMock.mockResolvedValue({});
         const onCancel = vi.fn();
 
         render(
@@ -261,8 +242,7 @@ describe("PreferencesForm", () => {
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
         expect(onCancel).toHaveBeenCalledTimes(1);
-        expect(updateDocMock).not.toHaveBeenCalled();
-        expect(setDocMock).not.toHaveBeenCalled();
+        expect(requestLastOrdersMock.mock.calls.filter(([, options]) => options?.method === "PATCH")).toHaveLength(0);
     });
 });
 
