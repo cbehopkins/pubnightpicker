@@ -12,10 +12,13 @@ import (
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
-// Endpoint assembles a caller-scoped application data export from authoritative
-// Firestore documents. Export fields are deliberately projected rather than
-// copying persisted documents, which may contain secrets or other users' data.
-type Endpoint struct{ Client *firestore.Client }
+// Endpoint assembles caller-scoped user data from authoritative Firestore documents.
+// Export and profile fields are deliberately projected rather than copying persisted documents.
+type Endpoint struct {
+	Client     *firestore.Client
+	Repository Repository
+	Auth       firebaseauth.Verifier
+}
 
 type export struct {
 	ExportedAt time.Time         `json:"exported_at"`
@@ -88,7 +91,10 @@ type pushEntry struct {
 
 // RegisterWithAuth is used by the app composition root, which owns the verifier.
 func (e *Endpoint) RegisterWithAuth(mux *http.ServeMux, auth firebaseauth.Verifier) {
+	e.Auth = auth
+	e.ensureRepository()
 	mux.Handle("GET /api/account/export", firebaseauth.Middleware(auth, http.HandlerFunc(e.serve)))
+	e.registerProfiles(mux, auth)
 }
 
 func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
