@@ -70,6 +70,12 @@ vi.mock("../../dbtools/polls", () => ({
     previewMeetCandidatePools: previewCandidatePoolsMock,
 }));
 
+const { fetchPublicProfileMock } = vi.hoisted(() => ({ fetchPublicProfileMock: vi.fn() }));
+
+vi.mock("../../utils/publicProfiles", () => ({
+    fetchPublicProfile: fetchPublicProfileMock,
+}));
+
 const { watchSilenceMock, setSilenceMock } = vi.hoisted(() => ({ watchSilenceMock: vi.fn(() => () => { }), setSilenceMock: vi.fn() }));
 const { watchAdminDeleteMock, setAdminDeleteMock } = vi.hoisted(() => ({
     watchAdminDeleteMock: vi.fn(() => () => { }), setAdminDeleteMock: vi.fn(),
@@ -321,17 +327,11 @@ describe("AutopopulateCandidateListsPanel", () => {
 describe("PollActionAuditPanel", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        getDocMock.mockImplementation(async (path) => {
-            if (path === "user-public/user-a") {
-                return {
-                    exists: () => true,
-                    data: () => ({ name: "Alex" }),
-                };
+        fetchPublicProfileMock.mockImplementation(async (uid) => {
+            if (uid === "user-a") {
+                return { name: "Alex" };
             }
-            return {
-                exists: () => false,
-                data: () => ({}),
-            };
+            return {};
         });
         onSnapshotMock.mockImplementation((_q, onNext) => {
             onNext({
@@ -395,8 +395,8 @@ describe("PollActionAuditPanel", () => {
         await waitFor(() => {
             expect(screen.getAllByText("Alex").length).toBeGreaterThan(0);
         });
-        expect(getDocMock).toHaveBeenCalledTimes(1);
-        expect(getDocMock).toHaveBeenCalledWith("user-public/user-a");
+        expect(fetchPublicProfileMock).toHaveBeenCalledTimes(1);
+        expect(fetchPublicProfileMock).toHaveBeenCalledWith("user-a");
         expect(screen.getAllByText("user-a").length).toBeGreaterThan(0);
 
         fireEvent.change(screen.getByLabelText("Action"), { target: { value: "addVenue" } });
