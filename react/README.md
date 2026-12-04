@@ -122,6 +122,12 @@ UID verified by the backend, authentication refusal, timeout or connection error
 It does not use Firestore as the request/response transport or contact the Python
 backend.
 
+Build version diagnostics separately display the frontend build and the running
+backend identity from the public `GET /api/version` endpoint. The former expected
+identity comparison with Firestore `config/deployment` is retired; this display
+does not validate the intended deployment identity, image digest or service
+health. It does not replace or affect **Ping Last Orders**.
+
 Set `VITE_LAST_ORDERS_API_BASE_URL` before building. It defaults to
 `http://localhost:8081` for development; production must set the deployed backend's
 HTTPS URL. The value is public configuration, not a secret. Keep backend

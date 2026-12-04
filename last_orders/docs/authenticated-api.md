@@ -10,6 +10,13 @@ implementation. Existing database listeners continue independently.
 durable application event. It creates no Cellar work or database records. Future
 business operations must retain their normal durable acceptance semantics.
 
+The diagnostics page separately reads the public `GET /api/version` endpoint to
+display the running source build. The former expected-identity comparison with
+Firestore `config/deployment` is retired. Version reporting is informational: it
+does not validate a deployment target, image digest, service health or rollout
+instances. It remains separate from the authenticated ping, which verifies the
+signed-in caller's identity.
+
 ## Trust Boundary
 
 The frontend obtains an ID token from the existing Firebase user with
