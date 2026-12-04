@@ -1,6 +1,5 @@
 import { Form as RouterForm, useNavigate, useNavigation } from "react-router-dom";
-import { doc as firestoreDoc, getDoc, setDoc, updateDoc } from "firebase/firestore";
-import { db } from "../../firebase";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 import { useSelector } from "react-redux";
 import { useEffect, useState } from "react";
 import { Card, Col, Form, Row } from "react-bootstrap";
@@ -10,9 +9,11 @@ import { normalizeArrivalTime } from "../../utils/arrivalTime";
 import { notifyError } from "../../utils/notify";
 
 // Shared by the self-service preferences route action and the admin "edit for another user" modal.
-export async function savePreferences({ uid, formData, currentPhotoUrl }) {
+export async function savePreferences({ uid, formData, currentPhotoUrl, providerPhotoUrl, customPhotoUrl }) {
   const avatarUrl = formData.get("avatar");
-  const defaultAvatar = avatarUrl === "" || avatarUrl === currentPhotoUrl;
+  const providerUrl = providerPhotoUrl ?? currentPhotoUrl ?? "";
+  const existingCustomUrl = customPhotoUrl || "";
+  const defaultAvatar = avatarUrl === "" || avatarUrl === providerUrl;
 
   const privateData = {
     notificationEmail: formData.get("email"),
@@ -31,8 +32,8 @@ export async function savePreferences({ uid, formData, currentPhotoUrl }) {
 
   const publicData = {
     name: formData.get("name"),
-    photoUrl: currentPhotoUrl,
-    customPhotoUrl: defaultAvatar ? "" : avatarUrl,
+    photoUrl: providerUrl,
+    customPhotoUrl: defaultAvatar ? "" : (avatarUrl || existingCustomUrl),
     votesVisible: Boolean(formData.get("votes_visible")),
   };
 
@@ -42,12 +43,18 @@ export async function savePreferences({ uid, formData, currentPhotoUrl }) {
   try {
     const cleanedPrivate = dropUndefined(privateData);
     if (Object.keys(cleanedPrivate).length > 0) {
-      await updateDoc(firestoreDoc(db, "users", uid), cleanedPrivate);
+      await requestLastOrders(`/api/users/${encodeURIComponent(uid)}/private-profile`, {
+        method: "PATCH",
+        body: cleanedPrivate,
+      });
     }
 
     const cleanedPublic = dropUndefined(publicData);
     if (Object.keys(cleanedPublic).length > 0) {
-      await setDoc(firestoreDoc(db, "user-public", uid), cleanedPublic, { merge: true });
+      await requestLastOrders(`/api/users/${encodeURIComponent(uid)}/public-profile`, {
+        method: "PATCH",
+        body: cleanedPublic,
+      });
     }
     return true;
   } catch (err) {
@@ -250,13 +257,23 @@ function PreferencesForm({ method, uid: targetUid, isAdminEditing = false, onCan
     }
 
     const loadProfiles = async () => {
-      const [privateDoc, publicDoc] = await Promise.all([
-        getDoc(firestoreDoc(db, "users", uid)),
-        getDoc(firestoreDoc(db, "user-public", uid)),
-      ]);
+      const loadProfile = async (path) => {
+        try {
+          return await requestLastOrders(path, { method: "GET" });
+        } catch (err) {
+          if (err?.status === 404) {
+            return {};
+          }
+          console.error("Failed to load preferences profile", err);
+          notifyError(err?.message || "Unable to load preferences.");
+          return {};
+        }
+      };
 
-      const privateData = privateDoc.exists() ? privateDoc.data() : {};
-      const publicData = publicDoc.exists() ? publicDoc.data() : {};
+      const [privateData, publicData] = await Promise.all([
+        loadProfile(`/api/users/${encodeURIComponent(uid)}/private-profile`),
+        loadProfile(`/api/users/${encodeURIComponent(uid)}/public-profile`),
+      ]);
       setCurrUserDoc(privateData);
       setPublicUserDoc(publicData);
       setFormValues({
@@ -276,8 +293,9 @@ function PreferencesForm({ method, uid: targetUid, isAdminEditing = false, onCan
 
   const webPushEnabled = loggedIn ? currUserDoc?.webPushEnabled === true : false;
   const pushPreferences = loggedIn ? currUserDoc?.pushPreferences ?? null : null;
-  const currentPhotoUrl = publicUserDoc?.photoUrl
+  const providerPhotoUrl = publicUserDoc?.photoUrl
     ?? (isAdminEditing ? "" : authPhotoUrl);
+  const customPhotoUrl = publicUserDoc?.customPhotoUrl || "";
   const navigate = useNavigate();
   const navigation = useNavigation();
 
@@ -295,7 +313,7 @@ function PreferencesForm({ method, uid: targetUid, isAdminEditing = false, onCan
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     setIsSavingForUser(true);
-    const saved = await savePreferences({ uid, formData, currentPhotoUrl });
+    const saved = await savePreferences({ uid, formData, providerPhotoUrl, customPhotoUrl });
     setIsSavingForUser(false);
     if (saved && onCancel) {
       onCancel();

@@ -6,7 +6,7 @@ import styles from "./MainNavigation.module.css";
 import { logout } from "../../firebase";
 import useAdmin from "../../hooks/useAdmin";
 import useRole from "../../hooks/useRole";
-import useUsers from "../../hooks/useUsers";
+import { fetchPublicProfile } from "../../utils/publicProfiles";
 import Button from "../UI/Button";
 import { applyThemeMode, getStoredThemeMode, subscribeToSystemThemeChanges } from "../../utils/themeMode";
 
@@ -31,8 +31,23 @@ function MainNavigation() {
   const admin = useAdmin();
   const canChat = useRole("canChat");
   const email = useSelector((state) => state.auth.email);
-  const users = useUsers();
-  const name = (uid && users[uid]?.name) || authName;
+  const [profileName, setProfileName] = useState("");
+  useEffect(() => {
+    setProfileName("");
+    if (!uid) return undefined;
+    let active = true;
+    void fetchPublicProfile(uid)
+      .then((profile) => {
+        if (active && typeof profile?.name === "string") {
+          setProfileName(profile.name);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+  const name = profileName || authName;
   useEffect(() => {
     const mode = getStoredThemeMode();
     applyThemeMode(mode);

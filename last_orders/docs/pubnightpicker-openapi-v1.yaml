@@ -274,6 +274,147 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /users/{uid}/public-profile:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Account]
+      operationId: getPublicProfile
+      summary: Get an authenticated user's public profile
+      description: Public fields only. The authenticated caller UID is derived from the bearer token; uid is the target record.
+      responses:
+        '200':
+          description: Allowlisted public profile fields.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  photoUrl: { type: string }
+                  customPhotoUrl: { type: string }
+                  votesVisible: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+    patch:
+      tags: [Account]
+      operationId: patchPublicProfile
+      summary: Partially update a public profile
+      description: Allowed for the profile owner or a verified global administrator. Omitted fields are preserved; unsupported fields and malformed values return 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                photoUrl: { type: string }
+                customPhotoUrl: { type: string }
+                votesVisible: { type: boolean }
+      responses:
+        '200':
+          description: Updated allowlisted public profile.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/private-profile:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Account]
+      operationId: getPrivateProfile
+      summary: Get private user settings
+      description: Allowed only for the owner or a verified global administrator. Group-administrator authority does not grant cross-user access.
+      responses:
+        '200':
+          description: Allowlisted private user settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+    patch:
+      tags: [Account]
+      operationId: patchPrivateProfile
+      summary: Partially update private user settings
+      description: Allowed only for the owner or a verified global administrator. Supports partial nested pushPreferences updates; unsupported fields and malformed values return 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notificationEmail: { type: string }
+                notificationEmailEnabled: { type: boolean }
+                openPollEmailEnabled: { type: boolean }
+                webPushEnabled: { type: boolean }
+                defaultArrivalTime: { type: string, nullable: true }
+                pushPreferences:
+                  type: object
+                  properties:
+                    pollOpens: { type: boolean }
+                    pollCompletes: { type: boolean }
+                    globalChat: { type: boolean }
+                    eventChat: { type: boolean }
+                    eventChatMutedPollIds:
+                      type: array
+                      items: { type: string }
+      responses:
+        '200':
+          description: Updated allowlisted private settings.
+          content:
+            application/json:
+              schema:
+                type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /admin/users:
+    get:
+      tags: [Account]
+      operationId: listUsersForGlobalAdmin
+      summary: List users for global-administrator management
+      description: Verified global administrator only. Returns merged allowlisted public and private fields needed by user management.
+      responses:
+        '200':
+          description: Allowlisted user records.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      required: [uid]
+                      properties:
+                        uid: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
   /groups:
     get:
       tags: [Groups]

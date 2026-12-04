@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ManageUsers, { ManageUserDetail } from "./ManageUsers";
@@ -17,16 +17,16 @@ vi.mock("react-redux", () => {
 });
 
 const {
-    useUsersMock,
     useAllRolesMock,
     useIsMobileViewMock,
     preferencesFormMock,
+    requestLastOrdersMock,
 } = vi.hoisted(() => {
     return {
-        useUsersMock: vi.fn(),
         useAllRolesMock: vi.fn(),
         useIsMobileViewMock: vi.fn(),
         preferencesFormMock: vi.fn(),
+        requestLastOrdersMock: vi.fn(),
     };
 });
 
@@ -46,11 +46,9 @@ vi.mock("../UI/Modal", () => ({
     default: ({ children }) => <div role="dialog">{children}</div>,
 }));
 
-vi.mock("../../hooks/useUsers", () => {
-    return {
-        default: useUsersMock,
-    };
-});
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
+}));
 
 vi.mock("../../hooks/useRoles", () => {
     return {
@@ -77,37 +75,26 @@ vi.mock("../../firebase", () => {
 });
 
 vi.mock("firebase/firestore", () => {
-    // Immediately call the snapshot callback with two fake users so privateUsers
-    // is populated and the component renders user data instead of the empty state.
-    const fakeUsers = [
-        { id: "uid-a", data: () => ({ uid: "uid-a", name: "Private Alpha", email: "alpha@example.com" }) },
-        { id: "uid-b", data: () => ({ uid: "uid-b", name: "Private Bravo", email: "bravo@example.com" }) },
-    ];
-    const fakeSnapshot = { forEach: (cb) => fakeUsers.forEach(cb) };
-
     return {
-        collection: vi.fn(() => ({})),
         doc: vi.fn(() => ({})),
         deleteField: vi.fn(() => "DELETE_FIELD"),
         updateDoc: vi.fn(async () => undefined),
         setDoc: vi.fn(async () => undefined),
-        onSnapshot: vi.fn((_ref, onNext) => {
-            onNext(fakeSnapshot);
-            return () => { };
-        }),
     };
 });
 
 describe("ManageUsers responsive layout", () => {
     beforeEach(() => {
-        useUsersMock.mockReset();
         useAllRolesMock.mockReset();
         useIsMobileViewMock.mockReset();
         preferencesFormMock.mockClear();
+        requestLastOrdersMock.mockReset();
 
-        useUsersMock.mockReturnValue({
-            "uid-b": { name: "Bravo User" },
-            "uid-a": { name: "Alpha User" },
+        requestLastOrdersMock.mockResolvedValue({
+            users: [
+                { uid: "uid-a", name: "Alpha User", email: "alpha@example.com" },
+                { uid: "uid-b", name: "Bravo User", email: "bravo@example.com" },
+            ],
         });
 
         useAllRolesMock.mockReturnValue({
@@ -115,7 +102,7 @@ describe("ManageUsers responsive layout", () => {
         });
     });
 
-    it("shows an alphabetical name list on narrow screens", () => {
+    it("shows an alphabetical name list on narrow screens", async () => {
         useIsMobileViewMock.mockReturnValue(true);
 
         render(
@@ -124,7 +111,7 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
-        const links = screen.getAllByRole("link");
+        const links = await screen.findAllByRole("link");
         expect(links[0].textContent).toContain("Alpha User");
         expect(links[0].getAttribute("href")).toBe("/admin/users/uid-a");
         expect(links[1].textContent).toContain("Bravo User");
@@ -132,7 +119,7 @@ describe("ManageUsers responsive layout", () => {
         expect(useIsMobileViewMock).toHaveBeenCalledWith(1200);
     });
 
-    it("keeps table layout on wide screens and links names to detail pages", () => {
+    it("keeps table layout on wide screens and links names to detail pages", async () => {
         useIsMobileViewMock.mockReturnValue(false);
 
         render(
@@ -141,14 +128,13 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
-        expect(screen.getByRole("table")).toBeTruthy();
+        expect(await screen.findByRole("table")).toBeTruthy();
         const alphaLink = screen.getByRole("link", { name: "Alpha User" });
         expect(alphaLink.getAttribute("href")).toBe("/admin/users/uid-a");
     });
 
-    it("does not fall back to private names when a public profile is missing", () => {
+    it("loads user records only through the admin list API", async () => {
         useIsMobileViewMock.mockReturnValue(false);
-        useUsersMock.mockReturnValue({});
 
         render(
             <MemoryRouter>
@@ -156,11 +142,14 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
+        await waitFor(() => {
+            expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/admin/users", { method: "GET" });
+        });
+        expect(await screen.findByRole("link", { name: "Alpha User" })).toBeTruthy();
         expect(screen.queryByText("Private Alpha")).toBeNull();
-        expect(screen.getAllByText("alpha@example.com").length).toBeGreaterThan(0);
     });
 
-    it("opens preferences for the selected user and closes the editor", () => {
+    it("opens preferences for the selected user and closes the editor", async () => {
         useIsMobileViewMock.mockReturnValue(false);
 
         render(
@@ -169,7 +158,8 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
-        const alphaRow = screen.getByRole("link", { name: "Alpha User" }).closest("tr");
+        const alphaLink = await screen.findByRole("link", { name: "Alpha User" });
+        const alphaRow = alphaLink.closest("tr");
         fireEvent.click(alphaRow.querySelector("button.btn-primary"));
 
         expect(screen.getByTestId("preferences-form").textContent).toContain("Editing uid-a");
@@ -184,7 +174,7 @@ describe("ManageUsers responsive layout", () => {
         expect(screen.queryByTestId("preferences-form")).toBeNull();
     });
 
-    it("renders the dedicated manage-user detail page with the same permission controls", () => {
+    it("renders the dedicated manage-user detail page with the same permission controls", async () => {
         useIsMobileViewMock.mockReturnValue(false);
 
         render(
@@ -195,7 +185,7 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
-        expect(screen.getByRole("heading", { name: "Manage User" })).toBeTruthy();
+        expect(await screen.findByRole("heading", { name: "Manage User" })).toBeTruthy();
         expect(screen.getByRole("link", { name: "Back to Manage Users" }).getAttribute("href")).toBe("/admin/users");
         expect(screen.getByRole("checkbox", { name: "Admin" })).toBeTruthy();
         expect(screen.getByRole("checkbox", { name: "Can Chat" })).toBeTruthy();

@@ -41,7 +41,7 @@ GROUP_TAGS = {
     "last-orders": "@last_orders",
     "account-deletion": "@last_orders and @account_deletion",
 }
-BACKEND_GROUPS = frozenset({"last-orders", "account-deletion"})
+BACKEND_GROUPS = frozenset({"frontend", "last-orders", "account-deletion"})
 DEFAULT_GROUPS = ("frontend", "last-orders")
 VITE_ENTRY = REACT_DIR / "node_modules" / "vite" / "bin" / "vite.js"
 CUCUMBER_ENTRY = (

@@ -4,17 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
     getStateMock,
-    updateDocMock,
-    setDocMock,
-    firestoreDocMock,
     notifyErrorMock,
+    requestLastOrdersMock,
 } = vi.hoisted(() => {
     return {
         getStateMock: vi.fn(),
-        updateDocMock: vi.fn(async () => undefined),
-        setDocMock: vi.fn(async () => undefined),
-        firestoreDocMock: vi.fn((...parts) => ({ path: parts.slice(1).join("/") })),
         notifyErrorMock: vi.fn(),
+        requestLastOrdersMock: vi.fn(async () => ({})),
     };
 });
 
@@ -26,19 +22,14 @@ vi.mock("../../store", () => {
     };
 });
 
-vi.mock("../../firebase", () => {
-    return {
-        db: {},
-    };
-});
+vi.mock("../../firebase", () => ({
+    reauthenticatePasswordUser: vi.fn(async () => ({ ok: true })),
+    requestLoginEmailChange: vi.fn(async () => ({ ok: true })),
+}));
 
-vi.mock("firebase/firestore", () => {
-    return {
-        setDoc: setDocMock,
-        updateDoc: updateDocMock,
-        doc: firestoreDocMock,
-    };
-});
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
+}));
 
 vi.mock("../../utils/notify", () => {
     return {
@@ -59,9 +50,8 @@ function createRequest(formValues) {
 describe("Preferences action push preferences writes", () => {
     beforeEach(() => {
         getStateMock.mockReset();
-        updateDocMock.mockReset();
-        setDocMock.mockReset();
-        firestoreDocMock.mockClear();
+        requestLastOrdersMock.mockReset();
+        requestLastOrdersMock.mockResolvedValue({});
         notifyErrorMock.mockReset();
 
         getStateMock.mockReturnValue({
@@ -88,10 +78,10 @@ describe("Preferences action push preferences writes", () => {
             params: {},
         });
 
-        expect(updateDocMock).toHaveBeenCalledTimes(1);
-        expect(updateDocMock).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.objectContaining({
+        const privateCall = requestLastOrdersMock.mock.calls.find(([path]) => path.endsWith("/private-profile"));
+        expect(privateCall[1]).toEqual(expect.objectContaining({
+            method: "PATCH",
+            body: expect.objectContaining({
                 defaultArrivalTime: "18:45",
                 pushPreferences: {
                     pollOpens: true,
@@ -99,8 +89,8 @@ describe("Preferences action push preferences writes", () => {
                     globalChat: true,
                     eventChat: false,
                 },
-            })
-        );
+            }),
+        }));
         expect(response.status).toBe(302);
         expect(response.headers.get("Location")).toBe("/");
     });
@@ -115,10 +105,9 @@ describe("Preferences action push preferences writes", () => {
             params: {},
         });
 
-        expect(updateDocMock).toHaveBeenCalledTimes(1);
-        const privateWritePayload = updateDocMock.mock.calls[0][1];
-        expect(privateWritePayload.defaultArrivalTime).toBe("19:30");
-        expect("pushPreferences" in privateWritePayload).toBe(false);
+        const privateCall = requestLastOrdersMock.mock.calls.find(([path]) => path.endsWith("/private-profile"));
+        expect(privateCall[1].body.defaultArrivalTime).toBe("19:30");
+        expect(privateCall[1].body).not.toHaveProperty("pushPreferences");
     });
 
     it("normalizes invalid default_arrival_time to 19:30", async () => {
@@ -132,16 +121,61 @@ describe("Preferences action push preferences writes", () => {
             params: {},
         });
 
-        expect(updateDocMock).toHaveBeenCalledTimes(1);
-        expect(updateDocMock.mock.calls[0][1].defaultArrivalTime).toBe("19:30");
+        const privateCall = requestLastOrdersMock.mock.calls.find(([path]) => path.endsWith("/private-profile"));
+        expect(privateCall[1].body.defaultArrivalTime).toBe("19:30");
+    });
+});
+
+describe("savePreferences API writes", () => {
+    beforeEach(() => {
+        requestLastOrdersMock.mockReset();
+        requestLastOrdersMock.mockResolvedValue({});
+    });
+
+    it("patches public and private profiles through API endpoints", async () => {
+        const formData = new FormData();
+        formData.set("name", "Bob");
+        formData.set("email", "bob@example.com");
+        formData.set("avatar", "https://example.com/custom.png");
+        formData.set("default_arrival_time", "20:00");
+
+        await savePreferences({
+            uid: "other-user",
+            formData,
+            providerPhotoUrl: "https://example.com/provider.png",
+            customPhotoUrl: "",
+        });
+
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/other-user/public-profile",
+            expect.objectContaining({
+                method: "PATCH",
+                body: expect.objectContaining({
+                    name: "Bob",
+                    photoUrl: "https://example.com/provider.png",
+                    customPhotoUrl: "https://example.com/custom.png",
+                }),
+            }),
+        );
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/other-user/private-profile",
+            expect.objectContaining({
+                method: "PATCH",
+                body: expect.objectContaining({
+                    notificationEmail: "bob@example.com",
+                    defaultArrivalTime: "20:00",
+                }),
+            }),
+        );
+        const privateCall = requestLastOrdersMock.mock.calls.find(([path]) => path.endsWith("/private-profile"));
+        expect(privateCall[1].body).not.toHaveProperty("pushPreferences");
     });
 });
 
 describe("savePreferences", () => {
     beforeEach(() => {
-        updateDocMock.mockReset();
-        setDocMock.mockReset();
-        firestoreDocMock.mockClear();
+        requestLastOrdersMock.mockReset();
+        requestLastOrdersMock.mockResolvedValue({});
         notifyErrorMock.mockReset();
     });
 
@@ -155,16 +189,28 @@ describe("savePreferences", () => {
         await savePreferences({
             uid: "other-user",
             formData,
-            currentPhotoUrl: "https://example.com/bob.png",
+            providerPhotoUrl: "https://example.com/bob.png",
+            customPhotoUrl: "",
         });
 
-        expect(firestoreDocMock).toHaveBeenCalledWith({}, "users", "other-user");
-        expect(firestoreDocMock).toHaveBeenCalledWith({}, "user-public", "other-user");
-        expect(setDocMock.mock.calls[0][1]).toMatchObject({
-            name: "Bob",
-            photoUrl: "https://example.com/bob.png",
-        });
-        expect(updateDocMock.mock.calls[0][1].notificationEmail).toBe("bob@example.com");
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/other-user/private-profile",
+            expect.objectContaining({
+                method: "PATCH",
+                body: expect.objectContaining({ notificationEmail: "bob@example.com" }),
+            }),
+        );
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/users/other-user/public-profile",
+            expect.objectContaining({
+                method: "PATCH",
+                body: expect.objectContaining({
+                    name: "Bob",
+                    photoUrl: "https://example.com/bob.png",
+                    customPhotoUrl: "",
+                }),
+            }),
+        );
     });
 
     it("writes custom avatar metadata only to user-public", async () => {
@@ -175,18 +221,16 @@ describe("savePreferences", () => {
         const saved = await savePreferences({
             uid: "user-1",
             formData,
-            currentPhotoUrl: "https://example.com/provider.png",
+            providerPhotoUrl: "https://example.com/provider.png",
+            customPhotoUrl: "",
         });
 
         expect(saved).toBe(true);
-        expect(updateDocMock.mock.calls[0][1]).not.toHaveProperty("customPhotoUrl");
-        expect(setDocMock).toHaveBeenCalledWith(
-            { path: "user-public/user-1" },
-            expect.objectContaining({
-                photoUrl: "https://example.com/provider.png",
-                customPhotoUrl: "https://example.com/custom.png",
-            }),
-            { merge: true },
-        );
+        const publicCall = requestLastOrdersMock.mock.calls.find(([path]) => path.endsWith("/public-profile"));
+        expect(publicCall[1].body).not.toHaveProperty("notificationEmail");
+        expect(publicCall[1].body).toEqual(expect.objectContaining({
+            photoUrl: "https://example.com/provider.png",
+            customPhotoUrl: "https://example.com/custom.png",
+        }));
     });
 });

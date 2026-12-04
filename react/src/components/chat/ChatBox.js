@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Message from "./Message";
 import SendMessage from "./SendMessage";
-import useUsers from "../../hooks/useUsers";
 import useRole from "../../hooks/useRole";
 import { LastOrdersApiError, requestLastOrders, streamLastOrders } from "../../utils/lastOrdersApi";
+import { clearPublicProfileCache, fetchPublicProfile, getCachedPublicProfile } from "../../utils/publicProfiles";
 import styles from "./chat.module.css"
 
 /** @typedef {{ scopeType: "global" | "meet" | "event", scopeId: string }} ChatScope */
@@ -35,7 +35,7 @@ const ChatBox = ({ scope }) => {
     const [statusMessage, setStatusMessage] = useState("");
     const [historyStatus, setHistoryStatus] = useState("idle");
     const [historyError, setHistoryError] = useState("");
-    const users = useUsers();
+    const [profileUsers, setProfileUsers] = useState({});
     const canChat = useRole("canChat");
     const scroll = useRef(null);
     const messagesWrapper = useRef(null);
@@ -54,6 +54,52 @@ const ChatBox = ({ scope }) => {
     const publicScopeType = scopeType === "event" || scopeType === "meet" ? "meet" : "global";
     const publicScopeId = publicScopeType === "meet" ? scopeId : "main";
     const scopeKey = `${publicScopeType}:${publicScopeId}`;
+
+    useEffect(() => {
+        const uids = Array.from(new Set(messages
+            .map((message) => message.uid)
+            .filter((uid) => typeof uid === "string" && uid.length > 0)));
+        if (uids.length === 0) return;
+
+        let active = true;
+        const missing = uids.filter((uid) => !getCachedPublicProfile(uid));
+        const cached = uids.reduce((profiles, uid) => {
+            const profile = getCachedPublicProfile(uid);
+            if (profile) profiles[uid] = profile;
+            return profiles;
+        }, {});
+        if (Object.keys(cached).length > 0) {
+            setProfileUsers((current) => ({ ...current, ...cached }));
+        }
+
+        void Promise.all(missing.map(async (uid) => {
+            try {
+                const profile = await fetchPublicProfile(uid);
+                return [uid, profile];
+            } catch {
+                return [uid, {}];
+            }
+        })).then((entries) => {
+            if (!active) return;
+            setProfileUsers((current) => {
+                const next = { ...current };
+                entries.forEach(([uid, profile]) => {
+                    next[uid] = profile;
+                });
+                return next;
+            });
+        });
+
+        return () => {
+            active = false;
+        };
+    }, [messages]);
+
+    useEffect(() => {
+        return () => {
+            clearPublicProfileCache();
+        };
+    }, []);
 
     useLayoutEffect(() => {
         const wrapper = messagesWrapper.current;
@@ -495,7 +541,7 @@ const ChatBox = ({ scope }) => {
                         <Message
                             key={message.id}
                             message={message}
-                            users={users}
+                            users={profileUsers}
                             scope={publicScope}
                             onDeleted={(messageId) => {
                                 const deletedIds = successfullyDeletedIds.current.get(scopeKey) ?? new Set();

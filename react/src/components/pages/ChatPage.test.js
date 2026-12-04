@@ -11,8 +11,7 @@ const {
     useNavigateMock,
     useParamsMock,
     chatBoxMock,
-    getDocMock,
-    docMock,
+    requestLastOrdersMock,
     setEventChatMutedMock,
     setGlobalChatMutedMock,
 } = vi.hoisted(() => ({
@@ -22,8 +21,7 @@ const {
     useNavigateMock: vi.fn(),
     useParamsMock: vi.fn(),
     chatBoxMock: vi.fn(() => <div data-testid="chat-box" />),
-    getDocMock: vi.fn(),
-    docMock: vi.fn(),
+    requestLastOrdersMock: vi.fn(),
     setEventChatMutedMock: vi.fn(),
     setGlobalChatMutedMock: vi.fn(),
 }));
@@ -54,14 +52,12 @@ vi.mock("react-router-dom", async () => {
     };
 });
 
-vi.mock("firebase/firestore", () => ({
-    doc: docMock,
-    getDoc: getDocMock,
+vi.mock("../../firebase", () => ({
+    auth: {},
 }));
 
-vi.mock("../../firebase", () => ({
-    db: {},
-    auth: {},
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
 }));
 
 vi.mock("../../push/webPush", () => ({
@@ -76,8 +72,7 @@ describe("ChatPage", () => {
         useNavigateMock.mockReset();
         useParamsMock.mockReset();
         chatBoxMock.mockClear();
-        getDocMock.mockReset();
-        docMock.mockReset();
+        requestLastOrdersMock.mockReset();
         setEventChatMutedMock.mockReset();
         setGlobalChatMutedMock.mockReset();
 
@@ -86,8 +81,7 @@ describe("ChatPage", () => {
         useRoleMock.mockReturnValue(true);
         useNavigateMock.mockReturnValue(vi.fn());
         useParamsMock.mockReturnValue({});
-        getDocMock.mockResolvedValue({ data: () => ({ webPushEnabled: true, pushPreferences: {} }) });
-        docMock.mockReturnValue({});
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: true, pushPreferences: {} });
         setEventChatMutedMock.mockResolvedValue(undefined);
         setGlobalChatMutedMock.mockResolvedValue(undefined);
     });
@@ -147,21 +141,24 @@ describe("ChatPage", () => {
     });
 
     it("hides mute button when push notifications are not enabled", async () => {
-        getDocMock.mockResolvedValue({ data: () => ({ webPushEnabled: false, pushPreferences: {} }) });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: false, pushPreferences: {} });
         useParamsMock.mockReturnValue({ meetId: "poll-42" });
 
         const rendered = render(<ChatPage />);
 
-        // Wait for the async getDoc to settle
         await waitFor(() => {
-            expect(getDocMock).toHaveBeenCalled();
+            expect(requestLastOrdersMock).toHaveBeenCalledWith(
+                "/api/users/user-1/private-profile",
+                { method: "GET" },
+            );
         });
         expect(within(rendered.container).queryByRole("button", { name: /mute/i })).toBeNull();
     });
 
     it("recognises an existing mute preference for the Meet", async () => {
-        getDocMock.mockResolvedValue({
-            data: () => ({ webPushEnabled: true, pushPreferences: { eventChatMutedPollIds: ["poll-42"] } }),
+        requestLastOrdersMock.mockResolvedValue({
+            webPushEnabled: true,
+            pushPreferences: { eventChatMutedPollIds: ["poll-42"] },
         });
         useParamsMock.mockReturnValue({ meetId: "poll-42" });
 
