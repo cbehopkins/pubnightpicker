@@ -9,6 +9,7 @@ import (
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"last_orders/internal/lastorders/components/deletionguard"
 )
 
 type firestoreVoteRepository struct {
@@ -31,6 +32,11 @@ func (r *firestoreVoteRepository) ChangeVote(ctx context.Context, meetID, venueI
 		groupID, ok := meet.Data()["groupId"].(string)
 		if !ok || strings.TrimSpace(groupID) == "" {
 			return ErrInvalidState
+		}
+		if add {
+			if err := deletionguard.Check(ctx, tx, r.client, voterUID, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		if add && venueID != "any" {
 			candidates, _ := meet.Data()["pubs"].(map[string]any)

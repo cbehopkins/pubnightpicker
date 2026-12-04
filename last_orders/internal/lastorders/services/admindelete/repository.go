@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/api/iterator"
@@ -199,7 +200,10 @@ func (r *FirestoreRepository) PersistOutcome(ctx context.Context, payload Outcom
 				updates = append(updates, firestore.Update{Path: "lastError", Value: firestore.Delete})
 			}
 			if payload.Outcome == OutcomeAuthDeleted {
-				updates = append(updates, firestore.Update{Path: "authDeletedAt", Value: payload.At.UTC()})
+				updates = append(updates,
+					firestore.Update{Path: "authDeletedAt", Value: payload.At.UTC()},
+					firestore.Update{Path: "guardExpiresAt", Value: payload.At.UTC().Add(guardRetentionPeriod)},
+				)
 			}
 			if err := tx.Update(requestRef, updates); err != nil {
 				return fmt.Errorf("write admin-delete request outcome: %w", err)
@@ -228,6 +232,36 @@ func (r *FirestoreRepository) PersistOutcome(ctx context.Context, payload Outcom
 		}
 		return nil
 	})
+}
+
+func (r *FirestoreRepository) ExpireGuard(ctx context.Context, requestID string, now time.Time) (time.Duration, error) {
+	requestRef := r.client.Collection(requestCollection).Doc(requestID)
+	var remaining time.Duration
+	err := r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		document, err := transaction.Get(requestRef)
+		if status.Code(err) == codes.NotFound {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read deletion request before guard expiry: %w", err)
+		}
+		if document.Data()["status"] != string(OutcomeAuthDeleted) {
+			return nil
+		}
+		expiresAt, ok := document.Data()["guardExpiresAt"].(time.Time)
+		if !ok {
+			return nil
+		}
+		if expiresAt.After(now) {
+			remaining = expiresAt.Sub(now)
+			return nil
+		}
+		return transaction.Delete(requestRef)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("expire deletion guard %q: %w", requestID, err)
+	}
+	return remaining, nil
 }
 
 func documentExists(ctx context.Context, ref *firestore.DocumentRef) (bool, error) {

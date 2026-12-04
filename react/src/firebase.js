@@ -10,10 +10,10 @@ import {
   fetchSignInMethodsForEmail,
   createUserWithEmailAndPassword,
   reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signOut,
   verifyBeforeUpdateEmail,
-  deleteUser,
 } from "firebase/auth";
 import {
   connectFirestoreEmulator,
@@ -286,6 +286,26 @@ const reauthenticatePasswordUser = async (password) => {
   }
 };
 
+const reauthenticateGoogleUser = async () => {
+  const currentUser = auth.currentUser;
+  if (!currentUser?.uid) {
+    return { ok: false, code: "auth/no-current-user", message: "No active user session found" };
+  }
+  if (!currentUser.providerData?.some((provider) => provider.providerId === "google.com")) {
+    return { ok: false, code: "auth/unsupported-provider", message: "This account cannot be reauthenticated with Google." };
+  }
+  try {
+    await reauthenticateWithPopup(currentUser, googleProvider);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      code: err?.code || "auth/reauth-failed",
+      message: mapAuthErrorMessage(err, "Could not verify your Google account"),
+    };
+  }
+};
+
 const requestLoginEmailChange = async (nextEmail) => {
   const currentUser = auth.currentUser;
   if (!currentUser?.uid) {
@@ -330,25 +350,15 @@ const requestLoginEmailChange = async (nextEmail) => {
   }
 };
 
-const deleteCurrentAuthUser = async () => {
-  const currentUser = auth.currentUser;
-  if (!currentUser?.uid) {
-    return {
-      ok: false,
-      code: "auth/no-current-user",
-      message: "No active user session found",
-    };
-  }
-
+const signOutCurrentUser = async () => {
   try {
-    await deleteUser(currentUser);
+    await signOut(auth);
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      code: err?.code || "auth/delete-failed",
-      requiresRecentLogin: err?.code === "auth/requires-recent-login",
-      message: mapAuthErrorMessage(err, "Unable to delete this account right now"),
+      code: err?.code || "auth/sign-out-failed",
+      message: mapAuthErrorMessage(err, "Unable to clear this sign-in session"),
     };
   }
 };
@@ -366,8 +376,9 @@ export {
   registerWithEmailAndPassword,
   sendPasswordReset,
   reauthenticatePasswordUser,
+  reauthenticateGoogleUser,
   requestLoginEmailChange,
-  deleteCurrentAuthUser,
+  signOutCurrentUser,
   logout,
   addUserPublicProfile,
 };

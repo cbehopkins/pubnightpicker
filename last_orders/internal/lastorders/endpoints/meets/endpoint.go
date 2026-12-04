@@ -20,6 +20,7 @@ import (
 	"last_orders/internal/lastorders/components/attendancestats"
 	"last_orders/internal/lastorders/components/autopopulate"
 	"last_orders/internal/lastorders/components/currentmeetcache"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/meetcache"
 	"last_orders/internal/lastorders/components/sse"
@@ -1046,6 +1047,8 @@ func (e *Endpoint) writeServiceError(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, meetwrite.ErrInvalidInput):
 		firebaseauth.WriteError(w, http.StatusBadRequest, "invalid_request", "The Meet request is invalid.")
+	case errors.Is(err, deletionguard.ErrDeletionInProgress):
+		firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "Participation cannot be added while account deletion is in progress.")
 	case errors.Is(err, meetwrite.ErrGroupNotFound), errors.Is(err, meetwrite.ErrMeetNotFound), errors.Is(err, meetwrite.ErrVenueNotFound):
 		firebaseauth.WriteError(w, http.StatusNotFound, "not_found", "The requested resource was not found.")
 	case errors.Is(err, meetwrite.ErrInvalidState):

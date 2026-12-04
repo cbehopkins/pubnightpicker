@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
@@ -176,6 +178,10 @@ func (e *Endpoint) patchPublicProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := e.Repository.PatchPublic(r.Context(), uid, fields); err != nil {
+		if errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "The profile cannot be updated while account deletion is in progress.")
+			return
+		}
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The public profile could not be updated.")
 		return
 	}
@@ -219,6 +225,10 @@ func (e *Endpoint) patchPrivateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := e.Repository.PatchPrivate(r.Context(), uid, fields); err != nil {
+		if errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "The profile cannot be updated while account deletion is in progress.")
+			return
+		}
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The private profile could not be updated.")
 		return
 	}
@@ -433,38 +443,40 @@ func (r *firestoreRepository) IsGlobalAdmin(ctx context.Context, uid string) (bo
 
 func (r *firestoreRepository) PatchPublic(ctx context.Context, uid string, fields map[string]any) error {
 	ref := r.client.Collection("user-public").Doc(uid)
-	doc, err := ref.Get(ctx)
-	if status.Code(err) == codes.NotFound {
-		return errDocumentMissing
-	}
-	if err != nil {
-		return err
-	}
-	_ = doc
 	updates := make([]firestore.Update, 0, len(fields))
 	for field, value := range fields {
 		updates = append(updates, firestore.Update{Path: field, Value: value})
 	}
-	_, err = ref.Update(ctx, updates)
-	return err
+	return r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, r.client, uid, time.Now().UTC()); err != nil {
+			return err
+		}
+		if _, err := transaction.Get(ref); status.Code(err) == codes.NotFound {
+			return errDocumentMissing
+		} else if err != nil {
+			return err
+		}
+		return transaction.Update(ref, updates)
+	})
 }
 
 func (r *firestoreRepository) PatchPrivate(ctx context.Context, uid string, fields map[string]any) error {
 	ref := r.client.Collection("users").Doc(uid)
-	doc, err := ref.Get(ctx)
-	if status.Code(err) == codes.NotFound {
-		return errDocumentMissing
-	}
-	if err != nil {
-		return err
-	}
-	_ = doc
 	updates := make([]firestore.Update, 0, len(fields))
 	for field, value := range fields {
 		updates = append(updates, firestore.Update{Path: field, Value: value})
 	}
-	_, err = ref.Update(ctx, updates)
-	return err
+	return r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, r.client, uid, time.Now().UTC()); err != nil {
+			return err
+		}
+		if _, err := transaction.Get(ref); status.Code(err) == codes.NotFound {
+			return errDocumentMissing
+		} else if err != nil {
+			return err
+		}
+		return transaction.Update(ref, updates)
+	})
 }
 
 func (r *firestoreRepository) ListUsers(ctx context.Context) ([]UserRecord, error) {

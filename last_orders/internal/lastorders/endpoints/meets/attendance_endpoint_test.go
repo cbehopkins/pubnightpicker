@@ -6,7 +6,19 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"last_orders/internal/lastorders/components/deletionguard"
 )
+
+func TestWriteServiceErrorMapsDeletionGuardToConflict(t *testing.T) {
+	response := httptest.NewRecorder()
+	if !(&Endpoint{}).writeServiceError(response, deletionguard.ErrDeletionInProgress) {
+		t.Fatal("deletion guard error was not handled")
+	}
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"account_deletion_in_progress"`) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+}
 
 type attendanceMemberAuthorizerStub func(context.Context, string, string) (bool, error)
 

@@ -6,6 +6,7 @@ const {
     authState,
     verifyBeforeUpdateEmailMock,
     reauthenticateWithCredentialMock,
+    reauthenticateWithPopupMock,
     credentialMock,
 } = vi.hoisted(() => {
     return {
@@ -14,6 +15,7 @@ const {
         },
         verifyBeforeUpdateEmailMock: vi.fn(async () => undefined),
         reauthenticateWithCredentialMock: vi.fn(async () => undefined),
+        reauthenticateWithPopupMock: vi.fn(async () => undefined),
         credentialMock: vi.fn((email, password) => ({ email, password })),
     };
 });
@@ -39,6 +41,7 @@ vi.mock("firebase/auth", () => {
         fetchSignInMethodsForEmail: vi.fn(),
         createUserWithEmailAndPassword: vi.fn(),
         reauthenticateWithCredential: reauthenticateWithCredentialMock,
+        reauthenticateWithPopup: reauthenticateWithPopupMock,
         sendPasswordResetEmail: vi.fn(),
         signOut: vi.fn(),
         verifyBeforeUpdateEmail: verifyBeforeUpdateEmailMock,
@@ -75,7 +78,7 @@ vi.mock("./utils/notify", () => {
     };
 });
 
-import { reauthenticatePasswordUser, requestLoginEmailChange } from "./firebase";
+import { reauthenticateGoogleUser, reauthenticatePasswordUser, requestLoginEmailChange } from "./firebase";
 import { db, logInWithEmailAndPassword, signInWithGoogle } from "./firebase";
 import { signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
 import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
@@ -227,5 +230,14 @@ describe("firebase auth helpers", () => {
 
         expect(result.ok).toBe(false);
         expect(result.message).toBe("Incorrect password");
+    });
+
+    it("reauthenticates a Google account with its linked provider", async () => {
+        authState.currentUser = { uid: "user-1", providerData: [{ providerId: "google.com" }] };
+
+        const result = await reauthenticateGoogleUser();
+
+        expect(reauthenticateWithPopupMock).toHaveBeenCalledWith(authState.currentUser, expect.any(Object));
+        expect(result).toEqual({ ok: true });
     });
 });

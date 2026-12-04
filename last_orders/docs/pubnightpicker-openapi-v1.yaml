@@ -299,6 +299,7 @@ paths:
 
         This operation has no idempotency contract. A request whose result is
         uncertain may have succeeded; clients must not automatically retry it.
+        A user with an admitted account-deletion request cannot create more chat.
         All chat responses, including errors, use `Cache-Control: no-store`.
       requestBody:
         required: true
@@ -321,6 +322,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ChatUnavailable' }
   /chat/{scope_type}/{scope_id}/messages/{message_id}:
@@ -413,6 +415,102 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ChatUnavailable' }
+  /deletion-requests:
+    post:
+      tags: [Account]
+      operationId: createDeletionRequest
+      summary: Request deletion of an account
+      description: |
+        The target UID is the authenticated caller for self-service requests;
+        otherwise the caller must be a global administrator. Self-service
+        admission requires verified Firebase `auth_time` within five minutes.
+        The last global administrator cannot be deleted. A successful response
+        means only that the existing durable deletion request was created; it
+        does not mean cleanup or Auth deletion completed. Retrying after an
+        ambiguous transport failure may create a second request.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_uid]
+              properties:
+                target_uid: { type: string, minLength: 1 }
+      responses:
+        '202':
+          description: Request accepted for durable processing; deletion is not yet confirmed.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, status]
+                properties:
+                  request_id: { type: string }
+                  status: { type: string, const: pending }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Recent authentication is required for self-deletion, or the caller is not a global administrator for another target.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: The target is the last global administrator.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /deletion-requests/{request_id}:
+    parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    get:
+      tags: [Account]
+      operationId: getDeletionRequest
+      summary: Read deletion request status
+      description: |
+        Available to the requester, target account, or a global administrator.
+        Raw `last_error` is returned only to global administrators. Successfully
+        deleted requests are removed after the token-retention guard expires;
+        their audit evidence remains.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current durable request state; pending is not completion.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, target_uid, status]
+                properties:
+                  request_id: { type: string }
+                  target_uid: { type: string }
+                  status:
+                    type: string
+                    enum: [pending, invalid_request, failed_precondition, auth_delete_blocked, dry_run_validated, auth_deleted, auth_delete_failed]
+                  created_at: { type: string, format: date-time }
+                  updated_at: { type: string, format: date-time }
+                  auth_deleted_at: { type: string, format: date-time }
+                  last_error: { type: string, description: Returned only to global administrators. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
   /account/export:
     get:
       tags: [Account]
@@ -517,6 +615,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/AccountUnavailable' }
   /users/{uid}/private-profile:
     parameters:
@@ -584,6 +683,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/AccountUnavailable' }
   /admin/users:
     get:
@@ -807,7 +907,9 @@ paths:
         an existing Group when its public visibility grants permission to join
         or the caller has site-administrator authority. Site-administrator
         authority requires a true boolean grant in roles/admin and is checked
-        within the membership transaction. The target user must be the verified
+        within the membership transaction. The same transaction checks for an
+        account-deletion request and rejects membership recreation while one is
+        active. The target user must be the verified
         caller; adding other users is forbidden. Joining does not grant
         additional permissions. Administrator-managed additions are
         a future extension of this route, not part of the current implementation.
@@ -1903,7 +2005,7 @@ paths:
       tags: [Voting]
       operationId: addVote
       summary: Add the caller's vote for a venue
-      description: Idempotently records that the authenticated caller votes for this venue or the special `any` option. A caller may vote for multiple options.
+      description: Idempotently records that the authenticated caller votes for this venue or the special `any` option. A caller may vote for multiple options. An admitted account-deletion request blocks new votes in the same Firestore transaction.
       security:
         - bearerAuth: []
       responses:
@@ -2071,7 +2173,7 @@ paths:
       tags: [Attendance]
       operationId: cleanupMyAttendance
       summary: Remove the caller's attendance during account deletion
-      description: Synchronously removes the verified caller's attendance and ETAs across all Meets. A failed scan can leave partial changes; retries are idempotent. Concurrent writes can reintroduce attendance.
+      description: Synchronously removes the verified caller's attendance and ETAs across all Meets. A failed scan can leave partial changes; retries are idempotent. Last Orders write APIs coordinate with deletion admission; legacy direct Firestore writes remain outside that guarantee.
       security:
         - bearerAuth: []
       responses:
@@ -2273,7 +2375,7 @@ paths:
       tags: [Attendance]
       operationId: patchMyVenueAttendance
       summary: Partially change the caller's response or ETA
-      description: Requires an authenticated true member of the Meet's Group. Status and ETA are optional and independent. An omitted ETA preserves it; null clears it. Setting a Venue ETA makes the caller able to come if necessary. Setting ETA on any is rejected. Repeating the same patch is idempotent.
+      description: Requires an authenticated true member of the Meet's Group. Status and ETA are optional and independent. An omitted ETA preserves it; null clears it. Setting a Venue ETA makes the caller able to come if necessary. Setting ETA on any is rejected. Repeating the same patch is idempotent. An admitted account-deletion request blocks new responses in the same Firestore transaction.
       security:
         - bearerAuth: []
       requestBody:
@@ -2303,7 +2405,7 @@ paths:
       tags: [Attendance]
       operationId: setMyVenueAttendance
       summary: Set the caller's response for a Venue or Any-Venue
-      description: Requires an authenticated true member of the Meet's Group. Voting permission is not required. The server uses the verified UID and does not accept a caller-supplied identity. A Venue must belong to the Meet; completed Meets accept their selected Venue and restaurant. The literal any sets an independent standing response without copying or overwriting Venue entries. It is the fallback for main Venue candidates, never restaurants; explicit Venue responses take precedence. Changing any also atomically clears ETAs without effective can-come attendance while preserving ETAs for explicit can-come responses. Repeating the same status is idempotent.
+      description: Requires an authenticated true member of the Meet's Group. Voting permission is not required. The server uses the verified UID and does not accept a caller-supplied identity. A Venue must belong to the Meet; completed Meets accept their selected Venue and restaurant. The literal any sets an independent standing response without copying or overwriting Venue entries. It is the fallback for main Venue candidates, never restaurants; explicit Venue responses take precedence. Changing any also atomically clears ETAs without effective can-come attendance while preserving ETAs for explicit can-come responses. Repeating the same status is idempotent. An admitted account-deletion request blocks new responses in the same Firestore transaction.
       security:
         - bearerAuth: []
       requestBody:

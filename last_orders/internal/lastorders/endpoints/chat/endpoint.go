@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"last_orders/internal/lastorders/components/chatcache"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/sse"
 )
@@ -534,6 +535,10 @@ func (e *Endpoint) post(w http.ResponseWriter, r *http.Request) {
 		ScopeID:      scopeID,
 	})
 	if err != nil {
+		if errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			writeError(w, http.StatusConflict, "account_deletion_in_progress", "Chat is unavailable while account deletion is in progress.")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "post_failed", "Unable to post the chat message.")
 		return
 	}

@@ -9,9 +9,9 @@
 ## 1. Purpose
 
 The Admin Delete Service provides a controlled backend mechanism for deleting a
-Firebase Authentication user in response to an administrator-created deletion
-request. The requesting administrator is not assumed to have direct Firebase
-Authentication deletion privileges.
+Firebase Authentication user in response to a deletion request created by the
+account owner or a global administrator. Requesters are not assumed to have
+direct Firebase Authentication deletion privileges.
 
 The service removes the user's application data and verifies that the profile
 documents are absent before deleting the Firebase Authentication account. The
@@ -87,7 +87,7 @@ It may move to `components` only when a genuinely independent reuse case exists.
 
 The listener constructs a typed Truth in `internal/lastorders/truths`. It means:
 
-> An administrator requested deletion of this Firebase Authentication account.
+> The account owner or an administrator requested deletion of this Firebase Authentication account.
 
 It does not mean that a Firestore listener received a particular document event.
 The source `DocumentSnapshot` is transient listener input and must not be
@@ -237,9 +237,9 @@ The request contract includes:
 | `schemaVersion` | Integer `1` | Request schema version; reject unsupported values |
 | `targetUid` | Non-empty string | Firebase Authentication UID to delete |
 | `targetEmail` | String or `null` | Informational request evidence |
-| `requestedByUid` | Non-empty string equal to the authenticated administrator UID | Requester evidence |
+| `requestedByUid` | Non-empty string equal to the verified caller UID | Requester evidence |
 | `requestedByEmail` | String or `null` | Informational requester evidence |
-| `reason` | Non-empty string | Request/audit evidence |
+| `reason` | `self_service_account_delete` or `admin_user_delete` | Request/audit evidence |
 | `scrubbedAppData` | Boolean `false` | Legacy field; not a substitute for backend precondition checks |
 | `status` | String `"pending"` | Initial eligibility and durable state |
 | `createdAt`, `updatedAt` | Firestore timestamps, supplied with `serverTimestamp()` | Creation/update times; `createdAt` is captured in the Truth snapshot |
@@ -247,13 +247,15 @@ The request contract includes:
 | `usersDocExists`, `userPublicDocExists` | Absent on create | Backend-recorded precondition evidence, when applicable |
 | `authDeletedAt` | Absent on create | Backend-recorded time when Auth deletion is established |
 
-The frontend creates a document with an auto-generated Firestore document ID;
-that ID, not `targetUid`, is the request identity. The fields described as
-"absent on create" are backend-managed outcome fields and must not be included
-in the frontend create. Firestore rules authorise and validate the frontend
-request shape, including `schemaVersion == 1`, timestamp types, nullable email
-types, a boolean `scrubbedAppData`, and `status == "pending"`. The service does
-not implement authorisation for request creation.
+The authenticated Last Orders endpoint creates a document with an auto-generated
+Firestore document ID using `Create` semantics; that ID, not `targetUid`, is the
+request identity. The endpoint derives requester UID from the verified token and
+accepts only `target_uid`. Self-service requires verified `auth_time` within
+five minutes; a different target requires a current global-administrator grant.
+The transaction also rejects deleting the last global administrator. Fields
+described as "absent on create" are backend-managed and must not be supplied by
+clients. Firestore rules are unchanged; legacy direct requests remain outside
+the API transaction guarantee until their caller migration is complete.
 
 ---
 
@@ -549,6 +551,14 @@ persistence, force a retry, or convert success into an application failure.
 9. Every terminal request state has matching audit evidence.
 10. A request enters `auth_deleted` only when the desired Firebase
     Authentication state has been established.
+11. Last Orders API mutations check `admin_delete_requests` in the same
+    Firestore transaction as their user-data write. Do not add a per-user
+    deletion record or a second execution cursor.
+12. After `auth_deleted`, Cellar retains the request guard for 65 minutes from
+    confirmed Auth deletion (one hour for previously issued ID tokens plus five
+    minutes for in-flight work), then removes the request document. The audit
+    document remains. Failed terminal requests retain their guard and remain
+    visible to administrators.
 
 ---
 
@@ -566,7 +576,7 @@ persistence, force a retry, or convert success into an application failure.
 | Invoke Firebase Authentication | Admin Delete service Auth client |
 | Persist request outcome and audit transaction | Admin Delete persistence handler/repository |
 | Record metrics | Best-effort metrics publisher |
-| Authorise request creation | Firestore rules / application |
+| Authorise request creation | Last Orders deletion-request endpoint and transactional global-admin policy |
 | Scrub votes, attendance and other application data | Admin Delete service handlers and repository |
 
 ---

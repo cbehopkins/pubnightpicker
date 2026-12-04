@@ -3,10 +3,12 @@ package chat
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"last_orders/internal/lastorders/components/deletionguard"
 )
 
 type FirestoreAuthorizer struct {
@@ -98,14 +100,24 @@ func NewFirestoreWriter(client *firestore.Client) (*FirestoreWriter, error) {
 
 func (w *FirestoreWriter) Create(ctx context.Context, input CreateInput) (Message, error) {
 	ref := w.client.Collection("messages").NewDoc()
-	writeResult, err := ref.Set(ctx, map[string]any{
+	data := map[string]any{
 		"text":        input.Text,
 		"uid":         input.AuthorUserID,
 		"displayName": input.DisplayName,
 		"scopeType":   input.ScopeType,
 		"scopeId":     input.ScopeID,
 		"createdAt":   firestore.ServerTimestamp,
+	}
+	err := w.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, w.client, input.AuthorUserID, time.Now().UTC()); err != nil {
+			return err
+		}
+		return transaction.Create(ref, data)
 	})
+	if err != nil {
+		return Message{}, err
+	}
+	document, err := ref.Get(ctx)
 	if err != nil {
 		return Message{}, err
 	}
@@ -114,6 +126,6 @@ func (w *FirestoreWriter) Create(ctx context.Context, input CreateInput) (Messag
 		AuthorUserID: input.AuthorUserID,
 		Text:         input.Text,
 		DisplayName:  input.DisplayName,
-		CreatedAt:    writeResult.UpdateTime,
+		CreatedAt:    document.UpdateTime,
 	}, nil
 }

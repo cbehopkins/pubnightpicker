@@ -302,7 +302,6 @@ function DeleteMyAccount() {
     isExporting,
     errorString,
     deleteProgress,
-    deleteSummaryLines,
     requestDelete,
     cancelDelete,
     confirmDeleteStepOne,
@@ -324,16 +323,6 @@ function DeleteMyAccount() {
         {isDeleting && deleteProgress && (
           <Alert variant="warning" className="mb-3 py-2">
             {deleteProgress}
-          </Alert>
-        )}
-        {!isDeleting && deleteSummaryLines.length > 0 && (
-          <Alert variant="info" className="mb-3 py-2">
-            <div className="fw-semibold mb-1">Last deletion summary</div>
-            <ul className="mb-0 small">
-              {deleteSummaryLines.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
           </Alert>
         )}
         <div className="d-flex flex-wrap gap-2">

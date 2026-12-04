@@ -37,6 +37,21 @@ The push diagnostic requires global-administrator authority on the backend and
 always targets the verified caller's own eligible endpoints. It never accepts a
 target UID. The UI restriction is supplementary, not the authorization boundary.
 
+## Account Deletion
+
+`POST /api/deletion-requests` accepts only `target_uid`. The verified token UID
+is the requester; self-deletion requires `auth_time` within five minutes, while
+deleting another account requires a current global-administrator grant. The
+transaction rejects deletion of the last global administrator and creates the
+existing `admin_delete_requests` document. HTTP `202` means queued, not complete.
+
+`GET /api/deletion-requests/{request_id}` is available to the requester, target,
+or a global administrator. Owners see status but not internal error text;
+global administrators can inspect terminal failure detail. After confirmed Auth
+deletion the guard remains for 65 minutes, then Cellar removes the request
+document while retaining its audit record. Firestore rules are unchanged, so
+direct writes from old clients remain outside the API guard guarantee.
+
 Standard `VerifyIDToken` is used, without immediate revocation or disabled-user
 checks. Previously issued valid tokens can remain accepted until expiry.
 Immediate checks would require a Firebase Auth lookup. Public signing certificates

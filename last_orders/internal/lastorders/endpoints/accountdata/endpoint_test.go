@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
@@ -25,6 +26,7 @@ type testRepository struct {
 	globalAdmins   map[string]bool
 	publicPatches  map[string]map[string]any
 	privatePatches map[string]map[string]any
+	patchErr       error
 }
 
 func (r *testRepository) ReadPublic(_ context.Context, uid string) (map[string]any, bool, error) {
@@ -42,6 +44,9 @@ func (r *testRepository) IsGlobalAdmin(_ context.Context, uid string) (bool, err
 }
 
 func (r *testRepository) PatchPublic(_ context.Context, uid string, fields map[string]any) error {
+	if r.patchErr != nil {
+		return r.patchErr
+	}
 	if r.publicPatches == nil {
 		r.publicPatches = make(map[string]map[string]any)
 	}
@@ -49,11 +54,33 @@ func (r *testRepository) PatchPublic(_ context.Context, uid string, fields map[s
 	return nil
 }
 func (r *testRepository) PatchPrivate(_ context.Context, uid string, fields map[string]any) error {
+	if r.patchErr != nil {
+		return r.patchErr
+	}
 	if r.privatePatches == nil {
 		r.privatePatches = make(map[string]map[string]any)
 	}
 	r.privatePatches[uid] = fields
 	return nil
+}
+
+func TestProfilePatchReportsDeletionGuardConflict(t *testing.T) {
+	repository := &testRepository{
+		public:       map[string]map[string]any{"owner": {"name": "Owner"}},
+		private:      map[string]map[string]any{},
+		globalAdmins: map[string]bool{},
+		patchErr:     deletionguard.ErrDeletionInProgress,
+	}
+	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+	request := httptest.NewRequest(http.MethodPatch, "/api/users/owner/public-profile", strings.NewReader(`{"name":"Updated"}`))
+	request.Header.Set("Authorization", "Bearer owner")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"account_deletion_in_progress"`) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
 }
 func (r *testRepository) ListUsers(context.Context) ([]UserRecord, error) {
 	records := make(map[string]map[string]any)

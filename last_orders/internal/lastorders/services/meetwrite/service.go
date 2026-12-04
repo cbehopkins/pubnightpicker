@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
+	"last_orders/internal/lastorders/components/meetcache"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/meetcache"
 )
 
 var (
@@ -591,6 +593,11 @@ func (s *Service) changeAttendance(ctx context.Context, meetID, venueID, uid, at
 		if err != nil {
 			return err
 		}
+		if !clear {
+			if err := deletionguard.Check(ctx, tx, s.client, uid, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
 		meetData := meetSnapshot.Data()
 		attendanceSnapshot, err := tx.Get(attendanceRef)
 		attendanceExists := err == nil
@@ -732,6 +739,11 @@ func (s *Service) changeStandingAttendance(ctx context.Context, meetID, uid, att
 		}
 		if err != nil {
 			return err
+		}
+		if !clear {
+			if err := deletionguard.Check(ctx, tx, s.client, uid, time.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		meetData := meetSnapshot.Data()
 		attendanceSnapshot, err := tx.Get(attendanceRef)

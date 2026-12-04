@@ -252,3 +252,50 @@ func TestFirestoreRepositoryPersistsOutcomeAndAuditAtomically(t *testing.T) {
 		t.Fatalf("promotion lost audit evidence: %v", auditSnapshot.Data())
 	}
 }
+
+func TestFirestoreRepositoryExpiresSuccessfulDeletionGuardAndRetainsAudit(t *testing.T) {
+	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	projectID := fmt.Sprintf("demo-admin-delete-expiry-%d", time.Now().UnixNano())
+	client, err := firestore.NewClient(ctx, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	requestID := "request-expiry"
+	requestRef := client.Collection(requestCollection).Doc(requestID)
+	if _, err := requestRef.Set(ctx, map[string]any{"status": "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	repository, err := NewFirestoreRepository(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	if err := repository.PersistOutcome(ctx, OutcomePayload{
+		RequestID: requestID, TargetUID: "target", RequestedByUID: "requester",
+		Reason: "self_service_account_delete", Outcome: OutcomeAuthDeleted, At: at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := repository.ExpireGuard(ctx, requestID, at.Add(guardRetentionPeriod-time.Second))
+	if err != nil || remaining != time.Second {
+		t.Fatalf("remaining=%s err=%v, want one second and nil", remaining, err)
+	}
+	if _, exists, err := repository.RequestStatus(ctx, requestID); err != nil || !exists {
+		t.Fatalf("request exists before expiry=%t err=%v", exists, err)
+	}
+	remaining, err = repository.ExpireGuard(ctx, requestID, at.Add(guardRetentionPeriod))
+	if err != nil || remaining != 0 {
+		t.Fatalf("expiry remaining=%s err=%v", remaining, err)
+	}
+	if _, exists, err := repository.RequestStatus(ctx, requestID); err != nil || exists {
+		t.Fatalf("request exists after expiry=%t err=%v", exists, err)
+	}
+	if _, err := client.Collection(auditCollection).Doc(requestID).Get(ctx); err != nil {
+		t.Fatalf("deletion audit was not retained: %v", err)
+	}
+}

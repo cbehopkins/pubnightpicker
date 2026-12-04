@@ -24,6 +24,8 @@ type fakeRepository struct {
 	usersExists  bool
 	publicExists bool
 	persisted    []OutcomePayload
+	expireAfter  time.Duration
+	expireCalls  int
 }
 
 func (r *fakeRepository) RequestStatus(context.Context, string) (string, bool, error) {
@@ -45,6 +47,11 @@ func (r *fakeRepository) CleanApplicationData(context.Context, string, bool, *sl
 func (r *fakeRepository) PersistOutcome(_ context.Context, payload OutcomePayload) error {
 	r.persisted = append(r.persisted, payload)
 	return nil
+}
+
+func (r *fakeRepository) ExpireGuard(context.Context, string, time.Time) (time.Duration, error) {
+	r.expireCalls++
+	return r.expireAfter, nil
 }
 
 type fakeAuth struct {
@@ -310,6 +317,36 @@ func TestPersistenceHandlerRetriesRepositoryErrors(t *testing.T) {
 	result := handler.Handle(context.Background(), OutcomePayload{RequestID: "request-1", Outcome: OutcomeAuthDeleted})
 	if _, ok := result.(cellar.RetrySequence); !ok {
 		t.Fatalf("result = %#v, want RetrySequence", result)
+	}
+}
+
+func TestPersistenceHandlerSchedulesGuardExpiryAfterAuthDeletion(t *testing.T) {
+	repository := &fakeRepository{}
+	result := (PersistenceHandler{Repository: repository}).Handle(context.Background(), OutcomePayload{
+		RequestID: "request-1", TargetUID: "target-1", Outcome: OutcomeAuthDeleted,
+	})
+	complete, ok := result.(cellar.Complete)
+	if !ok || len(complete.NewCells) != 1 {
+		t.Fatalf("result=%#v, want one durable guard-expiry Cell", result)
+	}
+}
+
+func TestGuardExpiryHandlerRetriesUntilDeadline(t *testing.T) {
+	repository := &fakeRepository{expireAfter: 20 * time.Minute}
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	handler := GuardExpiryHandler{Repository: repository, Now: func() time.Time { return now }}
+	result := handler.Handle(context.Background(), guardExpiryPayload{RequestID: "request-1"})
+	retry, ok := result.(cellar.RetrySequence)
+	if !ok || retry.Delay != 20*time.Minute {
+		t.Fatalf("result=%#v, want retry after 20 minutes", result)
+	}
+	repository.expireAfter = 0
+	result = handler.Handle(context.Background(), guardExpiryPayload{RequestID: "request-1"})
+	if _, ok := result.(cellar.Complete); !ok {
+		t.Fatalf("expired result=%#v, want Complete", result)
+	}
+	if repository.expireCalls != 2 {
+		t.Fatalf("expiry repository calls=%d, want 2", repository.expireCalls)
 	}
 }
 

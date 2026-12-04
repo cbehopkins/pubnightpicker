@@ -58,6 +58,7 @@ import (
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
 	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
+	deletionrequestsendpoint "last_orders/internal/lastorders/endpoints/deletionrequests"
 	diagnosticsconfigendpoint "last_orders/internal/lastorders/endpoints/diagnosticsconfig"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
@@ -870,6 +871,7 @@ func New(cfg Config) (application *App, err error) {
 			VoteCleaner:          voteCleaner,
 			AttendanceCleaner:    attendanceCleaner,
 			Logger:               cfg.Logger,
+			Now:                  cfg.Clock.Now,
 		})
 		if err != nil {
 			return nil, err
@@ -968,6 +970,7 @@ func New(cfg Config) (application *App, err error) {
 			Repository: adminDeleteRepository,
 			Logger:     cfg.Logger,
 			DryRun:     cfg.AdminDeleteDryRun,
+			Now:        cfg.Clock.Now,
 		}); err != nil {
 			return nil, fmt.Errorf("register admin-delete handlers: %w", err)
 		}
@@ -1378,6 +1381,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: pageReader, OlderReader: chatHistory, StreamAdmissions: streamAdmissions, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
 
 		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
+		deletionStore, err := deletionrequestsendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&deletionrequestsendpoint.Endpoint{Store: deletionStore, Auth: cfg.AuthVerifier}).Register(apiMux)
 		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
 		if err != nil {
 			return err

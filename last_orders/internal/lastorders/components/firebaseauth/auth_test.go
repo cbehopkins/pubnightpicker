@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type verifierFunc func(context.Context, string) (Principal, error)
@@ -115,4 +116,24 @@ func TestMiddlewareIsolatesPrincipals(t *testing.T) {
 		}()
 	}
 	requests.Wait()
+}
+
+func TestMiddlewarePreservesVerifiedAuthTime(t *testing.T) {
+	authTime := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	handler := Middleware(verifierFunc(func(context.Context, string) (Principal, error) {
+		return Principal{UID: "verified-user", AuthTime: authTime}, nil
+	}), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := FromContext(r.Context())
+		if !ok || !principal.AuthTime.Equal(authTime) {
+			t.Errorf("principal auth time=%v, want %v", principal.AuthTime, authTime)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/api/deletion-requests", nil)
+	request.Header.Set("Authorization", "Bearer good")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
 }

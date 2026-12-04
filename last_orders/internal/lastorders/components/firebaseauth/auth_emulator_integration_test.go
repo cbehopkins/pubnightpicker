@@ -47,6 +47,13 @@ func TestFirebaseAuthEmulatorPing(t *testing.T) {
 	if account.IDToken == "" || account.LocalID == "" {
 		t.Fatal("emulator did not return an ID token and UID")
 	}
+	principal, err := verifier.Verify(context.Background(), account.IDToken)
+	if err != nil {
+		t.Fatalf("verify emulator token: %v", err)
+	}
+	if principal.AuthTime.IsZero() || principal.AuthTime.After(time.Now().Add(time.Second)) {
+		t.Fatalf("verified auth_time=%v, want a current authentication instant", principal.AuthTime)
+	}
 	t.Cleanup(func() {
 		deleted, err := client.Post("http://"+host+"/identitytoolkit.googleapis.com/v1/accounts:delete?key="+url.QueryEscape(projectID), "application/json", strings.NewReader(`{"idToken":"`+account.IDToken+`"}`))
 		if err == nil {
