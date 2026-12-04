@@ -1,14 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import {
-    Timestamp,
-    collection,
-    limit,
-    onSnapshot,
-    orderBy,
-    query,
-    where,
-} from "firebase/firestore";
 import ProtectedRoute from "../ProtectedRoute";
 import PushDiagnosticPanel from "../UI/PushDiagnosticPanel";
 import BackendPingPanel from "../UI/BackendPingPanel";
@@ -22,7 +13,7 @@ import {
     POLL_ACTION_RESCHEDULE,
     POLL_ACTION_DELETE,
 } from "../../dbtools/pollActionAudit";
-import { db } from "../../firebase";
+import { LastOrdersApiError, streamLastOrders } from "../../utils/lastOrdersApi";
 import { formatLocalDateTime } from "../../utils/dateTimeFormatting";
 import { useOpenMeets } from "../../hooks/useMeets";
 import { previewMeetCandidatePools } from "../../dbtools/polls";
@@ -34,25 +25,18 @@ const DEFAULT_AUDIT_DAYS = 7;
 const DEFAULT_AUDIT_WINDOW = `days:${DEFAULT_AUDIT_DAYS}`;
 const BACKEND_AUTOMATION_ACTOR_UID = "backend:auto";
 const BACKEND_AUTOMATION_ACTOR_LABEL = "Backend (automatic)";
-
-function parseAuditWindowSelection(value) {
-    const [kind, rawAmount] = String(value).split(":");
-    const amount = Number(rawAmount);
-
-    if (!Number.isFinite(amount) || amount <= 0) {
-        return { kind: "days", amount: DEFAULT_AUDIT_DAYS };
-    }
-    if (kind === "entries") {
-        return { kind: "entries", amount };
-    }
-    return { kind: "days", amount };
-}
+const MEET_AUDIT_STREAM_PATH = "/api/admin/meet-action-audit/stream";
 
 function formatAuditTimestamp(timestampValue) {
-    if (!timestampValue || typeof timestampValue.toDate !== "function") {
+    const date = timestampValue instanceof Date
+        ? timestampValue
+        : typeof timestampValue === "string"
+            ? new Date(timestampValue)
+            : timestampValue?.toDate?.();
+    if (!date || Number.isNaN(date.getTime())) {
         return "Pending";
     }
-    return formatLocalDateTime(timestampValue.toDate()) || "Pending";
+    return formatLocalDateTime(date) || "Pending";
 }
 
 function isBackendAutomationActorUid(actorUid) {
@@ -219,51 +203,80 @@ export function PollActionAuditPanel() {
     const [windowSelection, setWindowSelection] = useState(DEFAULT_AUDIT_WINDOW);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMessage, setErrorMessage] = useState("");
+    const [connectionState, setConnectionState] = useState("connecting");
+    const [retryCount, setRetryCount] = useState(0);
 
     useEffect(() => {
+        const controller = new AbortController();
         setIsLoading(true);
         setErrorMessage("");
-
-        const parsedWindow = parseAuditWindowSelection(windowSelection);
-
-        const auditQuery =
-            parsedWindow.kind === "entries"
-                ? query(
-                    collection(db, POLL_ACTION_AUDIT_COLLECTION),
-                    orderBy("at", "desc"),
-                    limit(parsedWindow.amount)
-                )
-                : query(
-                    collection(db, POLL_ACTION_AUDIT_COLLECTION),
-                    where(
-                        "at",
-                        ">=",
-                        Timestamp.fromDate(
-                            new Date(Date.now() - parsedWindow.amount * 24 * 60 * 60 * 1000)
-                        )
-                    ),
-                    orderBy("at", "desc"),
-                    limit(50)
-                );
-
-        const unsubscribe = onSnapshot(
-            auditQuery,
-            (snapshot) => {
-                const nextEntries = snapshot.docs.map((entry) => ({
-                    id: entry.id,
-                    ...entry.data(),
-                }));
-                setAuditEntries(nextEntries);
-                setIsLoading(false);
-            },
-            (error) => {
-                setErrorMessage(error?.message || "Unable to load poll action audit records.");
-                setIsLoading(false);
-            }
-        );
-
-        return () => unsubscribe();
-    }, [windowSelection]);
+        setConnectionState("connecting");
+        const fail = (message) => {
+            if (controller.signal.aborted) return;
+            setErrorMessage(message || "Unable to load Meet audit records.");
+            setIsLoading(false);
+            setConnectionState("error");
+            controller.abort();
+        };
+        try {
+            void Promise.resolve(streamLastOrders(MEET_AUDIT_STREAM_PATH, {
+                query: { window: windowSelection },
+                signal: controller.signal,
+                onopen: async (response) => {
+                    const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+                    if (response.ok && contentType === "text/event-stream") {
+                        setConnectionState("live");
+                        return;
+                    }
+                    const code = response.status === 401 ? "unauthenticated" :
+                        response.status === 403 ? "forbidden" : "meet_audit_unavailable";
+                    throw new LastOrdersApiError(code, "Meet audit records are temporarily unavailable.", { status: response.status });
+                },
+                onmessage: (event) => {
+                    if (controller.signal.aborted || event.event !== "meet_action_audit") return;
+                    try {
+                        const payload = JSON.parse(event.data);
+                        if (!Array.isArray(payload?.entries)) throw new Error("entries must be an array");
+                        const entries = payload.entries.map((entry) => ({
+                            id: entry.id,
+                            at: entry.at,
+                            actionType: entry.action_type,
+                            pollId: entry.meet_id,
+                            actorUid: entry.actor_uid,
+                            pollDate: entry.meet_date,
+                            selectedVenueId: entry.selected_venue_id,
+                            venueName: entry.venue_name,
+                            restaurantId: entry.restaurant_id,
+                            restaurantTime: entry.restaurant_time,
+                        }));
+                        setAuditEntries(entries);
+                        setIsLoading(false);
+                        setErrorMessage("");
+                        setConnectionState("live");
+                    } catch (error) {
+                        fail(error?.message || "Last Orders returned an invalid Meet audit snapshot.");
+                    }
+                },
+                onclose: () => {
+                    if (!controller.signal.aborted) throw new Error("Meet audit stream closed unexpectedly.");
+                },
+                onerror: (error) => {
+                    if (controller.signal.aborted) return;
+                    const permanent = error instanceof LastOrdersApiError
+                        && ["signed_out", "unauthenticated", "forbidden"].includes(error.code);
+                    if (permanent) {
+                        fail(error.message);
+                        throw error;
+                    }
+                    setConnectionState("reconnecting");
+                    return 5000;
+                },
+            })).catch((error) => fail(error?.message || "Unable to connect to Meet audit records."));
+        } catch (error) {
+            fail(error?.message || "Unable to connect to Meet audit records.");
+        }
+        return () => controller.abort();
+    }, [retryCount, windowSelection]);
 
     const filteredEntries = useMemo(() => {
         if (actionFilter === AUDIT_ACTION_FILTER_ALL) {
@@ -328,10 +341,10 @@ export function PollActionAuditPanel() {
 
     const summaryLabel = useMemo(() => {
         if (actionFilter === POLL_ACTION_CREATE) {
-            return "Showing poll creation events";
+            return "Showing Meet creation events";
         }
         if (actionFilter === POLL_ACTION_COMPLETE) {
-            return "Showing poll completion events";
+            return "Showing Meet completion events";
         }
         if (actionFilter === POLL_ACTION_ADD_VENUE) {
             return "Showing venue add events";
@@ -345,14 +358,14 @@ export function PollActionAuditPanel() {
         if (actionFilter === POLL_ACTION_DELETE) {
             return "Showing Meet deletion events";
         }
-        return "Showing all poll action events";
+        return "Showing all Meet action events";
     }, [actionFilter]);
 
     return (
         <section className="mb-4">
-            <h2 className="h5 mb-2">Poll Action Audit</h2>
+            <h2 className="h5 mb-2">Meet Action Audit</h2>
             <p className="mb-3 text-body-secondary">
-                Trace who created and completed polls.
+                Trace actions taken on Meets.
             </p>
             <div className="row g-2 mb-3">
                 <div className="col-12 col-md-4">
@@ -393,10 +406,23 @@ export function PollActionAuditPanel() {
             <p className="small text-body-secondary mb-2">{summaryLabel}</p>
             {isLoading && <p className="small text-body-secondary">Loading audit records...</p>}
             {!isLoading && errorMessage && (
-                <p className="small text-danger mb-0">{errorMessage}</p>
+                <div role="alert" className="small text-danger mb-2">
+                    <p className="mb-2">{errorMessage}</p>
+                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setRetryCount((count) => count + 1)}>
+                        Retry
+                    </button>
+                </div>
+            )}
+            {!errorMessage && connectionState === "reconnecting" && (
+                <p role="status" className="small text-warning mb-2">
+                    {isLoading ? "Unable to connect. Reconnecting..." : "Live updates interrupted. Reconnecting; showing the last available records."}
+                </p>
+            )}
+            {!errorMessage && connectionState === "live" && !isLoading && (
+                <p role="status" className="small text-body-secondary mb-2">Live updates connected.</p>
             )}
             {!isLoading && !errorMessage && filteredEntries.length === 0 && (
-                <p className="small text-body-secondary mb-0">No matching poll audit records found.</p>
+                <p className="small text-body-secondary mb-0">No matching Meet audit records found.</p>
             )}
             {!isLoading && !errorMessage && filteredEntries.length > 0 && (
                 <div className="table-responsive">
@@ -405,7 +431,7 @@ export function PollActionAuditPanel() {
                             <tr>
                                 <th scope="col">Time</th>
                                 <th scope="col">Action</th>
-                                <th scope="col">Poll</th>
+                                <th scope="col">Meet</th>
                                 <th scope="col">Actor</th>
                                 <th scope="col">Details</th>
                             </tr>

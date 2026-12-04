@@ -31,6 +31,7 @@ const {
     useOpenMeetsMock: vi.fn(),
 }));
 const { previewCandidatePoolsMock } = vi.hoisted(() => ({ previewCandidatePoolsMock: vi.fn() }));
+const { streamLastOrdersMock } = vi.hoisted(() => ({ streamLastOrdersMock: vi.fn() }));
 
 vi.mock("firebase/firestore", () => ({
     Timestamp: {
@@ -48,6 +49,17 @@ vi.mock("firebase/firestore", () => ({
 
 vi.mock("../../firebase", () => ({
     db: {},
+}));
+
+vi.mock("../../utils/lastOrdersApi", () => ({
+    streamLastOrders: streamLastOrdersMock,
+    LastOrdersApiError: class LastOrdersApiError extends Error {
+        constructor(code, message, options = {}) {
+            super(message);
+            this.code = code;
+            this.status = options.status;
+        }
+    },
 }));
 
 vi.mock("react-redux", () => ({
@@ -99,6 +111,7 @@ vi.mock("../../dbtools/diagnosticsConfig", () => ({
 }));
 
 import DiagnosticsPage, { AdminConfigPage, AdminLogsPage, AdminDeletePanel, AutopopulateCandidateListsPanel, EmailSuppressionPanel, PollActionAuditPanel } from "./DiagnosticsPage";
+import { LastOrdersApiError } from "../../utils/lastOrdersApi";
 
 describe("AdminDeletePanel", () => {
     const checkbox = () => screen.getByRole("checkbox", { name: "Pause admin deletions" });
@@ -269,7 +282,7 @@ it("keeps Last Orders and push diagnostics without the manual notification-tool 
     expect(screen.getByRole("button", { name: "Send Push To Me" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ping Notification Tool" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Admin Deletions" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Poll Action Audit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meet Action Audit" })).not.toBeInTheDocument();
     cleanup();
 });
 
@@ -282,9 +295,9 @@ it("keeps runtime controls on Config", () => {
 });
 
 it("keeps the poll action audit on Logs", () => {
-    onSnapshotMock.mockImplementation(() => () => { });
+    streamLastOrdersMock.mockResolvedValue(undefined);
     render(<AdminLogsPage />);
-    expect(screen.getByRole("heading", { name: "Poll Action Audit" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Meet Action Audit" })).toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Silence notifications" })).not.toBeInTheDocument();
     cleanup();
 });
@@ -338,51 +351,50 @@ describe("AutopopulateCandidateListsPanel", () => {
 describe("PollActionAuditPanel", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        streamLastOrdersMock.mockResolvedValue(undefined);
         fetchPublicProfileMock.mockImplementation(async (uid) => {
             if (uid === "user-a") {
                 return { name: "Alex" };
             }
             return {};
         });
-        onSnapshotMock.mockImplementation((_q, onNext) => {
-            onNext({
-                docs: [
-                    {
-                        id: "a1",
-                        data: () => ({
-                            at: { toDate: () => new Date("2026-05-15T12:00:00.000Z") },
-                            actionType: "create",
-                            pollId: "poll-1",
-                            pollDate: "2026-05-16",
-                            actorUid: "user-a",
-                        }),
-                    },
-                    {
-                        id: "a2",
-                        data: () => ({
-                            at: { toDate: () => new Date("2026-05-15T12:01:00.000Z") },
-                            actionType: "addVenue",
-                            pollId: "poll-1",
-                            pollDate: "2026-05-16",
-                            actorUid: "user-a",
-                            selectedVenueId: "venue-1",
-                            venueName: "The Anchor",
-                        }),
-                    },
-                    {
-                        id: "a3",
-                        data: () => ({
-                            at: { toDate: () => new Date("2026-05-15T12:02:00.000Z") },
-                            actionType: "complete",
-                            pollId: "poll-auto",
-                            pollDate: "2026-05-16",
-                            actorUid: "backend:auto",
-                            selectedVenueId: "event-1",
-                        }),
-                    },
-                ],
+        streamLastOrdersMock.mockImplementation((_path, options) => {
+            options.onopen({ ok: true, headers: { get: () => "text/event-stream" } });
+            options.onmessage({
+                event: "meet_action_audit",
+                data: JSON.stringify({
+                    entries: [
+                        {
+                            id: "a1",
+                            at: "2026-05-15T12:00:00.000Z",
+                            action_type: "create",
+                            meet_id: "meet-1",
+                            meet_date: "2026-05-16",
+                            actor_uid: "user-a",
+                        },
+                        {
+                            id: "a2",
+                            at: "2026-05-15T12:01:00.000Z",
+                            action_type: "addVenue",
+                            meet_id: "meet-1",
+                            meet_date: "2026-05-16",
+                            actor_uid: "user-a",
+                            selected_venue_id: "venue-1",
+                            venue_name: "The Anchor",
+                        },
+                        {
+                            id: "a3",
+                            at: "2026-05-15T12:02:00.000Z",
+                            action_type: "complete",
+                            meet_id: "meet-auto",
+                            meet_date: "2026-05-16",
+                            actor_uid: "backend:auto",
+                            selected_venue_id: "event-1",
+                        },
+                    ],
+                }),
             });
-            return () => undefined;
+            return new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
         });
     });
 
@@ -390,10 +402,85 @@ describe("PollActionAuditPanel", () => {
         cleanup();
     });
 
+    it("loads audit snapshots from the authenticated Last Orders stream", () => {
+        render(<PollActionAuditPanel />);
+
+        expect(streamLastOrdersMock).toHaveBeenCalledWith(
+            "/api/admin/meet-action-audit/stream",
+            expect.objectContaining({ query: { window: "days:7" } }),
+        );
+        expect(onSnapshotMock).not.toHaveBeenCalled();
+        fireEvent.change(screen.getByLabelText("Window"), { target: { value: "entries:10" } });
+        expect(streamLastOrdersMock).toHaveBeenLastCalledWith(
+            "/api/admin/meet-action-audit/stream",
+            expect.objectContaining({ query: { window: "entries:10" } }),
+        );
+    });
+
+    it("shows loading until the first server snapshot arrives", () => {
+        streamLastOrdersMock.mockImplementation(() => new Promise(() => { }));
+        render(<PollActionAuditPanel />);
+
+        expect(screen.getByText("Loading audit records...")).toBeTruthy();
+    });
+
+    it("renders an empty state for an empty server snapshot", () => {
+        streamLastOrdersMock.mockImplementation((_path, options) => {
+            options.onopen({ ok: true, headers: { get: () => "text/event-stream" } });
+            options.onmessage({ event: "meet_action_audit", data: JSON.stringify({ entries: [] }) });
+            return new Promise(() => { });
+        });
+        render(<PollActionAuditPanel />);
+
+        expect(screen.getByText("No matching Meet audit records found.")).toBeTruthy();
+        expect(screen.getByRole("status")).toHaveTextContent("Live updates connected.");
+    });
+
+    it("keeps the last snapshot while reconnecting and replaces it on recovery", async () => {
+        let streamOptions;
+        streamLastOrdersMock.mockImplementation((_path, options) => {
+            streamOptions = options;
+            options.onopen({ ok: true, headers: { get: () => "text/event-stream" } });
+            options.onmessage({
+                event: "meet_action_audit",
+                data: JSON.stringify({ entries: [{
+                    id: "live-1",
+                    at: "2026-05-15T12:00:00.000Z",
+                    action_type: "create",
+                    meet_id: "meet-1",
+                    meet_date: "2026-05-16",
+                    actor_uid: "user-a",
+                }] }),
+            });
+            return new Promise(() => { });
+        });
+        render(<PollActionAuditPanel />);
+
+        await act(async () => streamOptions.onerror(new Error("connection interrupted")));
+        expect(screen.getByRole("status")).toHaveTextContent("showing the last available records");
+        expect(screen.getByText("create")).toBeTruthy();
+
+        await act(async () => streamOptions.onmessage({ event: "meet_action_audit", data: JSON.stringify({ entries: [] }) }));
+        expect(screen.getByText("No matching Meet audit records found.")).toBeTruthy();
+        expect(screen.getByRole("status")).toHaveTextContent("Live updates connected.");
+    });
+
+    it("shows fatal authorization errors with a retry action", async () => {
+        streamLastOrdersMock.mockImplementation((_path, options) =>
+            Promise.resolve().then(() => options.onerror(new LastOrdersApiError("forbidden", "Global administrator authority is required."))),
+        );
+        render(<PollActionAuditPanel />);
+
+        expect(await screen.findByRole("alert")).toHaveTextContent("Global administrator authority is required.");
+        expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(streamLastOrdersMock).toHaveBeenCalledTimes(2));
+    });
+
     it("renders audit rows and filters by selected action", async () => {
         render(<PollActionAuditPanel />);
 
-        expect(screen.getByText("Poll Action Audit")).toBeTruthy();
+        expect(screen.getByText("Meet Action Audit")).toBeTruthy();
         expect(screen.getByText("create")).toBeTruthy();
         expect(screen.getByText("addVenue")).toBeTruthy();
         expect(screen.getByText("complete")).toBeTruthy();

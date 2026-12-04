@@ -149,6 +149,24 @@ The stream sends an initial snapshot and subsequent full snapshots as
 return `401`, non-admin callers return `403`, and unavailable authorization or
 configuration returns `503`.
 
+## Meet Action Audit
+
+`GET /api/admin/meet-action-audit/stream` requires a verified Firebase ID token
+and global-administrator authority. It replaces the diagnostics page's direct
+Firestore audit listener; frontend visibility is not the authorization boundary.
+The optional `window` query defaults to `days:7` and accepts `days:1`, `days:7`,
+`days:30`, `days:90`, `entries:10`, `entries:50` or `entries:100`. Time windows
+include the cutoff instant and return at most 50 records. Entry windows return at
+most the selected count. All results are ordered newest first.
+
+The server sends `meet_action_audit` server-sent events containing a complete
+`entries` snapshot. Updates replace the previous snapshot, and reconnecting sends
+the latest snapshot rather than replaying intermediate changes. Records expose
+only the audit ID, timestamp, action, Meet ID/date, actor UID, and optional
+selected Venue/restaurant details. Responses are not cached. Authentication
+failures return `401`, non-admin callers return `403`, invalid windows return
+`400`, and unavailable authorization, storage or streaming returns `503`.
+
 ## Account Attendance Cleanup
 
 `POST /api/account/attendance/cleanup` synchronously removes the verified

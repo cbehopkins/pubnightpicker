@@ -63,6 +63,7 @@ import (
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
 	logendpoint "last_orders/internal/lastorders/endpoints/log"
+	meetauditendpoint "last_orders/internal/lastorders/endpoints/meetaudit"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
 	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
@@ -1339,6 +1340,10 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	(&diagnosticsconfigendpoint.Endpoint{
 		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
 		Store:  diagnosticsConfigStore,
+	}).Register(apiMux, cfg.AuthVerifier)
+	(&meetauditendpoint.Endpoint{
+		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Store:  meetauditendpoint.FirestoreStore{Client: application.firestoreClient},
 	}).Register(apiMux, cfg.AuthVerifier)
 	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}

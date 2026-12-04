@@ -208,6 +208,31 @@ func TestHealthEndpointEndToEnd(t *testing.T) {
 	}
 }
 
+func TestMeetActionAuditStreamRouteRequiresFirebaseAuthentication(t *testing.T) {
+	cfg := testConfig(t, filepath.Join(t.TempDir(), "meet-action-audit.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
+	cfg.HTTPAddr = "127.0.0.1:0"
+	application, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- application.Run(ctx) }()
+	client := &http.Client{Timeout: 5 * time.Second}
+	waitForHealth(t, client, application.HTTPAddr(), done)
+
+	response, err := client.Get("http://" + application.HTTPAddr() + "/api/admin/meet-action-audit/stream?window=days:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET Meet action audit stream status = %d, want %d", response.StatusCode, http.StatusUnauthorized)
+	}
+}
+
 func TestDiagnosticsConfigRouteRequiresFirebaseAuthentication(t *testing.T) {
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "diagnostics-config.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.HTTPAddr = "127.0.0.1:0"

@@ -185,6 +185,51 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/meet-action-audit/stream:
+    get:
+      tags: [Diagnostics]
+      operationId: streamMeetActionAudit
+      summary: Stream Meet action audit snapshots
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The `window` filter defaults to `days:7`. Time windows include records at
+        or after the cutoff and return at most 50 records; entry windows return
+        at most the selected count. Snapshots are ordered newest first. The server
+        sends a complete `meet_action_audit` snapshot initially and after updates.
+        Reconnecting returns the current snapshot; intermediate updates are not
+        replayed. Only the listed audit fields are exposed.
+      parameters:
+        - name: window
+          in: query
+          required: false
+          description: Time range or maximum entry count.
+          schema:
+            type: string
+            enum: [days:1, days:7, days:30, days:90, entries:10, entries:50, entries:100]
+            default: days:7
+      responses:
+        '200':
+          description: Live Meet action audit snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named meet_action_audit events with JSON snapshot data.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization, audit storage or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /chat/{scope_type}/{scope_id}/messages:
     parameters:
       - $ref: '#/components/parameters/ChatScopeType'
