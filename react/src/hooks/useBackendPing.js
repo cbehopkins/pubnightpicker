@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase";
 import { LastOrdersApiError, requestLastOrders } from "../utils/lastOrdersApi";
@@ -30,7 +30,7 @@ export default function useBackendPing(timeoutMs = 10000) {
         };
     }, []);
 
-    const runPing = async () => {
+    const runPing = useCallback(async () => {
         if (pendingRef.current) return;
         const controller = new AbortController();
         const pending = {
@@ -59,7 +59,7 @@ export default function useBackendPing(timeoutMs = 10000) {
             clearTimeout(pending.timer);
             if (pendingRef.current === pending) pendingRef.current = null;
         }
-    };
+    }, [timeoutMs]);
 
     return { ...result, runPing };
 }

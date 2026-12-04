@@ -51,7 +51,7 @@ vi.mock("../../firebase", () => ({
 }));
 
 vi.mock("react-redux", () => ({
-    useSelector: (select) => select({ auth: { uid: null }, group: { groupId: "group-1" } }),
+    useSelector: (select) => select({ auth: { uid: "admin-user" }, group: { groupId: "group-1" } }),
 }));
 
 vi.mock("../ProtectedRoute", () => ({
@@ -60,6 +60,15 @@ vi.mock("../ProtectedRoute", () => ({
 
 vi.mock("../UI/BackendPingPanel", () => ({
     default: () => <section aria-label="Last Orders API">Last Orders API</section>,
+}));
+
+vi.mock("../UI/NotificationPingPanel", () => ({
+    default: ({ title, buttonLabel }) => (
+        <section aria-label={title}>
+            <h2>{title}</h2>
+            <button type="button">{buttonLabel}</button>
+        </section>
+    ),
 }));
 
 vi.mock("../../hooks/useMeets", () => ({
@@ -253,10 +262,13 @@ describe("EmailSuppressionPanel", () => {
     });
 });
 
-it("includes the direct Last Orders API panel on diagnostics", () => {
+it("keeps Last Orders and push diagnostics without the manual notification-tool ping", () => {
     onSnapshotMock.mockImplementation(() => () => { });
     render(<DiagnosticsPage />);
     expect(screen.getByRole("region", { name: "Last Orders API" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Push Diagnostics" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send Push To Me" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ping Notification Tool" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Admin Deletions" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Poll Action Audit" })).not.toBeInTheDocument();
     cleanup();

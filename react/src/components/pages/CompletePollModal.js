@@ -2,14 +2,13 @@
 
 import { useCallback, useEffect } from "react";
 import VenueAssignmentModal from "./VenueAssignmentModal";
-import { NOTIFICATION_PING_TIMEOUT_MS } from "../../constants/notificationPing";
-import { useNotificationPing } from "../../hooks/useNotificationPing";
+import useBackendPing from "../../hooks/useBackendPing";
 
 /** @typedef {{ id: string, name: string }} VenueOption */
 
 /**
  * @param {{
- *  pollId: string,
+ *  timeoutMs?: number,
  *  venueName: string,
  *  venueHasFood: boolean,
  *  availableRestaurants: VenueOption[],
@@ -23,7 +22,7 @@ import { useNotificationPing } from "../../hooks/useNotificationPing";
  * }} props
  */
 function CompletePollModal({
-  pollId,
+  timeoutMs = 10000,
   venueName,
   venueHasFood,
   availableRestaurants,
@@ -35,40 +34,46 @@ function CompletePollModal({
   onConfirm,
   onCancel,
 }) {
-  const { status, runPing } = useNotificationPing(pollId, "complete", NOTIFICATION_PING_TIMEOUT_MS);
+  const { status, runPing } = useBackendPing(timeoutMs);
 
   useEffect(() => {
-    runPing().catch(() => {
-      // The status hook already records error/timeout state for the badge.
-    });
-  }, [runPing]);
+    if (status === "idle") {
+      void runPing();
+    }
+  }, [runPing, status]);
 
   const badgeClassName =
     status === "ok"
       ? "bg-success"
       : status === "checking"
         ? "bg-warning text-dark"
-        : status === "timeout" || status === "error"
-          ? "bg-danger"
-          : "bg-secondary";
+        : status === "idle"
+          ? "bg-secondary"
+          : "bg-danger";
 
   const statusLabel =
     status === "ok"
-      ? "Notification Tool: OK"
+      ? "Last Orders API: Connected"
       : status === "checking"
-        ? "Notification Tool: Checking..."
+        ? "Last Orders API: Checking..."
         : status === "timeout"
-          ? "Notification Tool: Timeout"
+          ? "Last Orders API: Timeout"
           : status === "error"
-            ? "Notification Tool: Error"
-            : "Notification Tool: Not Checked";
+            ? "Last Orders API: Error"
+            : status === "idle"
+              ? "Last Orders API: Not Checked"
+              : "Last Orders API: Error";
 
-  const shouldShowFooterStatus = status === "timeout" || status === "error";
+  const isPingPending = status === "idle" || status === "checking";
+  const isPingSuccessful = status === "ok";
+  const statusRole = isPingPending || isPingSuccessful ? "status" : "alert";
 
   const handleConfirm = useCallback(async () => {
-    if (status !== "ok") {
+    if (isPingPending) return;
+
+    if (!isPingSuccessful) {
       const proceed = window.confirm(
-        "Notification tool has not acknowledged the completion handshake yet. Completing now may skip notification processing. Do you want to continue?"
+        "The Last Orders API connectivity check did not succeed. This check does not report whether Meet notifications were processed. Continue completing this Meet?"
       );
       if (!proceed) {
         return;
@@ -85,7 +90,7 @@ function CompletePollModal({
     }
 
     await onConfirm();
-  }, [chosenRestaurantId, onConfirm, venueHasFood, status]);
+  }, [chosenRestaurantId, isPingPending, isPingSuccessful, onConfirm, venueHasFood]);
 
   const restaurantSectionLabel =
     restaurantSource === "poll"
@@ -95,12 +100,8 @@ function CompletePollModal({
   return (
     <VenueAssignmentModal
       title="Complete Poll"
-      subtitle="Confirm the venue for this event and add any final food plan details."
-      footerStatusNode={
-        shouldShowFooterStatus
-          ? <span className={`badge ${badgeClassName}`}>{statusLabel}</span>
-          : null
-      }
+      subtitle="Confirm the venue and food plan. The Last Orders API check confirms connectivity only; it does not confirm whether Meet notifications were processed."
+      footerStatusNode={<span role={statusRole} className={`badge ${badgeClassName}`}>{statusLabel}</span>}
       mainVenueLabel="Selected venue"
       mainVenueName={venueName}
       onMainVenueChange={() => { }}
@@ -114,6 +115,7 @@ function CompletePollModal({
       restaurantTime={restaurantTime}
       timeHelpText="Defaults to 18:30, but you can adjust it before confirming."
       footerNote="Saving without a restaurant leaves the completed poll without restaurant details."
+      confirmDisabled={isPingPending}
       onRestaurantChange={onRestaurantChange}
       onRestaurantTimeChange={onRestaurantTimeChange}
       onConfirm={handleConfirm}

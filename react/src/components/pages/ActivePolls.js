@@ -64,7 +64,6 @@ function ActivePolls() {
       )}
       {completePollsState.isCompletingPollBusy && (
         <CompletePollModal
-          pollId={completePollsState.completingPollId}
           venueName={completePollsState.venueName}
           venueHasFood={completePollsState.venueHasFood}
           availableRestaurants={completePollsState.availableRestaurants}
