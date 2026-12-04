@@ -1,32 +1,72 @@
-import { doc, onSnapshot, runTransaction, setDoc } from "firebase/firestore";
-import { db } from "../firebase";
+import { requestLastOrders, streamLastOrders } from "../utils/lastOrdersApi";
 
 export const DIAGNOSTICS_CONFIG_COLLECTION = "config";
 export const DIAGNOSTICS_CONFIG_DOCUMENT = "diagnostics";
+const CONFIG_PATH = "/admin/diagnostics-config";
+const CONFIG_STREAM_PATH = `${CONFIG_PATH}/stream`;
+const CONFIG_EVENT = "diagnostics-config";
 export const DEFAULT_NOTIFICATION_SETTINGS = {
     SilenceNotifications: false,
     NotifyPollActorWhenSilenced: false,
     KeepChatNotificationsWhenSilenced: false,
 };
 
-function configRef() {
-    return doc(db, DIAGNOSTICS_CONFIG_COLLECTION, DIAGNOSTICS_CONFIG_DOCUMENT);
+const API_SETTING_FIELDS = {
+    SilenceNotifications: "silence_notifications",
+    NotifyPollActorWhenSilenced: "notify_poll_actor_when_silenced",
+    KeepChatNotificationsWhenSilenced: "keep_chat_notifications_when_silenced",
+};
+
+function decodeConfiguration(message) {
+    let data;
+    try {
+        data = JSON.parse(message.data);
+    } catch {
+        throw new Error("Last Orders returned invalid diagnostics configuration.");
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error("Last Orders returned invalid diagnostics configuration.");
+    }
+
+    const settings = { ...DEFAULT_NOTIFICATION_SETTINGS };
+    for (const [field, apiField] of Object.entries(API_SETTING_FIELDS)) {
+        if (typeof data[apiField] !== "boolean") {
+            throw new Error(`${apiField} must be a boolean.`);
+        }
+        settings[field] = data[apiField];
+    }
+    if (typeof data.admin_delete_paused !== "boolean") {
+        throw new Error("admin_delete_paused must be a boolean.");
+    }
+    return { settings, adminDeletePaused: data.admin_delete_paused };
+}
+
+function watchConfiguration(onValue, onError) {
+    const controller = new AbortController();
+    const reportError = (error) => {
+        if (!controller.signal.aborted) onError(error);
+    };
+    try {
+        void streamLastOrders(CONFIG_STREAM_PATH, {
+            signal: controller.signal,
+            onmessage(message) {
+                if (message.event !== CONFIG_EVENT) return;
+                try {
+                    onValue(decodeConfiguration(message));
+                } catch (error) {
+                    reportError(error);
+                }
+            },
+            onerror: reportError,
+        }).catch(reportError);
+    } catch (error) {
+        reportError(error);
+    }
+    return () => controller.abort();
 }
 
 export function watchNotificationSettings(onValue, onError) {
-    return onSnapshot(configRef(), { includeMetadataChanges: true }, (snapshot) => {
-        if (snapshot.metadata?.hasPendingWrites) return;
-        const data = snapshot.data() ?? {};
-        const settings = { ...DEFAULT_NOTIFICATION_SETTINGS };
-        for (const field of Object.keys(settings)) {
-            if (data[field] !== undefined && typeof data[field] !== "boolean") {
-                onError(new Error(`${field} must be a boolean.`));
-                return;
-            }
-            settings[field] = data[field] ?? false;
-        }
-        onValue(settings);
-    }, onError);
+    return watchConfiguration(({ settings }) => onValue(settings), onError);
 }
 
 export function setSilenceNotifications(value) {
@@ -40,11 +80,10 @@ export function watchSilenceNotifications(onValue, onError) {
 export function setNotificationSetting(field, value) {
     if (!Object.hasOwn(DEFAULT_NOTIFICATION_SETTINGS, field)) throw new TypeError("Unknown notification setting.");
     if (typeof value !== "boolean") throw new TypeError(`${field} must be a boolean.`);
-    return setDoc(configRef(), { [field]: value }, { merge: true });
-}
-
-function adminDeleteConfigRef() {
-    return doc(db, DIAGNOSTICS_CONFIG_COLLECTION, "admin_delete");
+    return requestLastOrders(CONFIG_PATH, {
+        method: "PATCH",
+        body: { [API_SETTING_FIELDS[field]]: value },
+    });
 }
 
 function validateAdminDeletePaused(value) {
@@ -53,42 +92,22 @@ function validateAdminDeletePaused(value) {
 }
 
 export function ensureAdminDeleteConfig() {
-    const ref = adminDeleteConfigRef();
-    return runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(ref);
-        const data = snapshot.data() ?? {};
-        if (!Object.hasOwn(data, "paused")) {
-            transaction.set(ref, { paused: false }, { merge: true });
-        } else {
-            validateAdminDeletePaused(data.paused);
+    return requestLastOrders(CONFIG_PATH, { method: "GET" }).then((configuration) => {
+        if (typeof configuration?.admin_delete_paused !== "boolean") {
+            throw new Error("admin_delete_paused must be a boolean.");
         }
+        return configuration;
     });
 }
 
 export function watchAdminDeletePaused(onValue, onError) {
-    let disposed = false;
-    let unsubscribe = () => { };
-    ensureAdminDeleteConfig().then(() => {
-        if (disposed) return;
-        unsubscribe = onSnapshot(adminDeleteConfigRef(), { includeMetadataChanges: true }, (snapshot) => {
-            if (snapshot.metadata?.hasPendingWrites) return;
-            const value = snapshot.data()?.paused;
-            if (typeof value !== "boolean") {
-                onError(new Error("paused must be a boolean."));
-                return;
-            }
-            onValue(value);
-        }, onError);
-    }, (error) => {
-        if (!disposed) onError(error);
-    });
-    return () => {
-        disposed = true;
-        unsubscribe();
-    };
+    return watchConfiguration(({ adminDeletePaused }) => onValue(adminDeletePaused), onError);
 }
 
 export function setAdminDeletePaused(value) {
     validateAdminDeletePaused(value);
-    return setDoc(adminDeleteConfigRef(), { paused: value }, { merge: true });
+    return requestLastOrders(CONFIG_PATH, {
+        method: "PATCH",
+        body: { admin_delete_paused: value },
+    });
 }

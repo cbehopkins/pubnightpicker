@@ -109,6 +109,82 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/diagnostics-config:
+    get:
+      tags: [Diagnostics]
+      operationId: getDiagnosticsConfiguration
+      summary: Read administrator diagnostics configuration
+      description: Requires a verified Firebase ID token and global-administrator authority. Responses are not cached.
+      responses:
+        '200':
+          description: Current notification and administrator-delete settings.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosticsConfiguration' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or configuration is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    patch:
+      tags: [Diagnostics]
+      operationId: updateDiagnosticsConfiguration
+      summary: Update administrator diagnostics configuration
+      description: Requires a verified Firebase ID token and global-administrator authority. Only supplied fields change; responses are not cached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiagnosticsConfigurationPatch' }
+      responses:
+        '204':
+          description: Configuration updated.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or configuration is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/diagnostics-config/stream:
+    get:
+      tags: [Diagnostics]
+      operationId: streamDiagnosticsConfiguration
+      summary: Stream administrator diagnostics configuration
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The server sends an initial snapshot and subsequent updates as
+        `diagnostics-config` server-sent events. Each event's data is a complete
+        DiagnosticsConfiguration object.
+      responses:
+        '200':
+          description: Live configuration snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named diagnostics-config events with JSON DiagnosticsConfiguration data.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization, configuration or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /chat/{scope_type}/{scope_id}/messages:
     parameters:
       - $ref: '#/components/parameters/ChatScopeType'
@@ -2467,6 +2543,24 @@ components:
               code: internal_error
               message: An unexpected error occurred.
   schemas:
+    DiagnosticsConfiguration:
+      type: object
+      additionalProperties: false
+      required: [silence_notifications, notify_poll_actor_when_silenced, keep_chat_notifications_when_silenced, admin_delete_paused]
+      properties:
+        silence_notifications: { type: boolean }
+        notify_poll_actor_when_silenced: { type: boolean }
+        keep_chat_notifications_when_silenced: { type: boolean }
+        admin_delete_paused: { type: boolean }
+    DiagnosticsConfigurationPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        silence_notifications: { type: boolean }
+        notify_poll_actor_when_silenced: { type: boolean }
+        keep_chat_notifications_when_silenced: { type: boolean }
+        admin_delete_paused: { type: boolean }
     PushDiagnosticResult:
       type: object
       additionalProperties: false

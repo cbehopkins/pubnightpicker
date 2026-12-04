@@ -58,6 +58,7 @@ import (
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
 	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
+	diagnosticsconfigendpoint "last_orders/internal/lastorders/endpoints/diagnosticsconfig"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
@@ -1327,6 +1328,17 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	(&pushdiagnosticendpoint.Endpoint{
 		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
 		Sender: diagnostic,
+	}).Register(apiMux, cfg.AuthVerifier)
+	var diagnosticsConfigStore diagnosticsconfigendpoint.Store
+	if application.firestoreClient != nil {
+		diagnosticsConfigStore, err = diagnosticsconfig.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init diagnostics configuration store: %w", err)
+		}
+	}
+	(&diagnosticsconfigendpoint.Endpoint{
+		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Store:  diagnosticsConfigStore,
 	}).Register(apiMux, cfg.AuthVerifier)
 	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}

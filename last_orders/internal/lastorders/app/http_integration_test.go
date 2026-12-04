@@ -208,6 +208,31 @@ func TestHealthEndpointEndToEnd(t *testing.T) {
 	}
 }
 
+func TestDiagnosticsConfigRouteRequiresFirebaseAuthentication(t *testing.T) {
+	cfg := testConfig(t, filepath.Join(t.TempDir(), "diagnostics-config.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
+	cfg.HTTPAddr = "127.0.0.1:0"
+	application, err := app.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- application.Run(ctx) }()
+	client := &http.Client{Timeout: 5 * time.Second}
+	waitForHealth(t, client, application.HTTPAddr(), done)
+
+	response, err := client.Get("http://" + application.HTTPAddr() + "/api/admin/diagnostics-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET diagnostics config status = %d, want %d", response.StatusCode, http.StatusUnauthorized)
+	}
+}
+
 func (testAuthVerifier) Verify(ctx context.Context, token string) (firebaseauth.Principal, error) {
 	if token != "valid-token" {
 		return firebaseauth.Principal{}, firebaseauth.ErrUnauthenticated

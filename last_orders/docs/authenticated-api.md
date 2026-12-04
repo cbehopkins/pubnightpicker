@@ -129,6 +129,26 @@ and times out after 60 seconds. A timeout or 503 may leave delivery uncertain;
 retrying can send another test notification. The response never claims that a
 notification was displayed.
 
+## Diagnostics Configuration
+
+`GET` and `PATCH /api/admin/diagnostics-config`, plus
+`GET /api/admin/diagnostics-config/stream`, require a verified Firebase ID token
+and global-administrator authority. The backend checks that authority for every
+request; hiding the controls in the diagnostics page is not an authorization
+boundary. Responses use `Cache-Control: no-store`.
+
+GET returns the full configuration with boolean fields
+`silence_notifications`, `notify_poll_actor_when_silenced`,
+`keep_chat_notifications_when_silenced` and `admin_delete_paused`. PATCH accepts
+one or more of those fields in an `application/json` object, changes only the
+supplied fields and returns `204 No Content`. Unknown fields, invalid JSON,
+non-boolean values, an empty object or a non-JSON content type return `400`.
+
+The stream sends an initial snapshot and subsequent full snapshots as
+`diagnostics-config` server-sent events with JSON data. Authentication failures
+return `401`, non-admin callers return `403`, and unavailable authorization or
+configuration returns `503`.
+
 ## Account Attendance Cleanup
 
 `POST /api/account/attendance/cleanup` synchronously removes the verified
