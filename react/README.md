@@ -122,6 +122,13 @@ UID verified by the backend, authentication refusal, timeout or connection error
 It does not use Firestore as the request/response transport or contact the Python
 backend.
 
+**Push Diagnostics** also uses the authenticated Last Orders API and is
+authorised by the backend for global administrators. The server targets only the
+verified caller's eligible endpoints. Results distinguish push-service
+acceptance, notification-setting suppression and no eligible endpoints; service
+acceptance does not confirm that a browser displayed a notification. The control
+retains its five-second countdown and supports retry after an error or timeout.
+
 The Meet completion modal runs the same authenticated API connectivity check when
 it opens. If the check times out or fails, completion requires the user's choice
 to continue or cancel. This check does not establish whether Meet notifications

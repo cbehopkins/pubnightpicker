@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"cellar/pkg/cellar"
@@ -31,12 +33,13 @@ const (
 
 	DefaultBaseURL = "https://ampubnight.org"
 
-	waitDelay     = 5 * time.Second
-	minRetryDelay = 30 * time.Second
-	maxRetryDelay = time.Hour
-	minTTL        = time.Hour
-	maxTTL        = 5 * 24 * time.Hour
-	topicMaxLen   = 32
+	waitDelay            = 5 * time.Second
+	minRetryDelay        = 30 * time.Second
+	maxRetryDelay        = time.Hour
+	diagnosticRetryLimit = 2
+	minTTL               = time.Hour
+	maxTTL               = 5 * 24 * time.Hour
+	topicMaxLen          = 32
 )
 
 // Delivery states for one notification to one endpoint.
@@ -45,6 +48,14 @@ const (
 	StateAccepted = "Accepted"
 	StateRejected = "Rejected"
 	StateExpired  = "Expired"
+)
+
+type DiagnosticOutcome string
+
+const (
+	DiagnosticAccepted    DiagnosticOutcome = "accepted"
+	DiagnosticSuppressed  DiagnosticOutcome = "suppressed"
+	DiagnosticNoEndpoints DiagnosticOutcome = "no_endpoints"
 )
 
 // ClientKind selects how push messages leave the process.
@@ -94,6 +105,7 @@ type Plugin struct {
 	tokens               ratelimit.TokenSource
 	notificationSettings func() (diagnosticsconfig.Settings, bool)
 	now                  func() time.Time
+	diagnosticRetryDelay time.Duration
 }
 
 func New(db *sql.DB, invalidator EndpointInvalidator, opts Options) (*Plugin, error) {
@@ -148,7 +160,7 @@ func New(db *sql.DB, invalidator EndpointInvalidator, opts Options) (*Plugin, er
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
-	return &Plugin{db: db, sender: sender, invalidator: invalidator, baseURL: baseURL, logger: logger, tokens: opts.Tokens, notificationSettings: opts.NotificationSettings, now: now}, nil
+	return &Plugin{db: db, sender: sender, invalidator: invalidator, baseURL: baseURL, logger: logger, tokens: opts.Tokens, notificationSettings: opts.NotificationSettings, now: now, diagnosticRetryDelay: minRetryDelay}, nil
 }
 
 // BaseURL is the web application origin used for notification click targets.
@@ -163,6 +175,114 @@ func (p *Plugin) Accepted(ctx context.Context, notificationID string) (int, erro
 		SELECT COUNT(*) FROM push_deliveries WHERE notification_id = ? AND state = ?
 	`, notificationID, StateAccepted).Scan(&accepted)
 	return accepted, err
+}
+
+// SendDiagnostic sends only to the caller's eligible endpoints and reports the
+// push service's response, not whether a browser displayed the notification.
+func (p *Plugin) SendDiagnostic(ctx context.Context, userID, requestID string, endpoints []notificationprofile.Endpoint) (DiagnosticOutcome, error) {
+	if userID == "" || requestID == "" {
+		return "", errors.New("push diagnostic identity is required")
+	}
+	if len(endpoints) == 0 {
+		return DiagnosticNoEndpoints, nil
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.UserID != userID {
+			return "", errors.New("push diagnostic endpoint owner does not match caller")
+		}
+	}
+	if p.notificationSettings != nil {
+		settings, known := p.notificationSettings()
+		if !known {
+			return "", errors.New("push suppression settings are unavailable")
+		}
+		if !settings.AllowsLive("", "", userID) {
+			return DiagnosticSuppressed, nil
+		}
+	}
+
+	now := p.now()
+	message, err := json.Marshal(struct {
+		EventType string `json:"eventType"`
+		Title     string `json:"title"`
+		Body      string `json:"body"`
+		URL       string `json:"url"`
+		Tag       string `json:"tag"`
+		SentAt    string `json:"sentAt"`
+	}{
+		EventType: "diagnostic_push_test",
+		Title:     "Push diagnostics",
+		Body:      "This is a test push notification from admin diagnostics.",
+		URL:       p.baseURL + "/diagnostics",
+		Tag:       "push-diagnostic:" + userID,
+		SentAt:    now.UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		return "", errors.New("encode push diagnostic notification")
+	}
+
+	var accepted atomic.Int32
+	var wait sync.WaitGroup
+	errs := make(chan error, len(endpoints))
+	for _, endpoint := range endpoints {
+		wait.Add(1)
+		go func(endpoint notificationprofile.Endpoint) {
+			defer wait.Done()
+			if err := p.sendDiagnosticEndpoint(ctx, endpoint, message, Topic("diag-"+requestID)); err != nil {
+				errs <- err
+				return
+			}
+			accepted.Add(1)
+		}(endpoint)
+	}
+	wait.Wait()
+	close(errs)
+	if accepted.Load() > 0 {
+		return DiagnosticAccepted, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(errs) > 0 {
+		return "", errors.New("push service did not accept the diagnostic notification")
+	}
+	return "", errors.New("push diagnostic had no successful delivery")
+}
+
+func (p *Plugin) sendDiagnosticEndpoint(ctx context.Context, endpoint notificationprofile.Endpoint, message []byte, topic string) error {
+	for attempt := 0; attempt < diagnosticRetryLimit; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if wait := p.tokens.Acquire(); wait != 0 {
+			return errors.New("push diagnostic rate limit is unavailable")
+		}
+		status, err := p.sender.Send(ctx, Subscription{Endpoint: endpoint.URL, P256DH: endpoint.P256DH, Auth: endpoint.Auth}, message, minTTL, topic)
+		if err == nil && status >= http.StatusOK && status < http.StatusMultipleChoices {
+			return nil
+		}
+		if err == nil && permanentFailure(status) {
+			if invalidateErr := p.invalidator.InvalidateEndpoint(ctx, endpoint.UserID, endpoint.EndpointID); invalidateErr != nil {
+				return errors.New("push diagnostic endpoint could not be deactivated")
+			}
+			return errors.New("push diagnostic endpoint was rejected")
+		}
+		if attempt+1 == diagnosticRetryLimit {
+			return errors.New("push service did not accept the diagnostic notification")
+		}
+		delay := p.diagnosticRetryDelay
+		if delay <= 0 {
+			delay = minRetryDelay
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return errors.New("push service did not accept the diagnostic notification")
 }
 
 func (p *Plugin) Register(runtime *cellar.Cellar) error {

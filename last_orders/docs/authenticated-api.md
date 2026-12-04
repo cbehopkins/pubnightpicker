@@ -33,6 +33,10 @@ ownership using the verified UID, never a caller-supplied UID or email address.
 Durable operations must copy the trusted identity into their typed payload;
 request contexts do not survive a Cellar hand-off.
 
+The push diagnostic requires global-administrator authority on the backend and
+always targets the verified caller's own eligible endpoints. It never accepts a
+target UID. The UI restriction is supplementary, not the authorization boundary.
+
 Standard `VerifyIDToken` is used, without immediate revocation or disabled-user
 checks. Previously issued valid tokens can remain accepted until expiry.
 Immediate checks would require a Firebase Auth lookup. Public signing certificates
@@ -100,6 +104,30 @@ Ownership is recorded from trusted UIDs when new test, poll-open and personal
 poll-completion sends are created. Mailing-list sends and historical records
 without ownership are excluded. Changing an address does not change ownership
 of previous sends; setting somebody else's address cannot reveal their history.
+
+## Push Diagnostic
+
+`POST /api/diagnostics/push` uses the authenticated Firebase ID token and a
+strict JSON body containing only a canonical lowercase `request_id` UUID. The
+UUID correlates this request; it is not an idempotency key. The server verifies
+global-administrator authority and derives the target UID from the verified
+principal. No target UID or endpoint subscription data is accepted from or
+returned to the caller.
+
+HTTP `200` with `Cache-Control: no-store` reports one of these outcomes:
+
+| `status` | Meaning |
+| --- | --- |
+| `accepted` | At least one push service accepted an endpoint request. This does not confirm browser display. |
+| `suppressed` | Notification settings deliberately prevented the push request. |
+| `no_endpoints` | The caller has no eligible push endpoints. |
+
+Authentication failures return 401, non-admin callers return 403, malformed
+requests return 400, and unavailable authorization or delivery returns 503.
+The diagnostics UI waits five seconds before sending, displays pending state,
+and times out after 60 seconds. A timeout or 503 may leave delivery uncertain;
+retrying can send another test notification. The response never claims that a
+notification was displayed.
 
 ## Account Attendance Cleanup
 

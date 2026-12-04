@@ -70,8 +70,7 @@ last known value and retry. Suppressed email and push notifications, including
 test notifications, are handled without live delivery or later replay. Email
 sandbox failures are logged and ignored. Push delivery skips the service call,
 quota consumption and endpoint invalidation, and commits its existing accepted
-state atomically with cell completion. Test acknowledgements confirm handling,
-not delivery; eligibility rules remain unchanged.
+state atomically with cell completion. Eligibility rules remain unchanged.
 
 The switch persists until manually cleared. The Python backend is unaffected.
 Already-selected live sends cannot be cancelled, and a GUI write
@@ -230,21 +229,20 @@ before using the control. The incorrect `system_config/admin_delete` rule has
 been removed; this control uses only `config/admin_delete`.
 
 ### notification_req and notification_ack collections
-These collections currently support the administrator's self-targeted push
-diagnostic. They are not used by React for a notification-tool health check or
-to determine whether Meet notifications were processed. Meet notification
-processing remains a backend workflow independent of this diagnostic mirror.
+These collections remain part of the legacy notification workflow. React no
+longer reads or writes them for push diagnostics; the current diagnostics UI
+uses the authenticated Last Orders API. Existing Firestore rules and legacy
+notification workflows are unchanged.
 
-Document id:
-- `push_test` for the administrator push diagnostic
+Document id: application-defined notification correlation key.
 
 Shape:
 - arbitrary event key to request value in notification_req
 - matching event key to mirrored request value in notification_ack
 
-Examples:
-- notification_req/push_test.{uid}: 1743600000000
-- notification_ack/push_test.{uid}: 1743600000000
+The request/ack values are notification-tool correlation mirrors. They are not
+used by the React push diagnostic and do not indicate that a browser displayed
+a notification.
 
 ### chat_push_actions collection
 Document id: message id (same id as the corresponding `messages` doc).
@@ -376,7 +374,7 @@ At a high level:
 - polls: public read, controlled update/create/delete permissions
 - votes and attendance: authenticated read/update, controlled create/delete
 - roles and users: restricted by auth and role checks
-- notification_req and notification_ack: admin read/write from web app; notification tool uses Admin SDK
+- notification_req and notification_ack: legacy notification workflow; rules retain admin access and the notification tool uses Admin SDK
 
 ## Legacy Collection Names
 

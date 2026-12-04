@@ -10,10 +10,7 @@ import {
     where,
 } from "firebase/firestore";
 import ProtectedRoute from "../ProtectedRoute";
-import {
-    NOTIFICATION_PUSH_TEST_DOC,
-} from "../../dbtools/notificationPings";
-import NotificationPingPanel from "../UI/NotificationPingPanel";
+import PushDiagnosticPanel from "../UI/PushDiagnosticPanel";
 import BackendPingPanel from "../UI/BackendPingPanel";
 import BackendVersionPanel from "../UI/BackendVersionPanel";
 import {
@@ -511,7 +508,6 @@ export function EmailSuppressionPanel() {
             {silenced && settings.NotifyPollActorWhenSilenced && <p className="small mb-2">Live opening notifications to the poll creator and initial completion notifications to the completer, respecting personal preferences.</p>}
             {silenced && settings.KeepChatNotificationsWhenSilenced && <p className="small mb-2">Chat pushes remain live for their usual recipients.</p>}
             <p className="small text-body-secondary mb-2">Legacy backend notifications remain active.</p>
-            {silenced && <p className="small text-body-secondary mb-2">Test notification acknowledgements confirm handling, not live delivery.</p>}
             {(readError || writeError) && <p role="alert" className="small text-danger mb-0">{readError || writeError}</p>}
         </section>
     );
@@ -597,19 +593,7 @@ function DiagnosticsPage() {
             <BackendPingPanel />
 
             {uid && (
-                <NotificationPingPanel
-                    title="Push Diagnostics"
-                    description="Send a test push notification to your own account."
-                    buttonLabel="Send Push To Me"
-                    checkingLabel="Sending..."
-                    documentId={NOTIFICATION_PUSH_TEST_DOC}
-                    eventKey={uid}
-                    timeoutMs={60000}
-                    statusPrefix="Push Diagnostics"
-                    showStatusBadge={false}
-                    showClearButton={false}
-                    preSendDelaySeconds={5}
-                />
+                <PushDiagnosticPanel timeoutMs={60000} preSendDelaySeconds={5} />
             )}
 
             <AutopopulateCandidateListsPanel />

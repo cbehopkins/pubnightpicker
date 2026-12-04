@@ -36,10 +36,79 @@ tags:
   - name: Attendance
   - name: Chat
     description: Chat API operations implemented by Last Orders.
+  - name: Diagnostics
+    description: Authenticated operational diagnostics.
   - name: Account
 security:
   - bearerAuth: []
 paths:
+  /diagnostics/push:
+    post:
+      tags: [Diagnostics]
+      operationId: sendPushDiagnostic
+      summary: Send a push diagnostic to the authenticated administrator
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The target is always derived from the verified caller; no target UID is
+        accepted. The diagnostic uses only that user's eligible push endpoints.
+
+        `request_id` is a canonical lowercase UUID for correlation, not an
+        idempotency key. A timeout or service failure can leave the outcome
+        uncertain, so retrying may send another test push. `accepted` means a
+        push service accepted at least one endpoint request. It does not confirm
+        that any browser displayed a notification. Suppression and absence of
+        eligible endpoints are reported as distinct successful outcomes.
+        Responses use `Cache-Control: no-store`; subscription credentials are
+        never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id]
+              properties:
+                request_id:
+                  type: string
+                  format: uuid
+                  description: Canonical lowercase correlation UUID; not an idempotency key.
+      responses:
+        '200':
+          description: The push service outcome for the caller's eligible endpoints.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushDiagnosticResult'
+              examples:
+                accepted:
+                  value: { status: accepted }
+                suppressed:
+                  value: { status: suppressed }
+                noEligibleEndpoints:
+                  value: { status: no_endpoints }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Request body exceeds 1 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: Request Content-Type must be application/json.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Administrator authorization or push delivery service is unavailable or has no confirmed outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /chat/{scope_type}/{scope_id}/messages:
     parameters:
       - $ref: '#/components/parameters/ChatScopeType'
@@ -2398,6 +2467,18 @@ components:
               code: internal_error
               message: An unexpected error occurred.
   schemas:
+    PushDiagnosticResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted, suppressed, no_endpoints]
+          description: |
+            `accepted` means at least one push service accepted the request,
+            not that a browser displayed it. `suppressed` means policy prevented
+            delivery. `no_endpoints` means the caller has no eligible endpoints.
     ChatMessage:
       type: object
       additionalProperties: false

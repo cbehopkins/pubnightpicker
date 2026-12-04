@@ -62,11 +62,11 @@ vi.mock("../UI/BackendPingPanel", () => ({
     default: () => <section aria-label="Last Orders API">Last Orders API</section>,
 }));
 
-vi.mock("../UI/NotificationPingPanel", () => ({
-    default: ({ title, buttonLabel }) => (
-        <section aria-label={title}>
-            <h2>{title}</h2>
-            <button type="button">{buttonLabel}</button>
+vi.mock("../UI/PushDiagnosticPanel", () => ({
+    default: () => (
+        <section aria-label="Push Diagnostics">
+            <h2>Push Diagnostics</h2>
+            <button type="button">Send Push To Me</button>
         </section>
     ),
 }));
@@ -201,7 +201,6 @@ describe("EmailSuppressionPanel", () => {
         expect(mainCheckbox()).toBeChecked();
         expect(screen.getByRole("status")).toHaveTextContent("Test notifications remain silenced");
         expect(screen.getByRole("checkbox", { name: "Silence notifications" })).toBeChecked();
-        expect(screen.getByText("Test notification acknowledgements confirm handling, not live delivery.")).toBeTruthy();
         fireEvent.click(mainCheckbox());
         await waitFor(() => expect(setSilenceMock).toHaveBeenLastCalledWith("SilenceNotifications", false));
     });
