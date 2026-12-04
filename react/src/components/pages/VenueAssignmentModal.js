@@ -34,6 +34,7 @@ import Button from "../UI/Button";
  * @property {string=} timeHelpText
  * @property {string=} confirmText
  * @property {string=} cancelText
+ * @property {boolean=} confirmDisabled
  * @property {string=} footerNote
  * @property {() => void | Promise<void>} onConfirm
  * @property {() => void | Promise<void>} onCancel
@@ -66,12 +67,14 @@ function VenueAssignmentModal({
   timeHelpText,
   confirmText = "Confirm",
   cancelText = "Cancel",
+  confirmDisabled: externallyDisabled = false,
   footerNote,
   onConfirm,
   onCancel,
 }) {
   const confirmDisabled = Boolean(
-    (mainVenueOptions && !selectedMainVenueId)
+    externallyDisabled
+    || (mainVenueOptions && !selectedMainVenueId)
     || (showRestaurantSection && chosenRestaurantId && !restaurantTime)
   );
 

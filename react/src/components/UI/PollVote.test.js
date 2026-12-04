@@ -104,10 +104,6 @@ vi.mock("./AutopopulateButton", () => ({
     default: () => <div data-testid="autopopulate-button" />,
 }));
 
-vi.mock("./NotificationPingStatus", () => ({
-    default: () => <div data-testid="notification-ping-status" />,
-}));
-
 vi.mock("../pages/MeetChatModal", () => ({
     default: () => <div data-testid="event-chat-modal" />,
 }));

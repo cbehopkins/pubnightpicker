@@ -122,6 +122,11 @@ UID verified by the backend, authentication refusal, timeout or connection error
 It does not use Firestore as the request/response transport or contact the Python
 backend.
 
+The Meet completion modal runs the same authenticated API connectivity check when
+it opens. If the check times out or fails, completion requires the user's choice
+to continue or cancel. This check does not establish whether Meet notifications
+were processed; backend Meet notification processing remains independent.
+
 Build version diagnostics separately display the frontend build and the running
 backend identity from the public `GET /api/version` endpoint. The former expected
 identity comparison with Firestore `config/deployment` is retired; this display

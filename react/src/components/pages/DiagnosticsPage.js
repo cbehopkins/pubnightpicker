@@ -11,7 +11,6 @@ import {
 } from "firebase/firestore";
 import ProtectedRoute from "../ProtectedRoute";
 import {
-    NOTIFICATION_DIAGNOSTICS_DOC,
     NOTIFICATION_PUSH_TEST_DOC,
 } from "../../dbtools/notificationPings";
 import NotificationPingPanel from "../UI/NotificationPingPanel";
@@ -596,19 +595,6 @@ function DiagnosticsPage() {
 
             <BackendVersionPanel />
             <BackendPingPanel />
-
-            <NotificationPingPanel
-                title="Admin Diagnostics"
-                description="Run a manual ping to confirm the notification tool is responding."
-                buttonLabel="Ping Notification Tool"
-                checkingLabel="Checking..."
-                documentId={NOTIFICATION_DIAGNOSTICS_DOC}
-                eventKey="manual"
-                timeoutMs={60000}
-                statusPrefix="Notification Tool"
-                showStatusBadge
-                showClearButton
-            />
 
             {uid && (
                 <NotificationPingPanel

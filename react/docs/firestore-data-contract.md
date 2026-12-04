@@ -230,22 +230,21 @@ before using the control. The incorrect `system_config/admin_delete` rule has
 been removed; this control uses only `config/admin_delete`.
 
 ### notification_req and notification_ack collections
-These collections provide generic request/ack messaging between the web app and
-the notification tool.
+These collections currently support the administrator's self-targeted push
+diagnostic. They are not used by React for a notification-tool health check or
+to determine whether Meet notifications were processed. Meet notification
+processing remains a backend workflow independent of this diagnostic mirror.
 
 Document id:
-- poll id for poll-scoped checks
-- diagnostics for manual admin checks
+- `push_test` for the administrator push diagnostic
 
 Shape:
 - arbitrary event key to request value in notification_req
 - matching event key to mirrored request value in notification_ack
 
 Examples:
-- notification_req/diagnostics.manual: 1743600000000
-- notification_ack/diagnostics.manual: 1743600000000
-- notification_req/{pollId}.open: 1743600001234
-- notification_ack/{pollId}.open: 1743600001234
+- notification_req/push_test.{uid}: 1743600000000
+- notification_ack/push_test.{uid}: 1743600000000
 
 ### chat_push_actions collection
 Document id: message id (same id as the corresponding `messages` doc).
