@@ -120,6 +120,19 @@ can follow partial changes; retries are idempotent and do not claim an incomplet
 scan succeeded. The operation is compatible with administrator account deletion,
 which applies the same anonymised message fields.
 
+## Private Profile Preferences
+
+`GET` and `PATCH /api/users/{uid}/private-profile` require a Firebase ID token
+and allow the profile owner or a verified global administrator. Group-scoped
+administrator authority does not grant access to another user's private data.
+The private profile contains `notificationEmail`, `notificationEmailEnabled`
+and `openPollEmailEnabled`; the notification address is a string and both
+preference flags are booleans. PATCH is partial, rejects unsupported fields or
+invalid value types with `400`, and returns `404` when the private profile is
+missing. The React email-preferences form and signed-in unsubscribe flow use
+these endpoints. `defaultArrivalTime` remains available on the same profile for
+ETA defaults.
+
 ## Venue and Any-Venue Attendance Responses
 
 Authenticated attendance snapshots and live updates use Last Orders:

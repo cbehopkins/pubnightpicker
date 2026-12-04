@@ -245,6 +245,89 @@ func TestPrivateProfileOwnerPartialPatch(t *testing.T) {
 	}
 }
 
+func TestPrivateProfileEmailPreferencePatchAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name, caller, target string
+		wantStatus           int
+	}{
+		{"owner can unsubscribe self", "owner", "owner", http.StatusOK},
+		{"global admin can edit another user's preference", "global", "target", http.StatusOK},
+		{"another user cannot edit preference", "other", "target", http.StatusForbidden},
+		{"signed-out caller cannot edit preference", "", "target", http.StatusUnauthorized},
+		{"missing private profile is reported", "missing", "missing", http.StatusNotFound},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{
+				public:       map[string]map[string]any{},
+				private:      map[string]map[string]any{"owner": {}, "target": {}},
+				globalAdmins: map[string]bool{"global": true},
+			}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+
+			request := httptest.NewRequest(http.MethodPatch,
+				"/api/users/"+test.target+"/private-profile",
+				strings.NewReader(`{"notificationEmailEnabled":false}`),
+			)
+			if test.caller != "" {
+				request.Header.Set("Authorization", "Bearer "+test.caller)
+			}
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, test.wantStatus)
+			}
+
+			patch := repository.privatePatches[test.target]
+			if test.wantStatus == http.StatusOK {
+				if len(patch) != 1 || patch["notificationEmailEnabled"] != false {
+					t.Fatalf("patch=%v, want notificationEmailEnabled=false only", patch)
+				}
+				return
+			}
+			if patch != nil {
+				t.Fatalf("unauthorized or missing profile was patched: %v", patch)
+			}
+		})
+	}
+}
+
+func TestPrivateProfileEmailPreferencePatchValidation(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+	}{
+		{"notification address must be a string", `{"notificationEmail":false}`},
+		{"personal email setting must be a boolean", `{"notificationEmailEnabled":"false"}`},
+		{"poll-open email setting must be a boolean", `{"openPollEmailEnabled":0}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{
+				public:       map[string]map[string]any{},
+				private:      map[string]map[string]any{"owner": {}},
+				globalAdmins: map[string]bool{},
+			}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+
+			request := httptest.NewRequest(http.MethodPatch,
+				"/api/users/owner/private-profile",
+				strings.NewReader(test.body),
+			)
+			request.Header.Set("Authorization", "Bearer owner")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, http.StatusBadRequest)
+			}
+			if repository.privatePatches["owner"] != nil {
+				t.Fatalf("invalid preference was patched: %v", repository.privatePatches["owner"])
+			}
+		})
+	}
+}
+
 func contains(value, substring string) bool {
 	for i := 0; i+len(substring) <= len(value); i++ {
 		if value[i:i+len(substring)] == substring {

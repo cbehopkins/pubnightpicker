@@ -347,6 +347,11 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+                properties:
+                  notificationEmail: { type: string }
+                  notificationEmailEnabled: { type: boolean }
+                  openPollEmailEnabled: { type: boolean }
+                  defaultArrivalTime: { type: string, nullable: true }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -363,9 +368,9 @@ paths:
             schema:
               type: object
               properties:
-                notificationEmail: { type: string }
-                notificationEmailEnabled: { type: boolean }
-                openPollEmailEnabled: { type: boolean }
+                notificationEmail: { type: string, description: Address used for personal notification emails. }
+                notificationEmailEnabled: { type: boolean, description: Whether personal completion emails are enabled. }
+                openPollEmailEnabled: { type: boolean, description: Whether poll-open emails are enabled. }
                 webPushEnabled: { type: boolean }
                 defaultArrivalTime: { type: string, nullable: true }
                 pushPreferences:
