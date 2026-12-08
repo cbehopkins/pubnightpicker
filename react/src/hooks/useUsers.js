@@ -1,74 +1,67 @@
-import { useEffect, useCallback } from "react";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db } from "../firebase";
+import { useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
-import { userAdded, clearUser } from "../store/usersSlice";
+import { userAdded, clearUser, clearStore } from "../store/usersSlice";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { auth } from "../firebase";
+import { streamLastOrders } from "../utils/lastOrdersApi";
 
 /** @typedef {import("../store").RootState} RootState */
-
-function userSubscription(add_callback, mod_callback, rm_callback) {
-  return onSnapshot(collection(db, "user-public"), (snapshot) => {
-    snapshot.docChanges().forEach((change) => {
-      if (change.type === "added") {
-        add_callback(change.doc.id, change.doc.data());
-      }
-      if (change.type === "modified") {
-        mod_callback(change.doc.id, change.doc.data());
-      }
-      if (change.type === "removed") {
-        rm_callback(change.doc.id, change.doc.data());
-      }
-    });
-  });
-}
 
 export function useUsersSource() {
   const [user, loading] = useAuthState(auth);
   const dispatch = useDispatch();
-  const addCallback = useCallback(
-    (id, doc) => {
-      dispatch(
-        userAdded({
-          uid: id,
-          name: doc.name,
-          photoUrl: doc.customPhotoUrl || doc.photoUrl,
-          votesVisible: doc?.votesVisible !== false,
-        })
-      );
-    },
-    [dispatch]
-  );
-
-  const modCallback = useCallback(
-    (id, doc) => {
-      dispatch(
-        userAdded({
-          uid: id,
-          name: doc.name,
-          photoUrl: doc.customPhotoUrl || doc.photoUrl,
-          votesVisible: doc?.votesVisible !== false,
-        })
-      );
-    },
-    [dispatch]
-  );
-
-  const rmCallback = useCallback(
-    (id) => {
-      dispatch(clearUser({ uid: id }));
-    },
-    [dispatch]
-  );
 
   useEffect(() => {
-    if (loading || !user) {
+    if (loading) {
       return;
     }
-    const unsubscribe = userSubscription(addCallback, modCallback, rmCallback);
-    return unsubscribe;
-  }, [user, loading, addCallback, modCallback, rmCallback]);
+    dispatch(clearStore());
+    if (!user) return;
+
+    const controller = new AbortController();
+    let fatal = false;
+    void streamLastOrders("/api/users/public-profiles/stream", {
+      signal: controller.signal,
+      async onopen(response) {
+        if (response.status === 401 || response.status === 403) fatal = true;
+        if (!response.ok || !response.headers.get("content-type")?.includes("text/event-stream")) {
+          throw new Error(`Public profile stream refused with status ${response.status}`);
+        }
+      },
+      onmessage(message) {
+        const payload = JSON.parse(message.data);
+        if (message.event === "snapshot") {
+          dispatch(clearStore());
+          for (const profile of payload.users ?? []) dispatchProfile(dispatch, profile);
+        } else if (message.event === "upsert") {
+          dispatchProfile(dispatch, payload);
+        } else if (message.event === "remove" && typeof payload.uid === "string") {
+          dispatch(clearUser({ uid: payload.uid }));
+        }
+      },
+      onclose() {
+        throw new Error("Public profile stream closed; reconnecting for a fresh snapshot.");
+      },
+      onerror(error) {
+        if (fatal) throw error;
+      },
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        console.error("Public profile directory is unavailable:", error);
+      }
+    });
+    return () => controller.abort();
+  }, [user, loading, dispatch]);
+}
+
+function dispatchProfile(dispatch, profile) {
+  if (typeof profile?.uid !== "string") return;
+  dispatch(userAdded({
+    uid: profile.uid,
+    name: profile.name,
+    photoUrl: profile.customPhotoUrl || profile.photoUrl,
+    votesVisible: profile.votesVisible !== false,
+  }));
 }
 
 function useUsers() {

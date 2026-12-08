@@ -65,6 +65,9 @@ func (endpoint *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "stream_unsupported", "The server cannot stream permissions.")
 		return
 	}
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return
+	}
 
 	updates := make(chan Permissions, 1)
 	watchErrors := make(chan error, 1)

@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
@@ -91,6 +93,57 @@ func TestPermissionStreamReturnsUnavailableBeforeAnySnapshot(t *testing.T) {
 	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("Content-Type = %q, want JSON error response", contentType)
 	}
+}
+
+func TestPermissionStreamSurvivesServerWriteTimeout(t *testing.T) {
+	updateReady := make(chan struct{})
+	store := &testStore{watch: func(ctx context.Context, _ string, update func(Permissions) error) error {
+		if err := update(Permissions{Permissions: map[string]bool{"canChat": true}}); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-updateReady:
+		}
+		if err := update(Permissions{Permissions: map[string]bool{"canChat": false}}); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	mux := http.NewServeMux()
+	(&Endpoint{Store: store}).Register(mux, testVerifier{})
+	server := httptest.NewUnstartedServer(mux)
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+streamPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer verified-token")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	scanner := bufio.NewScanner(response.Body)
+	for scanner.Scan() && scanner.Text() != "" {
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("initial permission snapshot: %v", err)
+	}
+	timer := time.AfterFunc(200*time.Millisecond, func() { close(updateReady) })
+	defer timer.Stop()
+	for scanner.Scan() {
+		if strings.Contains(scanner.Text(), `"canChat":false`) {
+			return
+		}
+	}
+	t.Fatalf("permission stream disconnected before updated snapshot: %v", scanner.Err())
 }
 
 func TestPermissionStreamSendsCompleteSnapshotsAfterRoleChanges(t *testing.T) {

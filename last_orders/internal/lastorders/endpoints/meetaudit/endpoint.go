@@ -16,16 +16,16 @@ const endpointPath = "/api/admin/meet-action-audit/stream"
 const eventName = "meet_action_audit"
 
 type Entry struct {
-	ID               string    `json:"id"`
-	At               time.Time `json:"at"`
-	ActionType       string    `json:"action_type"`
-	MeetID           string    `json:"meet_id"`
-	ActorUID         string    `json:"actor_uid"`
-	MeetDate         string    `json:"meet_date"`
-	SelectedVenueID  string    `json:"selected_venue_id,omitempty"`
-	VenueName        string    `json:"venue_name,omitempty"`
-	RestaurantID     string    `json:"restaurant_id,omitempty"`
-	RestaurantTime   string    `json:"restaurant_time,omitempty"`
+	ID              string    `json:"id"`
+	At              time.Time `json:"at"`
+	ActionType      string    `json:"action_type"`
+	MeetID          string    `json:"meet_id"`
+	ActorUID        string    `json:"actor_uid"`
+	MeetDate        string    `json:"meet_date"`
+	SelectedVenueID string    `json:"selected_venue_id,omitempty"`
+	VenueName       string    `json:"venue_name,omitempty"`
+	RestaurantID    string    `json:"restaurant_id,omitempty"`
+	RestaurantTime  string    `json:"restaurant_time,omitempty"`
 }
 
 type Filter struct {

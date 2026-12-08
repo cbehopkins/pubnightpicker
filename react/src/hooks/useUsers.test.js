@@ -5,73 +5,71 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
     auth: { currentUser: { uid: "viewer" } },
-    db: {},
     dispatch: vi.fn(),
-    onSnapshot: vi.fn(),
-    snapshotCallback: null,
+    streamLastOrders: vi.fn(),
+    streamOptions: null,
 }));
 
-vi.mock("../firebase", () => ({ auth: mocks.auth, db: mocks.db }));
+vi.mock("../firebase", () => ({ auth: mocks.auth }));
 vi.mock("react-firebase-hooks/auth", () => ({
     useAuthState: () => [mocks.auth.currentUser, false],
 }));
 vi.mock("react-redux", () => ({ useDispatch: () => mocks.dispatch }));
-vi.mock("firebase/firestore", () => ({
-    collection: vi.fn((_db, name) => ({ name })),
-    onSnapshot: mocks.onSnapshot,
-}));
+vi.mock("../utils/lastOrdersApi", () => ({ streamLastOrders: mocks.streamLastOrders }));
 
 import { useUsersSource } from "./useUsers";
-import { userAdded } from "../store/usersSlice";
+import { clearStore, clearUser, userAdded } from "../store/usersSlice";
 
-describe("useUsersSource public avatar selection", () => {
+describe("useUsersSource Last Orders directory", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mocks.snapshotCallback = null;
-        mocks.onSnapshot.mockImplementation((_query, callback) => {
-            mocks.snapshotCallback = callback;
-            return vi.fn();
+        mocks.streamOptions = null;
+        mocks.streamLastOrders.mockImplementation((_path, options) => {
+            mocks.streamOptions = options;
+            return new Promise(() => undefined);
         });
     });
 
-    it("prefers customPhotoUrl and falls back to the provider photoUrl", () => {
+    it("applies a complete snapshot, updates, and removals", () => {
         renderHook(() => useUsersSource());
 
         act(() => {
-            mocks.snapshotCallback({
-                docChanges: () => [
+            mocks.streamOptions.onmessage({
+                event: "snapshot",
+                data: JSON.stringify({ users: [
                     {
-                        type: "added",
-                        doc: {
-                            id: "user-1",
-                            data: () => ({
-                                uid: "user-1",
-                                name: "User One",
-                                photoUrl: "https://provider.example/avatar.png",
-                                customPhotoUrl: "https://custom.example/avatar.png",
-                                votesVisible: true,
-                            }),
-                        },
+                        uid: "user-1",
+                        name: "User One",
+                        photoUrl: "https://provider.example/avatar.png",
+                        customPhotoUrl: "https://custom.example/avatar.png",
+                        votesVisible: true,
                     },
                     {
-                        type: "added",
-                        doc: {
-                            id: "user-2",
-                            data: () => ({
-                                uid: "user-2",
-                                name: "User Two",
-                                photoUrl: "https://provider.example/avatar.png",
-                                customPhotoUrl: "",
-                                votesVisible: true,
-                            }),
-                        },
+                        uid: "user-2",
+                        name: "User Two",
+                        photoUrl: "https://provider.example/avatar.png",
+                        customPhotoUrl: "",
+                        votesVisible: true,
                     },
-                ],
+                ] }),
             });
+            mocks.streamOptions.onmessage({
+                event: "upsert",
+                data: JSON.stringify({ uid: "user-1", name: "Updated", votesVisible: false }),
+            });
+            mocks.streamOptions.onmessage({ event: "remove", data: JSON.stringify({ uid: "user-2" }) });
         });
 
         expect(mocks.dispatch).toHaveBeenNthCalledWith(
             1,
+            clearStore(),
+        );
+        expect(mocks.dispatch).toHaveBeenNthCalledWith(
+            2,
+            clearStore(),
+        );
+        expect(mocks.dispatch).toHaveBeenNthCalledWith(
+            3,
             userAdded({
                 uid: "user-1",
                 name: "User One",
@@ -80,7 +78,7 @@ describe("useUsersSource public avatar selection", () => {
             }),
         );
         expect(mocks.dispatch).toHaveBeenNthCalledWith(
-            2,
+            4,
             userAdded({
                 uid: "user-2",
                 name: "User Two",
@@ -88,5 +86,11 @@ describe("useUsersSource public avatar selection", () => {
                 votesVisible: true,
             }),
         );
+        expect(mocks.dispatch).toHaveBeenNthCalledWith(
+            5,
+            userAdded({ uid: "user-1", name: "Updated", photoUrl: undefined, votesVisible: false }),
+        );
+        expect(mocks.dispatch).toHaveBeenNthCalledWith(6, clearUser({ uid: "user-2" }));
+        expect(mocks.streamLastOrders).toHaveBeenCalledWith("/api/users/public-profiles/stream", expect.any(Object));
     });
 });

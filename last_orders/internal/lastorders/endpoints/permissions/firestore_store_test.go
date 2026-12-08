@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
 	"last_orders/internal/lastorders/components/deletionguard"
+
+	"cloud.google.com/go/firestore"
 )
 
 func TestEffectivePermissionsRequireTrueAndGlobalAdminsInheritEveryRole(t *testing.T) {

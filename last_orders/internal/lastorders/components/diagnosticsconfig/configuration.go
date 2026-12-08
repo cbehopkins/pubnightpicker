@@ -13,7 +13,7 @@ import (
 const AdminDeleteDocumentPath = "config/admin_delete"
 
 type Configuration struct {
-	Settings         Settings
+	Settings          Settings
 	AdminDeletePaused bool
 }
 

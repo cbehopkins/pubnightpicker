@@ -88,7 +88,7 @@ func (client *PushDiagnosticClient) SendDiagnostic(ctx context.Context, userID, 
 		return "", fmt.Errorf("push diagnostic request identity is invalid")
 	}
 	if client.Token == "" {
-		return "", fmt.Errorf("Landlord internal API token is required")
+		return "", fmt.Errorf("landlord internal API token is required")
 	}
 	body, err := json.Marshal(pushDiagnosticRequest{UserID: userID, RequestID: requestID})
 	if err != nil {
@@ -112,7 +112,7 @@ func (client *PushDiagnosticClient) SendDiagnostic(ctx context.Context, userID, 
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return "", fmt.Errorf("Landlord push diagnostic returned %s", response.Status)
+		return "", fmt.Errorf("landlord push diagnostic returned %s", response.Status)
 	}
 	var result pushDiagnosticResponse
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&result); err != nil {
@@ -122,7 +122,7 @@ func (client *PushDiagnosticClient) SendDiagnostic(ctx context.Context, userID, 
 	case pushdiagnostic.OutcomeAccepted, pushdiagnostic.OutcomeSuppressed, pushdiagnostic.OutcomeNoEndpoints:
 		return result.Status, nil
 	default:
-		return "", fmt.Errorf("Landlord returned an unknown push diagnostic outcome")
+		return "", fmt.Errorf("landlord returned an unknown push diagnostic outcome")
 	}
 }
 

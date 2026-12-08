@@ -1,12 +1,9 @@
 import { useEffect, useState } from "react";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db } from "../firebase";
+import { requestLastOrders } from "../utils/lastOrdersApi";
 
 /**
- * Fetch private user data from the users collection (restricted access).
- * Admins can read other users' private data via Firestore rules.
- * Non-admins can read their own private data.
- * Returns null if userId is null/undefined.
+ * Fetch a private profile through Last Orders' owner/global-admin boundary.
+ * Returns null while unavailable, loading, missing, or after a request error.
  * 
  * @param {string|null} userId - The UID of the user to fetch private data for
  * @returns {Object|null} Private user data (email, notification settings, etc.) or null if not loaded
@@ -15,32 +12,28 @@ export default function useUserPrivateData(userId) {
     const [privateData, setPrivateData] = useState(null);
 
     useEffect(() => {
-        // Skip if no userId provided
+        const controller = new AbortController();
+        let active = true;
+        setPrivateData(null);
         if (!userId) {
-            setPrivateData(null);
-            return;
+            return () => controller.abort();
         }
 
-        // Subscribe to user's private data document
-        const userDocRef = doc(db, "users", userId);
-        const unsubscribe = onSnapshot(
-            userDocRef,
-            (snapshot) => {
-                if (snapshot.exists()) {
-                    setPrivateData(snapshot.data());
-                } else {
-                    setPrivateData(null);
-                }
-            },
-            (error) => {
-                console.error(`Error fetching private data for user ${userId}:`, error);
+        void requestLastOrders(`/api/users/${encodeURIComponent(userId)}/private-profile`, {
+            method: "GET",
+            signal: controller.signal,
+        }).then((data) => {
+            if (active) setPrivateData(data);
+        }).catch((error) => {
+            if (active) {
+                console.error(`Error fetching private profile for user ${userId}:`, error);
                 setPrivateData(null);
             }
-        );
+        });
 
-        // Cleanup subscription on unmount or when userId changes
         return () => {
-            unsubscribe();
+            active = false;
+            controller.abort();
         };
     }, [userId]);
 

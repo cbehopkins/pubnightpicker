@@ -673,6 +673,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /users/public-profiles/stream:
+    get:
+      tags: [Account]
+      operationId: streamPublicProfiles
+      summary: Stream the authenticated public profile directory
+      description: Each connection begins with a complete replacement snapshot. Named upsert and remove events follow; reconnecting starts with a new complete snapshot, so no event cursor is required. Only public display fields are included.
+      responses:
+        '200':
+          description: Server-sent events for the public profile directory.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              examples:
+                snapshot:
+                  value: "event: snapshot\ndata: {\"users\":[{\"uid\":\"user-1\",\"name\":\"Alex\",\"photoUrl\":null,\"customPhotoUrl\":\"\",\"votesVisible\":true}]}\n\n"
+                upsert:
+                  value: "event: upsert\ndata: {\"uid\":\"user-1\",\"name\":\"Alex\",\"votesVisible\":true}\n\n"
+                remove:
+                  value: "event: remove\ndata: {\"uid\":\"user-1\"}\n\n"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/profile:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Account]
+      operationId: ensureUserProfiles
+      summary: Initialise missing owner profiles
+      description: Creates the private and public profile documents only when each is absent and preserves existing documents. The operation is idempotent and transactionally refused when an account-deletion request already exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, authProvider, photoUrl]
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                email: { type: [string, 'null'] }
+                authProvider: { type: string, enum: [local, google] }
+                photoUrl: { type: [string, 'null'] }
+      responses:
+        '204': { description: Both profiles are present after the operation. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
   /users/{uid}/public-profile:
     parameters:
       - name: uid
@@ -693,7 +745,7 @@ paths:
                 type: object
                 properties:
                   name: { type: string }
-                  photoUrl: { type: string }
+                  photoUrl: { type: [string, 'null'] }
                   customPhotoUrl: { type: string }
                   votesVisible: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -712,7 +764,7 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                photoUrl: { type: string }
+                photoUrl: { type: [string, 'null'] }
                 customPhotoUrl: { type: string }
                 votesVisible: { type: boolean }
       responses:

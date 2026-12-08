@@ -168,7 +168,7 @@ Then("another admin sees the autopopulate audit attributed to Bob", async functi
     assert.notEqual(admin.context(), bob.context(), "the audit must be checked in a separate administrator session");
     await admin.getByRole("link", { name: "Admin", exact: true }).click();
     await admin.getByRole("button", { name: "Logs", exact: true }).click();
-    await admin.getByRole("heading", { name: "Poll Action Audit", exact: true }).waitFor();
+    await admin.getByRole("heading", { name: "Meet Action Audit", exact: true }).waitFor();
     await admin.getByLabel("Action", { exact: true }).selectOption({ label: "Add venue" });
     const rows = admin.getByRole("row").filter({
         has: admin.getByText(this.pollId, { exact: true }),

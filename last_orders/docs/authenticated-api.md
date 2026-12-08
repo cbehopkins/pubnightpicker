@@ -235,6 +235,32 @@ missing. The React email-preferences form and signed-in unsubscribe flow use
 these endpoints. `defaultArrivalTime` remains available on the same profile for
 ETA defaults.
 
+## Public Profile Directory and Initialisation
+
+`GET /api/users/public-profiles/stream` requires a Firebase ID token. Every
+connection starts with a complete `snapshot` event containing `users`; each
+entry contains its document ID as `uid` and only `name`, `photoUrl`,
+`customPhotoUrl` and `votesVisible`. `upsert` events carry one allowlisted public
+profile, and `remove` events carry only its `uid`. Reconnecting starts with a
+fresh complete snapshot, so clients replace their local directory before
+applying later events. Private settings and push subscription credentials are
+never included.
+
+`POST /api/users/{uid}/profile` initialises missing profiles for the verified
+owner. It accepts `name`, nullable `email`, `authProvider` (`local` or `google`)
+and nullable `photoUrl`. The backend creates only absent documents in one
+Firestore transaction; an existing private or public profile is left intact.
+Repeating the request is safe, including when only one profile existed. The
+same transaction checks for an existing account-deletion request and returns
+`409` when one is observed. Test setup completes profile bootstrap before
+creating permissions or starting user journeys; deletion-guard checks run after
+that bootstrap phase. Firebase Authentication provider links are not modified
+by profile initialisation.
+
+The React directory, private-profile hook, push preference bootstrap and
+sign-in/registration hydration use these Last Orders routes rather than reading
+profile documents from Firestore directly.
+
 ## Venue and Any-Venue Attendance Responses
 
 Authenticated attendance snapshots and live updates use Last Orders:

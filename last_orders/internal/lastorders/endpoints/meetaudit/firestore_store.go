@@ -16,7 +16,7 @@ type FirestoreStore struct {
 
 func (store FirestoreStore) Watch(ctx context.Context, filter Filter, update func([]Entry)) error {
 	if store.Client == nil {
-		return errors.New("Meet audit Firestore client is unavailable")
+		return errors.New("meet audit Firestore client is unavailable")
 	}
 	query := store.Client.Collection(collectionName).OrderBy("at", firestore.Desc)
 	if filter.Since != nil {

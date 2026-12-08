@@ -2,6 +2,7 @@ package accountdata
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,7 +28,32 @@ type testRepository struct {
 	publicPatches  map[string]map[string]any
 	privatePatches map[string]map[string]any
 	patchErr       error
+	ensureErr      error
+	ensureCalls    int
+	publicStream   PublicProfileStream
+	publicStreams  []PublicProfileStream
 }
+
+type testPublicProfileStream struct {
+	initial []UserRecord
+	batches [][]PublicProfileChange
+	index   int
+}
+
+func (s *testPublicProfileStream) Initial() ([]UserRecord, error) {
+	return s.initial, nil
+}
+
+func (s *testPublicProfileStream) Next() ([]PublicProfileChange, error) {
+	if s.index == len(s.batches) {
+		return nil, io.EOF
+	}
+	batch := s.batches[s.index]
+	s.index++
+	return batch, nil
+}
+
+func (*testPublicProfileStream) Stop() {}
 
 func (r *testRepository) ReadPublic(_ context.Context, uid string) (map[string]any, bool, error) {
 	value, exists := r.public[uid]
@@ -41,6 +67,29 @@ func (r *testRepository) ReadPrivate(_ context.Context, uid string) (map[string]
 
 func (r *testRepository) IsGlobalAdmin(_ context.Context, uid string) (bool, error) {
 	return r.globalAdmins[uid], nil
+}
+
+func (r *testRepository) EnsureProfiles(_ context.Context, uid string, private, public map[string]any) error {
+	r.ensureCalls++
+	if r.ensureErr != nil {
+		return r.ensureErr
+	}
+	if _, exists := r.private[uid]; !exists {
+		r.private[uid] = private
+	}
+	if _, exists := r.public[uid]; !exists {
+		r.public[uid] = public
+	}
+	return nil
+}
+
+func (r *testRepository) WatchPublicProfiles(context.Context) (PublicProfileStream, error) {
+	if len(r.publicStreams) > 0 {
+		stream := r.publicStreams[0]
+		r.publicStreams = r.publicStreams[1:]
+		return stream, nil
+	}
+	return r.publicStream, nil
 }
 
 func (r *testRepository) PatchPublic(_ context.Context, uid string, fields map[string]any) error {
@@ -81,6 +130,145 @@ func TestProfilePatchReportsDeletionGuardConflict(t *testing.T) {
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"account_deletion_in_progress"`) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
+}
+
+func TestProfileInitialisationCreatesOnlyMissingDocuments(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		public      map[string]map[string]any
+		private     map[string]map[string]any
+		wantPublic  map[string]any
+		wantPrivate map[string]any
+	}{
+		{
+			name:   "creates both missing profiles",
+			public: map[string]map[string]any{}, private: map[string]map[string]any{},
+			wantPublic:  map[string]any{"name": "New User", "photoUrl": "https://example.test/photo", "customPhotoUrl": "", "votesVisible": true},
+			wantPrivate: map[string]any{"email": "new@example.test", "authProvider": "google"},
+		},
+		{
+			name:   "preserves existing public profile",
+			public: map[string]map[string]any{"owner": {"name": "Existing", "votesVisible": false}}, private: map[string]map[string]any{},
+			wantPublic:  map[string]any{"name": "Existing", "votesVisible": false},
+			wantPrivate: map[string]any{"email": "new@example.test", "authProvider": "google"},
+		},
+		{
+			name:   "preserves existing private profile",
+			public: map[string]map[string]any{}, private: map[string]map[string]any{"owner": {"notificationEmail": "saved@example.test"}},
+			wantPublic:  map[string]any{"name": "New User", "photoUrl": "https://example.test/photo", "customPhotoUrl": "", "votesVisible": true},
+			wantPrivate: map[string]any{"notificationEmail": "saved@example.test"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{public: test.public, private: test.private, globalAdmins: map[string]bool{}}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+			request := httptest.NewRequest(http.MethodPost, "/api/users/owner/profile", strings.NewReader(`{"name":"New User","email":"new@example.test","authProvider":"google","photoUrl":"https://example.test/photo"}`))
+			request.Header.Set("Authorization", "Bearer owner")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body)
+			}
+			if repository.ensureCalls != 1 {
+				t.Fatalf("EnsureProfiles calls=%d, want 1", repository.ensureCalls)
+			}
+			if got := repository.public["owner"]; !equalFields(got, test.wantPublic) {
+				t.Fatalf("public profile=%v, want %v", got, test.wantPublic)
+			}
+			if got := repository.private["owner"]; !equalFields(got, test.wantPrivate) {
+				t.Fatalf("private profile=%v, want %v", got, test.wantPrivate)
+			}
+		})
+	}
+}
+
+func TestProfileInitialisationRejectsOtherUsersAndDeletion(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		caller     string
+		ensureErr  error
+		wantStatus int
+	}{
+		{name: "other user", caller: "other", wantStatus: http.StatusForbidden},
+		{name: "deletion in progress", caller: "owner", ensureErr: deletionguard.ErrDeletionInProgress, wantStatus: http.StatusConflict},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{public: map[string]map[string]any{}, private: map[string]map[string]any{}, globalAdmins: map[string]bool{}, ensureErr: test.ensureErr}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+			request := httptest.NewRequest(http.MethodPost, "/api/users/owner/profile", strings.NewReader(`{"name":"Owner","email":null,"authProvider":"local","photoUrl":null}`))
+			request.Header.Set("Authorization", "Bearer "+test.caller)
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, test.wantStatus)
+			}
+			if test.caller != "owner" && repository.ensureCalls != 0 {
+				t.Fatalf("unauthorised request called EnsureProfiles %d times", repository.ensureCalls)
+			}
+		})
+	}
+}
+
+func TestPublicProfileStreamSnapshotsChangesAndRecovers(t *testing.T) {
+	first := &testPublicProfileStream{
+		initial: []UserRecord{{UID: "user-a", Fields: map[string]any{"name": "Before", "votesVisible": true, "email": "private@example.test", "auth": "secret"}}},
+		batches: [][]PublicProfileChange{{
+			{Kind: "modified", Record: UserRecord{UID: "user-a", Fields: map[string]any{"name": "Updated", "email": "private@example.test"}}},
+			{Kind: "removed", Record: UserRecord{UID: "user-b"}},
+		}},
+	}
+	second := &testPublicProfileStream{
+		initial: []UserRecord{{UID: "user-a", Fields: map[string]any{"name": "Updated", "votesVisible": false}}},
+	}
+	repository := &testRepository{public: map[string]map[string]any{}, private: map[string]map[string]any{}, globalAdmins: map[string]bool{}}
+	repository.publicStreams = []PublicProfileStream{first, second}
+	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/users/public-profiles/stream", nil)
+	request.Header.Set("Authorization", "Bearer viewer")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("stream status=%d body=%s", response.Code, response.Body)
+	}
+	body := response.Body.String()
+	for _, expected := range []string{
+		"event: snapshot", `"name":"Before"`, `"uid":"user-a"`,
+		"event: upsert", `"name":"Updated"`, "event: remove", `"uid":"user-b"`,
+	} {
+		if !strings.Contains(body, expected) {
+			t.Fatalf("stream body missing %q: %s", expected, body)
+		}
+	}
+	if strings.Contains(body, "private@example.test") || strings.Contains(body, "secret") {
+		t.Fatalf("stream exposed non-public profile fields: %s", body)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/users/public-profiles/stream", nil)
+	request.Header.Set("Authorization", "Bearer viewer")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"votesVisible":false`) {
+		t.Fatalf("reconnected stream status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+func equalFields(left, right map[string]any) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key, value := range left {
+		if right[key] != value {
+			return false
+		}
+	}
+	return true
 }
 func (r *testRepository) ListUsers(context.Context) ([]UserRecord, error) {
 	records := make(map[string]map[string]any)

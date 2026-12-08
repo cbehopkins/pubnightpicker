@@ -20,13 +20,11 @@ import {
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
-  doc,
-  getDoc,
-  setDoc,
 } from "firebase/firestore";
 import { redirect } from "react-router-dom";
 import { firebaseConfig } from "./firebase_config";
 import { notifyError, notifyInfo } from "./utils/notify";
+import { requestLastOrders } from "./utils/lastOrdersApi";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -84,34 +82,16 @@ function mapAuthErrorMessage(err, fallbackMessage = "Unable to complete the requ
   return fallbackMessage;
 }
 
-/**
- * Write user public profile data to user-public collection
- */
-async function addUserPublicProfile(uid, name, photoUrl) {
-  return setDoc(doc(db, "user-public", uid), {
-    name: name,
-    photoUrl: photoUrl || null,
-    customPhotoUrl: "",
-    votesVisible: true,
-  }, {
-    merge: true,
-  });
-}
-
-/**
- * Write private identity data to users and display profile to user-public
- */
 export async function addUserDoc(uid, name, authProvider, email) {
-  // Write private user data
-  await setDoc(doc(db, "users", uid), {
-    authProvider: authProvider,
-    email: email,
-  }, {
-    merge: true,
+  return requestLastOrders(`/api/users/${encodeURIComponent(uid)}/profile`, {
+    method: "POST",
+    body: {
+      name: name || "",
+      email: email ?? null,
+      authProvider,
+      photoUrl: auth.currentUser?.photoURL ?? null,
+    },
   });
-
-  // Write public profile data
-  await addUserPublicProfile(uid, name, null);
 }
 
 const signInWithGoogle = async () => {
@@ -125,15 +105,7 @@ const signInWithGoogle = async () => {
   try {
     const res = await signInWithPopup(auth, googleProvider);
     const user = res.user;
-    const userDoc = await getDoc(doc(db, "users", user.uid));
-    if (!userDoc.exists()) {
-      await addUserDoc(
-        user.uid,
-        user.displayName,
-        "google",
-        user.email,
-      )
-    }
+    await addUserDoc(user.uid, user.displayName, "google", user.email);
   } catch (err) {
     console.error("code", err.code); // == resource-exhausted
     console.error(err);
@@ -154,19 +126,11 @@ const logInWithEmailAndPassword = async (email, password) => {
     const res = await signInWithEmailAndPassword(auth, normalizedEmail, normalizedPassword);
     const user = res.user;
 
-    // Keep post-login users/{uid} hydration best-effort so auth success is never masked.
+    // Keep profile initialisation best-effort so auth success is never masked.
     try {
-      const userDoc = await getDoc(doc(db, "users", user.uid));
-      if (!userDoc.exists()) {
-        await addUserDoc(
-          user.uid,
-          user?.displayName || user?.email || "",
-          "local",
-          user.email,
-        );
-      }
+      await addUserDoc(user.uid, user?.displayName || user?.email || "", "local", user.email);
     } catch (profileErr) {
-      console.error("Signed in, but could not sync users doc", profileErr);
+      console.error("Signed in, but could not initialise user profiles", profileErr);
     }
   } catch (err) {
     if (err.name === "FirebaseError") {
@@ -218,12 +182,6 @@ const registerWithEmailAndPassword = async (name, email, password) => {
   try {
     const res = await createUserWithEmailAndPassword(auth, email, password);
     const user = res.user;
-    // await addDoc(collection(db, "users"), {
-    //   uid: user.uid,
-    //   name,
-    //   authProvider: "local",
-    //   email,
-    // });
     await addUserDoc(
       user.uid,
       name,
@@ -380,5 +338,4 @@ export {
   requestLoginEmailChange,
   signOutCurrentUser,
   logout,
-  addUserPublicProfile,
 };

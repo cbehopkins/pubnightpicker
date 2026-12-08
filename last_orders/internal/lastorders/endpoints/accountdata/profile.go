@@ -4,15 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"time"
+
+	"last_orders/internal/lastorders/components/deletionguard"
+	"last_orders/internal/lastorders/components/firebaseauth"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/deletionguard"
-	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
 var publicProfileFields = map[string]struct{}{
@@ -33,10 +36,23 @@ type UserRecord struct {
 	Fields map[string]any `json:"-"`
 }
 
+type PublicProfileChange struct {
+	Kind   string
+	Record UserRecord
+}
+
+type PublicProfileStream interface {
+	Initial() ([]UserRecord, error)
+	Next() ([]PublicProfileChange, error)
+	Stop()
+}
+
 type Repository interface {
 	ReadPublic(context.Context, string) (map[string]any, bool, error)
 	ReadPrivate(context.Context, string) (map[string]any, bool, error)
 	IsGlobalAdmin(context.Context, string) (bool, error)
+	EnsureProfiles(context.Context, string, map[string]any, map[string]any) error
+	WatchPublicProfiles(context.Context) (PublicProfileStream, error)
 	PatchPublic(context.Context, string, map[string]any) error
 	PatchPrivate(context.Context, string, map[string]any) error
 	ListUsers(context.Context) ([]UserRecord, error)
@@ -58,11 +74,193 @@ func (e *Endpoint) Register(mux *http.ServeMux) {
 }
 
 func (e *Endpoint) registerProfiles(mux *http.ServeMux, auth firebaseauth.Verifier) {
+	mux.Handle("POST /api/users/{uid}/profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.ensureProfiles)))
+	mux.Handle("GET /api/users/public-profiles/stream", firebaseauth.Middleware(auth, http.HandlerFunc(e.streamPublicProfiles)))
 	mux.Handle("GET /api/users/{uid}/public-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.getPublicProfile)))
 	mux.Handle("PATCH /api/users/{uid}/public-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.patchPublicProfile)))
 	mux.Handle("GET /api/users/{uid}/private-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.getPrivateProfile)))
 	mux.Handle("PATCH /api/users/{uid}/private-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.patchPrivateProfile)))
 	mux.Handle("GET /api/admin/users", firebaseauth.Middleware(auth, http.HandlerFunc(e.listUsers)))
+}
+
+func (e *Endpoint) streamPublicProfiles(w http.ResponseWriter, r *http.Request) {
+	if _, ok := firebaseauth.FromContext(r.Context()); !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	if e.Repository == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "User profiles are temporarily unavailable.")
+		return
+	}
+	stream, err := e.Repository.WatchPublicProfiles(r.Context())
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The public user directory is temporarily unavailable.")
+		return
+	}
+	defer stream.Stop()
+	initial, err := stream.Initial()
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The public user directory is temporarily unavailable.")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "stream_unsupported", "The server cannot stream this response.")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	users := make([]map[string]any, 0, len(initial))
+	for _, record := range initial {
+		users = append(users, publicProfileResponse(record))
+	}
+	sort.Slice(users, func(left, right int) bool { return users[left]["uid"].(string) < users[right]["uid"].(string) })
+	if !writeProfileEvent(w, flusher, "snapshot", map[string]any{"users": users}) {
+		return
+	}
+
+	type result struct {
+		changes []PublicProfileChange
+		err     error
+	}
+	changes := make(chan result, 1)
+	go func() {
+		for {
+			batch, err := stream.Next()
+			select {
+			case changes <- result{changes: batch, err: err}:
+			case <-r.Context().Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case result := <-changes:
+			if result.err != nil {
+				return
+			}
+			for _, change := range result.changes {
+				switch change.Kind {
+				case "added", "modified":
+					if !writeProfileEvent(w, flusher, "upsert", publicProfileResponse(change.Record)) {
+						return
+					}
+				case "removed":
+					if !writeProfileEvent(w, flusher, "remove", map[string]string{"uid": change.Record.UID}) {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+func publicProfileResponse(record UserRecord) map[string]any {
+	response := projectPublicProfile(record.Fields)
+	response["uid"] = record.UID
+	return response
+}
+
+func writeProfileEvent(w http.ResponseWriter, flusher http.Flusher, event string, data any) bool {
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return false
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, encoded); err != nil {
+		return false
+	}
+	flusher.Flush()
+	return true
+}
+
+func (e *Endpoint) ensureProfiles(w http.ResponseWriter, r *http.Request) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	uid := r.PathValue("uid")
+	if principal.UID != uid {
+		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Only the account owner may initialise user profiles.")
+		return
+	}
+	if e.Repository == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "User profiles are temporarily unavailable.")
+		return
+	}
+	defaults, err := decodeProfileInitialisation(r)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "malformed_write", err.Error())
+		return
+	}
+	private := map[string]any{"email": defaults.email, "authProvider": defaults.authProvider}
+	public := map[string]any{"name": defaults.name, "photoUrl": defaults.photoURL, "customPhotoUrl": "", "votesVisible": true}
+	if err := e.Repository.EnsureProfiles(r.Context(), uid, private, public); err != nil {
+		if errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "Profiles cannot be created while account deletion is in progress.")
+			return
+		}
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "User profiles could not be initialised.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type profileInitialisation struct {
+	name         string
+	email        any
+	authProvider string
+	photoURL     any
+}
+
+func decodeProfileInitialisation(r *http.Request) (profileInitialisation, error) {
+	input, err := decodeObject(r)
+	if err != nil {
+		return profileInitialisation{}, errors.New("request body must be a non-empty JSON object")
+	}
+	for field := range input {
+		if field != "name" && field != "email" && field != "authProvider" && field != "photoUrl" {
+			return profileInitialisation{}, errors.New("request contains an unsupported profile field")
+		}
+	}
+	var result profileInitialisation
+	if raw, ok := input["name"]; !ok || json.Unmarshal(raw, &result.name) != nil {
+		return profileInitialisation{}, errors.New("name must contain a string")
+	}
+	if raw, ok := input["authProvider"]; !ok || json.Unmarshal(raw, &result.authProvider) != nil || (result.authProvider != "local" && result.authProvider != "google") {
+		return profileInitialisation{}, errors.New("authProvider must be local or google")
+	}
+	for field, target := range map[string]*any{"email": &result.email, "photoUrl": &result.photoURL} {
+		raw, ok := input[field]
+		if !ok {
+			return profileInitialisation{}, errors.New(field + " is required")
+		}
+		var value any
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return profileInitialisation{}, errors.New(field + " must contain a string or null")
+		}
+		if value != nil {
+			if _, ok := value.(string); !ok {
+				return profileInitialisation{}, errors.New(field + " must contain a string or null")
+			}
+		}
+		*target = value
+	}
+	return result, nil
 }
 
 func (e *Endpoint) getPublicProfile(w http.ResponseWriter, r *http.Request) {
@@ -477,6 +675,84 @@ func (r *firestoreRepository) PatchPrivate(ctx context.Context, uid string, fiel
 		}
 		return transaction.Update(ref, updates)
 	})
+}
+
+func (r *firestoreRepository) EnsureProfiles(ctx context.Context, uid string, private, public map[string]any) error {
+	privateRef := r.client.Collection("users").Doc(uid)
+	publicRef := r.client.Collection("user-public").Doc(uid)
+	return r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, r.client, uid, time.Now().UTC()); err != nil {
+			return err
+		}
+		_, privateErr := transaction.Get(privateRef)
+		privateExists := privateErr == nil
+		if privateErr != nil && status.Code(privateErr) != codes.NotFound {
+			return privateErr
+		}
+		_, publicErr := transaction.Get(publicRef)
+		publicExists := publicErr == nil
+		if publicErr != nil && status.Code(publicErr) != codes.NotFound {
+			return publicErr
+		}
+		if !privateExists {
+			if err := transaction.Create(privateRef, private); err != nil {
+				return err
+			}
+		}
+		if !publicExists {
+			if err := transaction.Create(publicRef, public); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+type firestorePublicProfileStream struct {
+	iterator *firestore.QuerySnapshotIterator
+}
+
+func (r *firestoreRepository) WatchPublicProfiles(ctx context.Context) (PublicProfileStream, error) {
+	return &firestorePublicProfileStream{iterator: r.client.Collection("user-public").Snapshots(ctx)}, nil
+}
+
+func (s *firestorePublicProfileStream) Initial() ([]UserRecord, error) {
+	snapshot, err := s.iterator.Next()
+	if err != nil {
+		return nil, err
+	}
+	users := make([]UserRecord, 0, len(snapshot.Changes))
+	for _, change := range snapshot.Changes {
+		if change.Kind != firestore.DocumentRemoved {
+			users = append(users, UserRecord{UID: change.Doc.Ref.ID, Fields: change.Doc.Data()})
+		}
+	}
+	return users, nil
+}
+
+func (s *firestorePublicProfileStream) Next() ([]PublicProfileChange, error) {
+	snapshot, err := s.iterator.Next()
+	if err != nil {
+		return nil, err
+	}
+	changes := make([]PublicProfileChange, 0, len(snapshot.Changes))
+	for _, change := range snapshot.Changes {
+		kind := ""
+		switch change.Kind {
+		case firestore.DocumentAdded:
+			kind = "added"
+		case firestore.DocumentModified:
+			kind = "modified"
+		case firestore.DocumentRemoved:
+			kind = "removed"
+		}
+		changes = append(changes, PublicProfileChange{Kind: kind, Record: UserRecord{UID: change.Doc.Ref.ID, Fields: change.Doc.Data()}})
+	}
+	return changes, nil
+}
+
+func (s *firestorePublicProfileStream) Stop() {
+	s.iterator.Stop()
 }
 
 func (r *firestoreRepository) ListUsers(ctx context.Context) ([]UserRecord, error) {

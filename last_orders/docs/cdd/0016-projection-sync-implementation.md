@@ -763,6 +763,10 @@ prototype decisions. The remaining production gates are:
   CORS for streaming GET requests, readiness gates, snapshot-to-live
   handover, slow-client policy and the London-midnight reset behavior.
 
-CDD-0017's isolated stream lifecycle prototype may proceed before these
-production gates are closed. Do not wire production cursor parsing or SSE
-endpoints until the applicable OpenAPI and integration decisions are explicit.
+The authenticated public-profile directory from issue 02 is implemented as a
+Firestore query watch in the account-data endpoint. Each connection sends the
+complete allowlisted public directory before document changes; reconnecting
+starts a new query and therefore recovers from missed changes without a cursor.
+This endpoint does not read the notification-only SQLite projection or claim to
+complete the cursor-backed stream stages below. Other production cursor/SSE
+work remains gated on its applicable OpenAPI and integration decisions.

@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { doc as firestoreDoc, getDoc } from "firebase/firestore";
 import {
     deactivateCurrentWebPushEndpoint,
     enableWebPush,
@@ -8,8 +7,8 @@ import {
     touchCurrentWebPushEndpoint,
     webPushStatus,
 } from "../push/webPush";
-import { db } from "../firebase";
 import { notifyInfo } from "../utils/notify";
+import { requestLastOrders } from "../utils/lastOrdersApi";
 
 function showForegroundBrowserNotification(notificationPayload) {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") {
@@ -63,11 +62,11 @@ export default function useWebPushLifecycle(uid) {
                     return;
                 }
 
-                const userDoc = await getDoc(firestoreDoc(db, "users", uid));
-                if (!userDoc.exists()) {
-                    return;
-                }
-                if (userDoc.data()?.webPushEnabled !== true) {
+                const privateProfile = await requestLastOrders(
+                    `/api/users/${encodeURIComponent(uid)}/private-profile`,
+                    { method: "GET" },
+                );
+                if (privateProfile?.webPushEnabled !== true) {
                     return;
                 }
 

@@ -19,7 +19,7 @@ type Configuration struct {
 	SilenceNotifications              bool `json:"silence_notifications"`
 	NotifyPollActorWhenSilenced       bool `json:"notify_poll_actor_when_silenced"`
 	KeepChatNotificationsWhenSilenced bool `json:"keep_chat_notifications_when_silenced"`
-	AdminDeletePaused                bool `json:"admin_delete_paused"`
+	AdminDeletePaused                 bool `json:"admin_delete_paused"`
 }
 
 type AdminChecker interface {
