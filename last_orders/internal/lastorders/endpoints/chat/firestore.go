@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/deletionguard"
 )
 
 type FirestoreAuthorizer struct {

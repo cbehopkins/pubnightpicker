@@ -32,6 +32,8 @@ import { DEFAULT_GROUP_NAME } from "./constants/groups";
 import { lastOrdersApiURL } from "./utils/lastOrdersApiURL";
 import DefaultGroupMembership from "./components/DefaultGroupMembership";
 import { clearPublicProfileCache } from "./utils/publicProfiles";
+import { startLastOrdersRequest } from "./utils/lastOrdersConnection";
+import LastOrdersConnectionWarning from "./components/UI/LastOrdersConnectionWarning";
 
 const ManageVenues = lazy(() => import("./components/pages/ManageVenues"));
 const ManageUsers = lazy(() => import("./components/pages/ManageUsers"));
@@ -89,6 +91,7 @@ function App() {
 
     if (!discoveryRequest.current) {
       discoveryRequest.current = (async () => {
+        const finishRequest = startLastOrdersRequest("GET");
         try {
           const response = await fetch(lastOrdersApiURL("api/groups", { name: DEFAULT_GROUP_NAME }), {
             method: "GET",
@@ -119,6 +122,8 @@ function App() {
           return { status: "ready", groupId: group.id };
         } catch {
           return { status: "error" };
+        } finally {
+          finishRequest();
         }
       })();
     }
@@ -141,6 +146,8 @@ function App() {
     }[discovery.status];
 
     return (
+      <>
+      <LastOrdersConnectionWarning />
       <main className="container min-vh-100 d-flex flex-column align-items-center justify-content-center py-4">
         {discovery.status === "loading" ? (
           <p role="status" aria-live="polite" className="mb-0">
@@ -160,10 +167,11 @@ function App() {
           </div>
         )}
       </main>
+      </>
     );
   }
 
-  return <ResolvedApplication groupId={discovery.groupId} />;
+  return <><LastOrdersConnectionWarning /><ResolvedApplication groupId={discovery.groupId} /></>;
 }
 
 function ResolvedApplication({ groupId }) {

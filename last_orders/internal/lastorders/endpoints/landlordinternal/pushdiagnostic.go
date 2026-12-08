@@ -11,8 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"last_orders/internal/lastorders/endpoints/pushdiagnostic"
+
+	"github.com/google/uuid"
 )
 
 const PushDiagnosticPath = "/internal/v1/push-diagnostic"

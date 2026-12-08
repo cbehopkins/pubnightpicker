@@ -89,6 +89,7 @@ Feature: Members organise and chat about a meet
     When Bob opens Current Meets
     Then Bob sees the meet at "Journey Red Lion"
     When admin opens Current Meets
+    Then the admin's live streams leave ordinary API requests available
     Then Claire's browser used the attendance API to load the live view
     Then Bob sees Bob can come to "Journey Red Lion"
     And Claire sees Bob can come to "Journey Red Lion"

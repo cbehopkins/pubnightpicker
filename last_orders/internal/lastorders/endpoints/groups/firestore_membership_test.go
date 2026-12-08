@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
+
 	"cloud.google.com/go/firestore"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/deletionguard"
 )
 
 func TestFirestoreSelfJoin(t *testing.T) {

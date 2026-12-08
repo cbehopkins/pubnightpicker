@@ -17,7 +17,8 @@ is never started.
 - Go as specified by `last_orders/go.mod`, with `GOTOOLCHAIN=auto` if needed
 - The browser journey starts emulators on ports 8080 and 9099, plus Firebase hub
   port 4400, logging port 4500 and Firestore websocket port 9150. Vite uses 3000
-  and Last Orders uses 8081. The selected group's ports must be free.
+  and Last Orders uses 8081. Test-only stream forwarders use 8083 and 8084;
+  application-time journeys also use 8082. The selected group's ports must be free.
 - For the browser journey: the React dependencies installed. Installing the E2E
   npm dependencies also installs the matching Playwright Chromium browser.
 
@@ -126,6 +127,13 @@ deleted before the next selection starts. Cucumber test failures are recorded
 while later selections run in fresh lifecycles; startup errors and interruption
 stop the remaining selections. Per-scenario logs and Cucumber results are
 written under `e2e/artifacts/<run>/last-orders/scenario-NNN/`.
+
+The E2E-only Vite configuration sends application-wide streams through port
+8083 and other streams through 8084, while ordinary requests stay on 8081.
+Both loopback forwarders connect to the same Last Orders process and are owned
+and stopped by the runner. This avoids the browser's HTTP/1.1 connection limit
+in common journeys; it does not simulate HTTP/2 or guarantee unlimited tabs.
+The ordinary development and production frontend configurations are unchanged.
 
 Time-controlled backend scenarios are separately tagged `@application_time`.
 Run them with `--group last-orders --application-time`; this selects only those

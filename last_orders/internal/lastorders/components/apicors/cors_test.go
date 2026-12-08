@@ -49,6 +49,9 @@ func TestCORS(t *testing.T) {
 			if response.Header().Get("Access-Control-Allow-Origin") != wantOrigin || response.Header().Get("Access-Control-Allow-Credentials") != "" {
 				t.Fatal("unexpected CORS permissions")
 			}
+			if got := response.Header().Get("Timing-Allow-Origin"); got != wantOrigin {
+				t.Fatalf("timing origin=%q, want %q", got, wantOrigin)
+			}
 			if test.status == http.StatusNoContent && !strings.Contains(response.Header().Get("Access-Control-Allow-Methods"), test.requestedMethod) {
 				t.Fatalf("preflight does not allow %s: %q", test.requestedMethod, response.Header().Get("Access-Control-Allow-Methods"))
 			}
@@ -130,6 +133,9 @@ func TestPreviewOrigins(t *testing.T) {
 				}
 				if response.Header().Get("Access-Control-Allow-Origin") != wantOrigin || response.Header().Get("Access-Control-Allow-Credentials") != "" {
 					t.Fatal("unexpected CORS permissions")
+				}
+				if got := response.Header().Get("Timing-Allow-Origin"); got != wantOrigin {
+					t.Fatalf("timing origin=%q, want %q", got, wantOrigin)
 				}
 			})
 		}

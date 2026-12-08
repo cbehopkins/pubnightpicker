@@ -134,6 +134,14 @@ it opens. If the check times out or fails, completion requires the user's choice
 to continue or cancel. This check does not establish whether Meet notifications
 were processed; backend Meet notification processing remains independent.
 
+Ordinary Last Orders API requests that remain pending for ten seconds show a
+connection warning. The warning clears when the request settles and does not
+cancel it. A slow write may still succeed. The administrator diagnostics panel
+also shows the last API protocol observed in the current browser tab, or
+`unknown` when timing information is unavailable. The observed protocol and a
+slow request are diagnostic clues, not proof of connection exhaustion. No
+protocol diagnostics are sent to the backend.
+
 Build version diagnostics separately display the frontend build and the running
 backend identity from the public `GET /api/version` endpoint. The former expected
 identity comparison with Firestore `config/deployment` is retired; this display

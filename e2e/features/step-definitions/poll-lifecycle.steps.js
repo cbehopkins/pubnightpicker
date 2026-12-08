@@ -158,7 +158,7 @@ async function createPoll(world, date) {
 async function assertPollRemainsOpen(pollID) {
     const poll = await withEmulatorAdmin((db) => getDocFromServer(doc(db, "polls", pollID)));
     assert.equal(poll.data()?.completed, false, "voting must remain open before the scheduled deadline");
-    assert.equal(poll.data()?.selected ?? null, null, "an open poll must not have an automatic winner");
+    assert.equal(poll.data()?.selected, "", "an open poll must not have an automatic winner");
 }
 
 async function selectedVenueID(world, venue) {
@@ -367,7 +367,7 @@ Then("the admin sees Bob as the poll creator in the audit", async function () {
     assert.notEqual(admin.context(), this.actors.get("Bob").context());
     await admin.getByRole("link", { name: "Admin", exact: true }).click();
     await admin.getByRole("button", { name: "Logs", exact: true }).click();
-    await admin.getByRole("heading", { name: "Poll Action Audit", exact: true }).waitFor();
+    await admin.getByRole("heading", { name: "Meet Action Audit", exact: true }).waitFor();
     await admin.getByLabel("Action", { exact: true }).selectOption({ label: "Create" });
     const row = admin.getByRole("row").filter({
         has: admin.getByText(this.pollId, { exact: true }),
@@ -555,14 +555,7 @@ async function completePoll(world, venue, restaurant) {
     assert.equal(await venueRow(world, "Bob", venue).getByRole("button", { name: displayName, exact: true }).count(), 0);
     await venueRow(world, "Claire", venue).getByRole("button", { name: displayName, exact: true }).click();
     await claire.getByRole("heading", { name: "Complete Poll", exact: true }).waitFor();
-    await withEmulatorAdmin((db) => waitForValue(async () => {
-        const [request, ack] = await Promise.all([
-            getDocFromServer(doc(db, "notification_req", world.pollId)),
-            getDocFromServer(doc(db, "notification_ack", world.pollId)),
-        ]);
-        const requestedCompletion = request.data()?.complete;
-        return requestedCompletion !== undefined && requestedCompletion === ack.data()?.complete;
-    }, Boolean, "Last Orders completion acknowledgement"));
+    await claire.getByRole("status").filter({ hasText: "Last Orders API: Connected" }).waitFor();
     if (restaurant) {
         await claire.getByLabel("Restaurant from this poll", { exact: true })
             .selectOption({ label: world.journeyVenues.get(restaurant) });
@@ -648,6 +641,34 @@ When("{word} opens Current Meets", async function (name) {
     await page.getByRole("link", { name: "Current Meets", exact: true }).click();
     await page.waitForURL(`${BASE_URL}/current_meets`);
     await page.getByRole("heading", { name: "Current Meets", exact: true }).waitFor();
+});
+
+Then("the admin's live streams leave ordinary API requests available", async function () {
+    const page = this.actors.get("admin");
+    const activeStreams = this.activeStreamRequests.get("admin");
+    const expected = [
+        { path: /\/api\/permissions\/stream$/, port: "8083" },
+        { path: /\/api\/users\/public-profiles\/stream$/, port: "8083" },
+        { path: /\/api\/venues\/stream$/, port: "8083" },
+        { path: /\/api\/meets\/[^/]+\/current\/stream$/, port: "8084" },
+        { path: /\/api\/meets\/[^/]+\/votes\/stream$/, port: "8084" },
+        { path: /\/api\/meets\/[^/]+\/attendance\/stream$/, port: "8084" },
+    ];
+    const complete = () => expected.every(({ path, port }) =>
+        [...activeStreams.values()].some((stream) => stream.status === 200 && stream.port === port && path.test(stream.path)));
+    await waitForValue(async () => complete(), Boolean, "the admin's six live streams");
+    const status = await page.evaluate(async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+            const response = await fetch("http://127.0.0.1:8081/api/version", { cache: "no-store", signal: controller.signal });
+            return response.status;
+        } finally {
+            clearTimeout(timer);
+        }
+    });
+    assert.equal(status, 200);
+    assert.ok(complete(), "live streams must remain active during the ordinary read");
 });
 
 Then("{word} sees the meet at {string}", async function (name, venue) {

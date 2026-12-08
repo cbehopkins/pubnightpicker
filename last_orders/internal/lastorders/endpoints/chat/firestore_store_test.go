@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
-	"github.com/google/uuid"
 	"last_orders/internal/lastorders/components/deletionguard"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
+
+	"cloud.google.com/go/firestore"
+	"github.com/google/uuid"
 )
 
 func TestFirestoreStoreOlderPagesPreserveTiesAndScope(t *testing.T) {

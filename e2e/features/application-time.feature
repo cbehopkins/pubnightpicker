@@ -19,6 +19,7 @@ Feature: Application-time deadline control
       | permission               |
       | Can Add/Delete Poll Pubs |
       | Can Create/Delete Poll   |
+      | Can Vote                 |
     And Bob opens Active Polls
     And Bob creates a poll for the frozen application date
     And Bob filters the venue picker to Pub and adds:
@@ -50,10 +51,12 @@ Feature: Application-time deadline control
       | permission               |
       | Can Add/Delete Poll Pubs |
       | Can Create/Delete Poll   |
+      | Can Vote                 |
     And the admin grants Claire the following permissions:
       | permission               |
       | Can Add/Delete Poll Pubs |
       | Can Create/Delete Poll   |
+      | Can Vote                 |
     And Bob opens Active Polls
     And Claire opens Active Polls
     And Bob creates a poll for the frozen application date
@@ -85,6 +88,7 @@ Feature: Application-time deadline control
       | permission               |
       | Can Add/Delete Poll Pubs |
       | Can Create/Delete Poll   |
+      | Can Vote                 |
     And Bob opens Active Polls
     When Bob creates a poll for application-time day -1
     And Bob filters the venue picker to Pub and adds:

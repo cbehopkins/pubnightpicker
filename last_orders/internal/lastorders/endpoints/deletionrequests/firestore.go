@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"last_orders/internal/lastorders/components/globaladmin"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/globaladmin"
 )
 
 const requestCollection = "admin_delete_requests"
