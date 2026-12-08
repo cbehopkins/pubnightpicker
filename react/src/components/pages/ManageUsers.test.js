@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import ManageUsers, { ManageUserDetail } from "./ManageUsers";
@@ -21,12 +21,14 @@ const {
     useIsMobileViewMock,
     preferencesFormMock,
     requestLastOrdersMock,
+    notifyInfoMock,
 } = vi.hoisted(() => {
     return {
         useAllRolesMock: vi.fn(),
         useIsMobileViewMock: vi.fn(),
         preferencesFormMock: vi.fn(),
         requestLastOrdersMock: vi.fn(),
+        notifyInfoMock: vi.fn(),
     };
 });
 
@@ -48,6 +50,11 @@ vi.mock("../UI/Modal", () => ({
 
 vi.mock("../../utils/lastOrdersApi", () => ({
     requestLastOrders: requestLastOrdersMock,
+}));
+
+vi.mock("../../utils/notify", () => ({
+    notifyError: vi.fn(),
+    notifyInfo: notifyInfoMock,
 }));
 
 vi.mock("../../hooks/useRoles", () => {
@@ -83,8 +90,29 @@ vi.mock("firebase/firestore", () => {
     };
 });
 
+function renderManageUserDetail(uid) {
+    return render(
+        <MemoryRouter initialEntries={[`/admin/users/${uid}`]}>
+            <Routes>
+                <Route path="/admin/users/:userId" element={<ManageUserDetail />} />
+                <Route path="/admin/users" element={<div>Users list</div>} />
+            </Routes>
+        </MemoryRouter>
+    );
+}
+
+async function confirmAdminDeletion(email) {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete User" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+
+    const confirmation = await screen.findByLabelText(`Type ${email} to confirm.`);
+    fireEvent.change(confirmation, { target: { value: email } });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete User" }));
+}
+
 describe("ManageUsers responsive layout", () => {
     beforeEach(() => {
+        sessionStorage.clear();
         useAllRolesMock.mockReset();
         useIsMobileViewMock.mockReset();
         preferencesFormMock.mockClear();
@@ -189,5 +217,93 @@ describe("ManageUsers responsive layout", () => {
         expect(screen.getByRole("link", { name: "Back to Manage Users" }).getAttribute("href")).toBe("/admin/users");
         expect(screen.getByRole("checkbox", { name: "Admin" })).toBeTruthy();
         expect(screen.getByRole("checkbox", { name: "Can Chat" })).toBeTruthy();
+    });
+
+    it("submits confirmed user deletion through the Last Orders API", async () => {
+        useIsMobileViewMock.mockReturnValue(false);
+        requestLastOrdersMock.mockResolvedValueOnce({
+            users: [{ uid: "uid-a", name: "Alpha User", email: "alpha@example.com" }],
+        }).mockResolvedValueOnce({ request_id: "request-1", status: "pending" })
+            .mockResolvedValueOnce({ request_id: "request-1", status: "auth_delete_failed" });
+
+        renderManageUserDetail("uid-a");
+        await confirmAdminDeletion("alpha@example.com");
+
+        await waitFor(() => {
+            expect(requestLastOrdersMock).toHaveBeenLastCalledWith("/api/deletion-requests", {
+                method: "POST",
+                body: { target_uid: "uid-a" },
+            });
+        });
+        expect(await screen.findByText("Deletion failed with status auth_delete_failed. Deletion was not confirmed.")).toBeTruthy();
+        expect(sessionStorage.getItem("pubnightpicker.adminDeletionRequestId:admin-user:uid-a")).toBe("request-1");
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/deletion-requests/request-1",
+            expect.objectContaining({ method: "GET" })
+        );
+        expect(notifyInfoMock).toHaveBeenCalledWith("Deletion request accepted (pending). Request ID: request-1");
+    });
+
+    it("shows pending deletion status as queued or executing", async () => {
+        useIsMobileViewMock.mockReturnValue(false);
+        requestLastOrdersMock.mockResolvedValueOnce({
+            users: [{ uid: "uid-a", name: "Alpha User", email: "alpha@example.com" }],
+        }).mockResolvedValueOnce({ request_id: "request-1", status: "pending" })
+            .mockResolvedValueOnce({ request_id: "request-1", status: "pending" });
+
+        renderManageUserDetail("uid-a");
+        await confirmAdminDeletion("alpha@example.com");
+
+        expect(await screen.findByText("Deletion is pending (queued or being processed). Deletion is not confirmed complete.")).toBeTruthy();
+    });
+
+    it("reports completed deletion only after the status API confirms Auth deletion", async () => {
+        useIsMobileViewMock.mockReturnValue(false);
+        requestLastOrdersMock.mockResolvedValueOnce({
+            users: [{ uid: "uid-a", name: "Alpha User", email: "alpha@example.com" }],
+        }).mockResolvedValueOnce({ request_id: "request-1", status: "pending" })
+            .mockResolvedValueOnce({ request_id: "request-1", status: "auth_deleted" });
+
+        renderManageUserDetail("uid-a");
+        await confirmAdminDeletion("alpha@example.com");
+
+        expect(await screen.findByText("Deletion completed.")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Deletion confirmed" }).disabled).toBe(true);
+    });
+
+    it("restores terminal status when the deleted user is no longer listed", async () => {
+        sessionStorage.setItem("pubnightpicker.adminDeletionRequestId:admin-user:uid-a", "request-1");
+        useIsMobileViewMock.mockReturnValue(false);
+        requestLastOrdersMock.mockResolvedValueOnce({
+            users: [{ uid: "other-user", name: "Other User", email: "other@example.com" }],
+        }).mockResolvedValueOnce({ request_id: "request-1", status: "auth_delete_failed" });
+
+        renderManageUserDetail("uid-a");
+
+        expect(await screen.findByText("User not found.")).toBeTruthy();
+        expect(await screen.findByText("Deletion failed with status auth_delete_failed. Deletion was not confirmed.")).toBeTruthy();
+        expect(requestLastOrdersMock).toHaveBeenCalledWith(
+            "/api/deletion-requests/request-1",
+            expect.objectContaining({ method: "GET" })
+        );
+    });
+
+    it("prohibits deleting the signed-in administrator through Manage Users", async () => {
+        useIsMobileViewMock.mockReturnValue(false);
+        requestLastOrdersMock.mockResolvedValueOnce({
+            users: [{ uid: "admin-user", name: "Current Admin", email: "admin@example.com" }],
+        });
+
+        render(
+            <MemoryRouter initialEntries={["/admin/users/admin-user"]}>
+                <Routes>
+                    <Route path="/admin/users/:userId" element={<ManageUserDetail />} />
+                </Routes>
+            </MemoryRouter>
+        );
+
+        const deleteButton = await screen.findByRole("button", { name: "Delete User" });
+        expect(deleteButton.disabled).toBe(true);
+        expect(requestLastOrdersMock).toHaveBeenCalledTimes(1);
     });
 });
