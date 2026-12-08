@@ -1,3 +1,4 @@
+// Package permissions serves caller permission snapshots and global role-grant APIs.
 package permissions
 
 import (

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"last_orders/internal/lastorders/components/firebaseauth"
@@ -89,6 +90,46 @@ func TestPermissionStreamReturnsUnavailableBeforeAnySnapshot(t *testing.T) {
 	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "application/json") {
 		t.Fatalf("Content-Type = %q, want JSON error response", contentType)
 	}
+}
+
+func TestPermissionStreamSendsCompleteSnapshotsAfterRoleChanges(t *testing.T) {
+	firstFlush := make(chan struct{})
+	store := &testStore{watch: func(_ context.Context, _ string, update func(Permissions) error) error {
+		if err := update(Permissions{Permissions: map[string]bool{"admin": false, "canChat": true}}); err != nil {
+			return err
+		}
+		<-firstFlush
+		if err := update(Permissions{Permissions: map[string]bool{"admin": false, "canChat": false}}); err != nil {
+			return err
+		}
+		return context.Canceled
+	}}
+	endpoint := &Endpoint{Store: store}
+	mux := http.NewServeMux()
+	endpoint.Register(mux, testVerifier{})
+	request := httptest.NewRequest(http.MethodGet, "/api/permissions/stream", nil)
+	request.Header.Set("Authorization", "Bearer verified-token")
+	response := &flushSignalRecorder{ResponseRecorder: httptest.NewRecorder(), firstFlush: firstFlush}
+	mux.ServeHTTP(response, request)
+
+	body := response.Body.String()
+	if got := strings.Count(body, "event: permissions\n"); got != 2 {
+		t.Fatalf("permission event count = %d, want initial and updated snapshots: %s", got, body)
+	}
+	if !strings.Contains(body, `"canChat":true`) || !strings.Contains(body, `"canChat":false`) {
+		t.Fatalf("stream body does not contain both complete permission states: %s", body)
+	}
+}
+
+type flushSignalRecorder struct {
+	*httptest.ResponseRecorder
+	firstFlush chan struct{}
+	once       sync.Once
+}
+
+func (recorder *flushSignalRecorder) Flush() {
+	recorder.ResponseRecorder.Flush()
+	recorder.once.Do(func() { close(recorder.firstFlush) })
 }
 
 type testAdmins struct {
