@@ -138,7 +138,7 @@ describe("App routes", () => {
     useDispatchMock.mockReturnValue(vi.fn());
     useSelectorMock.mockReturnValue(null);
     useAuthStateMock.mockReturnValue([null, false]);
-    useRolesMock.mockReturnValue({});
+    useRolesMock.mockReturnValue({ roles: {}, status: "anonymous", errorMessage: null });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ groups: [{ id: "group-1", name: "ampubnight", visibility: "public" }] }),
@@ -158,7 +158,7 @@ describe("App routes", () => {
     useDispatchMock.mockReturnValue(dispatch);
     useSelectorMock.mockImplementation((selector) => selector(state));
     useAuthStateMock.mockReturnValue([{ uid: "admin-user" }, false]);
-    useRolesMock.mockReturnValue(roles);
+    useRolesMock.mockReturnValue({ roles, status: "ready", errorMessage: null });
 
     const { rerender } = render(<App />);
     await waitForApplication();

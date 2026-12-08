@@ -66,6 +66,7 @@ import (
 	logendpoint "last_orders/internal/lastorders/endpoints/log"
 	meetauditendpoint "last_orders/internal/lastorders/endpoints/meetaudit"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
+	permissionsendpoint "last_orders/internal/lastorders/endpoints/permissions"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
 	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
 	venuesendpoint "last_orders/internal/lastorders/endpoints/venues"
@@ -1352,6 +1353,14 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
 	groupEndpoint.Register(apiMux)
 	if application.firestoreClient != nil {
+		roleStore, err := permissionsendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init role permissions store: %w", err)
+		}
+		(&permissionsendpoint.Endpoint{
+			Store: roleStore, Grants: roleStore,
+			Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		}).Register(apiMux, cfg.AuthVerifier)
 		chatAuthorizer, err := chatendpoint.NewFirestoreAuthorizer(application.firestoreClient)
 		if err != nil {
 			return err

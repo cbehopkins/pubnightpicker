@@ -19,7 +19,11 @@ export default function useRole(roleName) {
         const typedState = /** @type {{ auth?: { roles?: import("../permissions").RolesMap } }} */ (state);
         return typedState.auth?.roles;
     });
-    return hasPermissionInRoles(roles, roleName, uid);
+    const status = useSelector((state) => {
+        const typedState = /** @type {{ auth?: { rolesStatus?: "loading" | "ready" | "stale" | "anonymous" } }} */ (state);
+        return typedState.auth?.rolesStatus;
+    });
+    return status === "ready" && hasPermissionInRoles(roles, roleName, uid);
 }
 
 /**
@@ -38,8 +42,12 @@ export function useRoleStatus(roleName) {
         const typedState = /** @type {{ auth?: { roles?: import("../permissions").RolesMap } }} */ (state);
         return typedState.auth?.roles;
     });
+    const status = useSelector((state) => {
+        const typedState = /** @type {{ auth?: { rolesStatus?: "loading" | "ready" | "stale" | "anonymous" } }} */ (state);
+        return typedState.auth?.rolesStatus;
+    });
     return {
-        hasPermission: hasPermissionInRoles(roles, roleName, uid),
-        loading: !roles || Object.keys(roles).length === 0,
+        hasPermission: status === "ready" && hasPermissionInRoles(roles, roleName, uid),
+        loading: status === "loading" || status === "stale",
     };
 }

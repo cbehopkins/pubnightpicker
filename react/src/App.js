@@ -2,7 +2,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams }
 import { useDispatch, useSelector } from "react-redux";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { auth } from "./firebase";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import useRoles from "./hooks/useRoles";
 import Login from "./components/login/Login";
 import Register from "./components/login/Register";
@@ -26,7 +26,7 @@ import Homepage from "./components/pages/Homepage";
 import HelpPage from "./components/pages/HelpPage";
 import useSelf from "./hooks/useSelf";
 import useWebPushLifecycle from "./hooks/useWebPushLifecycle";
-import { setRoles } from "./store/authSlice";
+import { setRoles, setRolesStatus } from "./store/authSlice";
 import { setGroupId } from "./store/groupSlice";
 import { DEFAULT_GROUP_NAME } from "./constants/groups";
 import { lastOrdersApiURL } from "./utils/lastOrdersApiURL";
@@ -190,13 +190,14 @@ function ResolvedApplication({ groupId }) {
 
     setDatabaseError(error)
   }, [setDatabaseError])
-  const roles = useRoles(user, loading, databaseErrorHandler)
-  useEffect(() => {
+  const roleState = useRoles(user, loading, databaseErrorHandler)
+  useLayoutEffect(() => {
     if (loading || uid !== authUid) {
       return;
     }
-    dispatch(setRoles(roles))
-  }, [roles, dispatch, loading, uid, authUid])
+    dispatch(setRoles(roleState.roles))
+    dispatch(setRolesStatus({ status: roleState.status, error: roleState.errorMessage }))
+  }, [roleState, dispatch, loading, uid, authUid])
 
   // Get the subscriptions up and running
   useUsersSource()

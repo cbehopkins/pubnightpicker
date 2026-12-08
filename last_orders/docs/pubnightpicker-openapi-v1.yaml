@@ -39,6 +39,8 @@ tags:
   - name: Diagnostics
     description: Authenticated operational diagnostics.
   - name: Account
+  - name: Permissions
+    description: Caller-effective permissions and administrator-managed explicit global grants.
 security:
   - bearerAuth: []
 paths:
@@ -150,6 +152,112 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503':
           description: Administrator authorization or configuration is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /permissions/stream:
+    get:
+      tags: [Permissions]
+      operationId: streamEffectivePermissions
+      summary: Stream the authenticated caller's effective permissions
+      description: |
+        Requires a verified Firebase ID token. The caller UID is derived only
+        from that token. Each `permissions` event contains a complete current
+        snapshot; only strict boolean `true` grants a permission. A global
+        administrator inherits every application permission, including
+        Group-scoped permissions. Reconnecting starts with a complete current
+        snapshot; intermediate updates are not replayed. Clients must treat
+        permissions as unknown while the stream is loading, disconnected or
+        stale, and Last Orders remains authoritative for protected operations.
+      responses:
+        '200':
+          description: Complete caller permission snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named permissions events with JSON CallerPermissions data.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Permission state or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/roles:
+    get:
+      tags: [Permissions]
+      operationId: listExplicitGlobalRoleGrants
+      summary: List explicit global role grants
+      description: |
+        Requires a verified global administrator. Returns only explicit grants
+        whose stored values are boolean `true`; inherited permissions are not
+        included. Responses use `Cache-Control: no-store`.
+      responses:
+        '200':
+          description: Explicit role-to-user assignments.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExplicitRoleGrants' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or role grants are unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/roles/{role}/members/{user_id}:
+    parameters:
+      - name: role
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: user_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Permissions]
+      operationId: grantGlobalRole
+      summary: Grant a global role to a user
+      description: Requires a verified global administrator. The backend rechecks the caller's authority in the grant transaction.
+      responses:
+        '204': { description: The explicit grant is present. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Role grants are unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [Permissions]
+      operationId: revokeGlobalRole
+      summary: Revoke a global role from a user
+      description: |
+        Requires a verified global administrator. The backend rechecks the
+        caller's authority in the transaction and prevents removing the last
+        global administrator. Direct Firestore role writes by old clients remain
+        outside this API guarantee until a separately authorised rules cutover.
+      responses:
+        '204': { description: The explicit grant is absent. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503':
+          description: Role grants are unavailable.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -2690,6 +2798,26 @@ components:
               code: internal_error
               message: An unexpected error occurred.
   schemas:
+    CallerPermissions:
+      type: object
+      additionalProperties: false
+      required: [permissions]
+      properties:
+        permissions:
+          type: object
+          description: Effective permissions for the verified caller; global administrators inherit every application permission.
+          additionalProperties: { type: boolean }
+    ExplicitRoleGrants:
+      type: object
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants:
+          type: object
+          description: Explicit global grants only; each listed UID has a strict boolean true grant.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: boolean, const: true }
     DiagnosticsConfiguration:
       type: object
       additionalProperties: false

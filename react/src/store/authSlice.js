@@ -11,6 +11,8 @@ import { createSlice } from "@reduxjs/toolkit";
  * @property {boolean} loggedIn
  * @property {string} email
  * @property {RolesMap} roles
+ * @property {"loading" | "ready" | "stale" | "anonymous"} rolesStatus
+ * @property {string | null} rolesError
  * @property {string | null} photoUrl
  * @property {string | null=} providerPhotoUrl
  * @property {string | null=} customPhotoUrl
@@ -27,7 +29,7 @@ import { createSlice } from "@reduxjs/toolkit";
  */
 
 /** @type {AuthState} */
-const initialState = { name: "", uid: null, loggedIn: false, email: "", roles: {}, photoUrl: null, providerPhotoUrl: null, customPhotoUrl: null };
+const initialState = { name: "", uid: null, loggedIn: false, email: "", roles: {}, rolesStatus: "loading", rolesError: null, photoUrl: null, providerPhotoUrl: null, customPhotoUrl: null };
 
 const authSlice = createSlice({
   name: "auth",
@@ -45,6 +47,8 @@ const authSlice = createSlice({
       state.loggedIn = uid !== null;
       state.email = action.payload.email || "";
       state.roles = sameUser ? state.roles : {};
+      state.rolesStatus = sameUser ? state.rolesStatus : "loading";
+      state.rolesError = sameUser ? state.rolesError : null;
       state.photoUrl = action.payload.photoUrl ?? null;
       state.providerPhotoUrl = action.payload.providerPhotoUrl ?? null;
       state.customPhotoUrl = action.payload.customPhotoUrl ?? null;
@@ -56,18 +60,23 @@ const authSlice = createSlice({
       state.loggedIn = false;
       state.email = "";
       state.roles = {};
+      state.rolesStatus = "anonymous";
+      state.rolesError = null;
       state.photoUrl = null;
       state.providerPhotoUrl = null;
       state.customPhotoUrl = null;
     },
     /** @param {AuthState} state @param {{ payload: RolesMap }} action */
     setRoles(state, action) {
-      // Store the full roles object from Firebase
-      // action.payload = { admin: { userId: true, ... }, known: { userId: true, ... } }
       state.roles = action.payload;
+    },
+    /** @param {AuthState} state @param {{ payload: { status: AuthState["rolesStatus"], error?: string | null } }} action */
+    setRolesStatus(state, action) {
+      state.rolesStatus = action.payload.status;
+      state.rolesError = action.payload.error || null;
     },
   },
 });
 
-export const { authAdded, clearAuth, setRoles } = authSlice.actions;
+export const { authAdded, clearAuth, setRoles, setRolesStatus } = authSlice.actions;
 export default authSlice.reducer;

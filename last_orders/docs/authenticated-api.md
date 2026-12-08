@@ -164,6 +164,25 @@ The stream sends an initial snapshot and subsequent full snapshots as
 return `401`, non-admin callers return `403`, and unavailable authorization or
 configuration returns `503`.
 
+## Permissions and Global Role Grants
+
+`GET /api/permissions/stream` requires a verified Firebase ID token and streams
+complete effective-permission snapshots for the verified caller only. It sends
+an initial `permissions` event and full snapshots after role changes. Reconnecting
+starts with a fresh complete snapshot; intermediate updates are not replayed. A
+stored role grants access only when its value is the boolean `true`. A global
+administrator inherits every application permission, including Group-scoped
+permissions. The frontend treats permissions as unknown while loading, stale or
+disconnected, but the backend remains authoritative for protected operations.
+
+`GET /api/admin/roles` and `PUT` or `DELETE
+/api/admin/roles/{role}/members/{user_id}` require verified global-administrator
+authority. The GET response contains explicit true grants only; inherited
+permissions are not represented as grants. Mutations recheck the caller inside
+the Firestore transaction, and revoking the last global administrator returns
+`409`. Direct role writes by older clients remain outside this API guarantee
+until a separately authorised Firestore rules cutover.
+
 ## Meet Action Audit
 
 `GET /api/admin/meet-action-audit/stream` requires a verified Firebase ID token

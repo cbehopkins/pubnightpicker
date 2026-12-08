@@ -22,6 +22,7 @@ const {
     preferencesFormMock,
     requestLastOrdersMock,
     notifyInfoMock,
+    setRoleGrantMock,
 } = vi.hoisted(() => {
     return {
         useAllRolesMock: vi.fn(),
@@ -29,6 +30,7 @@ const {
         preferencesFormMock: vi.fn(),
         requestLastOrdersMock: vi.fn(),
         notifyInfoMock: vi.fn(),
+        setRoleGrantMock: vi.fn(),
     };
 });
 
@@ -114,6 +116,7 @@ describe("ManageUsers responsive layout", () => {
     beforeEach(() => {
         sessionStorage.clear();
         useAllRolesMock.mockReset();
+        setRoleGrantMock.mockReset();
         useIsMobileViewMock.mockReset();
         preferencesFormMock.mockClear();
         requestLastOrdersMock.mockReset();
@@ -125,8 +128,13 @@ describe("ManageUsers responsive layout", () => {
             ],
         });
 
+        setRoleGrantMock.mockResolvedValue(undefined);
         useAllRolesMock.mockReturnValue({
-            admin: { "uid-a": true },
+            roles: { admin: { "uid-a": true } },
+            loading: false,
+            errorMessage: null,
+            retry: vi.fn(),
+            setRoleGrant: setRoleGrantMock,
         });
     });
 
@@ -159,6 +167,26 @@ describe("ManageUsers responsive layout", () => {
         expect(await screen.findByRole("table")).toBeTruthy();
         const alphaLink = screen.getByRole("link", { name: "Alpha User" });
         expect(alphaLink.getAttribute("href")).toBe("/admin/users/uid-a");
+    });
+
+    it("shows explicit grants separately from permissions inherited by an administrator", async () => {
+        useIsMobileViewMock.mockReturnValue(false);
+
+        render(
+            <MemoryRouter>
+                <ManageUsers />
+            </MemoryRouter>
+        );
+
+        const row = (await screen.findByRole("link", { name: "Alpha User" })).closest("tr");
+        expect(row.querySelector('input[name="admin"]').checked).toBe(true);
+        expect(row.querySelector('input[name="canChat"]').checked).toBe(false);
+        expect(screen.getByText(/explicit global grants/i)).toBeTruthy();
+
+        fireEvent.click(row.querySelector('input[name="canChat"]'));
+        await waitFor(() => {
+            expect(setRoleGrantMock).toHaveBeenCalledWith("canChat", "uid-a", true);
+        });
     });
 
     it("loads user records only through the admin list API", async () => {

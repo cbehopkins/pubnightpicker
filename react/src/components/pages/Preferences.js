@@ -80,7 +80,7 @@ function MyRoles() {
   const rolesList = useMemo(() => {
     if (!roles) return []
     return Object.entries(roles)
-      .filter(([, value]) => value === true || (typeof value === "object" && Object.keys(value).length > 0))
+      .filter(([, value]) => value === true)
       .map(([roleName]) => roleName)
       .sort()
   }, [roles])
