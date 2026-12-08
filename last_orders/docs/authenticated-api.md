@@ -180,8 +180,10 @@ disconnected, but the backend remains authoritative for protected operations.
 authority. The GET response contains explicit true grants only; inherited
 permissions are not represented as grants. Mutations recheck the caller inside
 the Firestore transaction, and revoking the last global administrator returns
-`409`. Direct role writes by older clients remain outside this API guarantee
-until a separately authorised Firestore rules cutover.
+`409`. Grant changes for a target with an active account-deletion request also
+return `409` and share the deletion transaction guard. Direct role writes by
+older clients remain outside this API guarantee until a separately authorised
+Firestore rules cutover.
 
 ## Meet Action Audit
 

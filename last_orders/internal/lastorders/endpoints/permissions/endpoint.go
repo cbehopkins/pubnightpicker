@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/globaladmin"
 )
@@ -177,6 +178,8 @@ func (endpoint *Endpoint) updateGrant(w http.ResponseWriter, r *http.Request, gr
 			firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Global administrator authority is required.")
 		case errors.Is(err, ErrLastGlobalAdmin):
 			firebaseauth.WriteError(w, http.StatusConflict, "last_global_administrator", "The last global administrator cannot be removed.")
+		case errors.Is(err, deletionguard.ErrDeletionInProgress):
+			firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "The account is being deleted.")
 		default:
 			firebaseauth.WriteError(w, http.StatusServiceUnavailable, "roles_unavailable", "Role grants could not be updated.")
 		}

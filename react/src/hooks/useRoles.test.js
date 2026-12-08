@@ -65,6 +65,15 @@ describe("useRoles", () => {
         }));
         expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
         expect(errorHandler).toHaveBeenLastCalledWith(null);
+
+        act(() => streams[0].onmessage({ event: "view_reset", data: "{}" }));
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
     });
 
     it("ignores late snapshots from a previous signed-in user", () => {

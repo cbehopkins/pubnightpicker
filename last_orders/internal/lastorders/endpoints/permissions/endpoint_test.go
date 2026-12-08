@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
@@ -241,5 +242,20 @@ func TestAdminGrantMutationReportsUnavailableStore(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT status = %d, want %d: %s", response.Code, http.StatusServiceUnavailable, response.Body.String())
+	}
+}
+
+func TestAdminGrantMutationRejectsAccountsBeingDeleted(t *testing.T) {
+	store := &testGrantStore{err: deletionguard.ErrDeletionInProgress}
+	endpoint := &Endpoint{Admins: &testAdmins{allowed: true}, Grants: store}
+	mux := http.NewServeMux()
+	endpoint.Register(mux, testVerifier{})
+	request := httptest.NewRequest(http.MethodPut, "/api/admin/roles/canChat/members/member-1", nil)
+	request.Header.Set("Authorization", "Bearer verified-token")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "account_deletion_in_progress") {
+		t.Fatalf("PUT response = %d %q, want 409 account_deletion_in_progress", response.Code, response.Body.String())
 	}
 }

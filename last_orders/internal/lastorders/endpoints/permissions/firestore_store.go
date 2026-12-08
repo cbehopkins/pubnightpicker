@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/globaladmin"
 )
 
@@ -102,6 +104,9 @@ func (store *FirestoreStore) SetExplicitGrant(ctx context.Context, actorUID, rol
 		adminGrants := adminDocument.Data()
 		if !globaladmin.HasGrant(adminGrants, actorUID) {
 			return ErrNotGlobalAdmin
+		}
+		if err := deletionguard.Check(ctx, transaction, store.client, uid, time.Now().UTC()); err != nil {
+			return err
 		}
 		var roleDocument *firestore.DocumentSnapshot
 		if role == "admin" {

@@ -230,12 +230,13 @@ paths:
       tags: [Permissions]
       operationId: grantGlobalRole
       summary: Grant a global role to a user
-      description: Requires a verified global administrator. The backend rechecks the caller's authority in the grant transaction.
+      description: Requires a verified global administrator. The backend rechecks the caller's authority in the grant transaction and rejects targets with an active account-deletion request.
       responses:
         '204': { description: The explicit grant is present. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503':
           description: Role grants are unavailable.
           content:
@@ -248,8 +249,10 @@ paths:
       description: |
         Requires a verified global administrator. The backend rechecks the
         caller's authority in the transaction and prevents removing the last
-        global administrator. Direct Firestore role writes by old clients remain
-        outside this API guarantee until a separately authorised rules cutover.
+        global administrator. Changes for a target with an active account-
+        deletion request are rejected. Direct Firestore role writes by old
+        clients remain outside this API guarantee until a separately authorised
+        rules cutover.
       responses:
         '204': { description: The explicit grant is absent. }
         '400': { $ref: '#/components/responses/BadRequest' }
