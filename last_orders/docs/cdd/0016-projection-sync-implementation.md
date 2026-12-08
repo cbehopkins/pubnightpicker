@@ -173,6 +173,9 @@ updates and restoration after transient catch-up gaps.
 **Follow-up:** Make backend-owned user deletion an early architecture feature,
 then tighten the transitional partial-profile/orphan rules. Housekeeping may
 repair leftovers in the meantime; do not depend on it for push eligibility.
+HandPump's weekly orphan-endpoint sweep removes endpoint documents after the
+private user profile is absent; the projection's private-profile requirement
+continues to suppress delivery independently of that sweep.
 
 ### Stage 6: Implement Cursor and Recovery Reads
 

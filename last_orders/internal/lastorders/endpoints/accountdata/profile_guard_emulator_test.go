@@ -2,15 +2,23 @@ package accountdata
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/endpoints/deletionrequests"
+	"last_orders/internal/lastorders/services/pushendpointcleanup"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -175,4 +183,237 @@ func TestProfileInitialisationIsIdempotentPartialAndHonoursDeletion(t *testing.T
 		}
 	}
 
+}
+
+func TestPushAPIMutationsComposeRefreshAndRespectDeletionGuard(t *testing.T) {
+	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if host == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	hostname, _, err := net.SplitHostPort(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := net.ParseIP(hostname)
+	if hostname != "localhost" && (address == nil || !address.IsLoopback()) {
+		t.Fatalf("Firestore emulator host %q is not loopback", host)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	projectID := fmt.Sprintf("demo-push-api-%d", time.Now().UnixNano())
+	client, err := firestore.NewClient(ctx, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	const uid = "push-api-user"
+	profile := client.Collection("users").Doc(uid)
+	if _, err := profile.Set(ctx, map[string]any{
+		"webPushEnabled":  true,
+		"pushPreferences": map[string]any{"globalChat": true, "eventChatMutedPollIds": []string{"existing-meet"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := &Endpoint{Client: client}
+	mux := http.NewServeMux()
+	endpoint.RegisterWithAuth(mux, testAuthVerifier{})
+	performAs := func(callerUID, method, path, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+callerUID)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+	perform := func(method, path, body string) *httptest.ResponseRecorder {
+		return performAs(uid, method, path, body)
+	}
+
+	start := make(chan struct{})
+	muteResponses := make(chan *httptest.ResponseRecorder, 2)
+	for _, meetID := range []string{"meet-a", "meet-b"} {
+		go func(meetID string) {
+			<-start
+			muteResponses <- perform(http.MethodPut, "/api/users/"+uid+"/push-preferences/muted-meets/"+meetID, "")
+		}(meetID)
+	}
+	close(start)
+	for range 2 {
+		if response := <-muteResponses; response.Code != http.StatusNoContent {
+			t.Fatalf("mute status=%d body=%s", response.Code, response.Body)
+		}
+	}
+	profileResponse := perform(http.MethodGet, "/api/users/"+uid+"/private-profile", "")
+	if profileResponse.Code != http.StatusOK {
+		t.Fatalf("private profile status=%d body=%s", profileResponse.Code, profileResponse.Body)
+	}
+	var profileData map[string]any
+	if err := json.Unmarshal(profileResponse.Body.Bytes(), &profileData); err != nil {
+		t.Fatal(err)
+	}
+	preferences := profileData["pushPreferences"].(map[string]any)
+	mutedMeets := preferences["eventChatMutedPollIds"].([]any)
+	mutedSet := make(map[string]bool, len(mutedMeets))
+	for _, raw := range mutedMeets {
+		mutedSet[raw.(string)] = true
+	}
+	for _, meetID := range []string{"existing-meet", "meet-a", "meet-b"} {
+		if !mutedSet[meetID] {
+			t.Fatalf("muted meets=%v, missing %q", mutedMeets, meetID)
+		}
+	}
+	if response := perform(http.MethodDelete, "/api/users/"+uid+"/push-preferences/muted-meets/meet-a", ""); response.Code != http.StatusNoContent {
+		t.Fatalf("unmute status=%d body=%s", response.Code, response.Body)
+	}
+	profileResponse = perform(http.MethodGet, "/api/users/"+uid+"/private-profile", "")
+	if err := json.Unmarshal(profileResponse.Body.Bytes(), &profileData); err != nil {
+		t.Fatal(err)
+	}
+	preferences = profileData["pushPreferences"].(map[string]any)
+	mutedMeets = preferences["eventChatMutedPollIds"].([]any)
+	mutedSet = make(map[string]bool, len(mutedMeets))
+	for _, raw := range mutedMeets {
+		mutedSet[raw.(string)] = true
+	}
+	if mutedSet["meet-a"] || !mutedSet["meet-b"] || !mutedSet["existing-meet"] {
+		t.Fatalf("unmute changed unrelated Meet preferences: %v", mutedMeets)
+	}
+	if strings.Contains(profileResponse.Body.String(), "push_endpoints") || strings.Contains(profileResponse.Body.String(), "p256dh") {
+		t.Fatalf("private profile exposed endpoint secrets: %s", profileResponse.Body)
+	}
+
+	privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := privateKey.PublicKey().Bytes()
+	registration, err := json.Marshal(PushEndpointRegistration{
+		Endpoint: "https://push.example.test/subscription/guarded",
+		P256DH:   base64.RawURLEncoding.EncodeToString(publicKey),
+		Auth:     base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	register := func(payload []byte) string {
+		response := perform(http.MethodPut, "/api/users/"+uid+"/push-endpoints", string(payload))
+		if response.Code != http.StatusOK {
+			t.Fatalf("registration status=%d body=%s", response.Code, response.Body)
+		}
+		var result struct {
+			EndpointID string `json:"endpoint_id"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(response.Body.String(), "push.example.test") || strings.Contains(response.Body.String(), "p256dh") {
+			t.Fatalf("registration response exposed subscription data: %s", response.Body)
+		}
+		return result.EndpointID
+	}
+	endpointID := register(registration)
+	if endpointID != "ep_2923053f" {
+		t.Fatalf("registration endpoint ID=%q, want browser-compatible ep_2923053f", endpointID)
+	}
+	endpointRef := profile.Collection("push_endpoints").Doc(endpointID)
+	first, err := endpointRef.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstCreatedAt := first.Data()["createdAt"].(time.Time)
+	if refreshedID := register(registration); refreshedID != endpointID {
+		t.Fatalf("refresh endpoint ID=%q, want %q", refreshedID, endpointID)
+	}
+	refreshed, err := endpointRef.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.Data()["active"] != true || !refreshed.Data()["createdAt"].(time.Time).Equal(firstCreatedAt) {
+		t.Fatalf("refreshed endpoint did not preserve active/createdAt: %v", refreshed.Data())
+	}
+	for range 2 {
+		if response := perform(http.MethodDelete, "/api/users/"+uid+"/push-endpoints/"+endpointID, ""); response.Code != http.StatusNoContent {
+			t.Fatalf("deactivation status=%d body=%s", response.Code, response.Body)
+		}
+	}
+	deactivated, err := endpointRef.Get(ctx)
+	if err != nil || deactivated.Data()["active"] != false {
+		t.Fatalf("endpoint deactivation data=%v err=%v", deactivated.Data(), err)
+	}
+	secondRegistration, err := json.Marshal(PushEndpointRegistration{
+		Endpoint: "https://push.example.test/subscription/other-device",
+		P256DH:   base64.RawURLEncoding.EncodeToString(publicKey),
+		Auth:     base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondEndpointID := register(secondRegistration)
+	if secondEndpointID == endpointID {
+		t.Fatalf("distinct browser subscriptions shared endpoint ID %q", endpointID)
+	}
+	secondEndpoint, err := profile.Collection("push_endpoints").Doc(secondEndpointID).Get(ctx)
+	if err != nil || secondEndpoint.Data()["active"] != true {
+		t.Fatalf("other device endpoint changed: data=%v err=%v", secondEndpoint.Data(), err)
+	}
+	profileResponse = perform(http.MethodGet, "/api/users/"+uid+"/private-profile", "")
+	if err := json.Unmarshal(profileResponse.Body.Bytes(), &profileData); err != nil || profileData["webPushEnabled"] != true {
+		t.Fatalf("endpoint deactivation changed global preference: profile=%v err=%v", profileData, err)
+	}
+
+	store, err := deletionrequests.NewFirestoreStore(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateRequest(ctx, uid, uid); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutation := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPut, "/api/users/" + uid + "/push-preferences/muted-meets/meet-after-delete", ""},
+		{http.MethodDelete, "/api/users/" + uid + "/push-endpoints/" + endpointID, ""},
+		{http.MethodPatch, "/api/users/" + uid + "/private-profile", `{"webPushEnabled":true}`},
+	} {
+		if response := perform(mutation.method, mutation.path, mutation.body); response.Code != http.StatusConflict {
+			t.Fatalf("guarded %s %s status=%d body=%s", mutation.method, mutation.path, response.Code, response.Body)
+		}
+	}
+
+	const racingUID = "push-registration-race-user"
+	if _, err := client.Collection("users").Doc(racingUID).Set(ctx, map[string]any{"webPushEnabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateRequest(ctx, racingUID, racingUID); err != nil {
+		t.Fatal(err)
+	}
+	raceRegistration, err := json.Marshal(PushEndpointRegistration{
+		Endpoint: "https://push.example.test/subscription/race",
+		P256DH:   base64.RawURLEncoding.EncodeToString(publicKey),
+		Auth:     base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raceEndpointRef := client.Collection("users").Doc(racingUID).Collection("push_endpoints").Doc(pushEndpointID("https://push.example.test/subscription/race"))
+	registrationResponse := performAs(racingUID, http.MethodPut, "/api/users/"+racingUID+"/push-endpoints", string(raceRegistration))
+	if registrationResponse.Code != http.StatusOK {
+		t.Fatalf("registration after deletion admission status=%d body=%s", registrationResponse.Code, registrationResponse.Body)
+	}
+	if _, err := raceEndpointRef.Get(ctx); err != nil {
+		t.Fatalf("late endpoint missing before profile cleanup: %v", err)
+	}
+	if _, err := client.Collection("users").Doc(racingUID).Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := pushendpointcleanup.SweepOrphaned(ctx, client)
+	if err != nil || removed != 1 {
+		t.Fatalf("orphan sweep removed=%d err=%v, want 1 and nil", removed, err)
+	}
+	if _, err := raceEndpointRef.Get(ctx); status.Code(err) != codes.NotFound {
+		t.Fatalf("orphan endpoint remains after housekeeping; err=%v", err)
+	}
 }

@@ -226,6 +226,11 @@ streams; it does not invalidate cursors held by disconnected clients.
 	handling as an early feature of the new architecture. Until then, housekeeping
 	may repair leftovers, but is not required to exclude known deleted users from
 	push eligibility.
+- HandPump runs a weekly Firestore housekeeping sweep that deletes endpoint
+	documents whose private `users/{id}` profile is absent. Endpoint registration
+	may race account-deletion endpoint cleanup and leave an orphan until this sweep;
+	orphan endpoints remain ineligible for push delivery and are not protected by
+	the deletion guard.
 
 Define authorised public/private API representations before exposing profiles.
 A combined internal resource must not imply public exposure of private user

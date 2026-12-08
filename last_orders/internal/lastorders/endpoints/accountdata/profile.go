@@ -2,12 +2,18 @@ package accountdata
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"last_orders/internal/lastorders/components/deletionguard"
@@ -36,6 +42,15 @@ type UserRecord struct {
 	Fields map[string]any `json:"-"`
 }
 
+type PushEndpointRegistration struct {
+	Endpoint   string `json:"endpoint"`
+	P256DH     string `json:"p256dh"`
+	Auth       string `json:"auth"`
+	UserAgent  string `json:"user_agent"`
+	Platform   string `json:"platform"`
+	AppVersion string `json:"app_version"`
+}
+
 type PublicProfileChange struct {
 	Kind   string
 	Record UserRecord
@@ -55,6 +70,9 @@ type Repository interface {
 	WatchPublicProfiles(context.Context) (PublicProfileStream, error)
 	PatchPublic(context.Context, string, map[string]any) error
 	PatchPrivate(context.Context, string, map[string]any) error
+	ChangeMutedMeet(context.Context, string, string, bool) error
+	RegisterPushEndpoint(context.Context, string, PushEndpointRegistration) (string, error)
+	DeactivatePushEndpoint(context.Context, string, string) error
 	ListUsers(context.Context) ([]UserRecord, error)
 }
 
@@ -80,7 +98,188 @@ func (e *Endpoint) registerProfiles(mux *http.ServeMux, auth firebaseauth.Verifi
 	mux.Handle("PATCH /api/users/{uid}/public-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.patchPublicProfile)))
 	mux.Handle("GET /api/users/{uid}/private-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.getPrivateProfile)))
 	mux.Handle("PATCH /api/users/{uid}/private-profile", firebaseauth.Middleware(auth, http.HandlerFunc(e.patchPrivateProfile)))
+	mux.Handle("PUT /api/users/{uid}/push-preferences/muted-meets/{meet_id}", firebaseauth.Middleware(auth, http.HandlerFunc(e.muteMeet)))
+	mux.Handle("DELETE /api/users/{uid}/push-preferences/muted-meets/{meet_id}", firebaseauth.Middleware(auth, http.HandlerFunc(e.unmuteMeet)))
+	mux.Handle("PUT /api/users/{uid}/push-endpoints", firebaseauth.Middleware(auth, http.HandlerFunc(e.registerPushEndpoint)))
+	mux.Handle("DELETE /api/users/{uid}/push-endpoints/{endpoint_id}", firebaseauth.Middleware(auth, http.HandlerFunc(e.deactivatePushEndpoint)))
 	mux.Handle("GET /api/admin/users", firebaseauth.Middleware(auth, http.HandlerFunc(e.listUsers)))
+}
+
+func (e *Endpoint) registerPushEndpoint(w http.ResponseWriter, r *http.Request) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	uid := r.PathValue("uid")
+	if uid == "" || principal.UID != uid {
+		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Only the signed-in user may manage this browser's push subscription.")
+		return
+	}
+	if e.Repository == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "Push subscriptions are temporarily unavailable.")
+		return
+	}
+	registration, err := decodePushEndpointRegistration(r)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "malformed_write", err.Error())
+		return
+	}
+	endpointID, err := e.Repository.RegisterPushEndpoint(r.Context(), uid, registration)
+	if err != nil {
+		e.writePushEndpointError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"endpoint_id": endpointID})
+}
+
+func (e *Endpoint) deactivatePushEndpoint(w http.ResponseWriter, r *http.Request) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	uid := r.PathValue("uid")
+	endpointID := r.PathValue("endpoint_id")
+	if uid == "" || principal.UID != uid {
+		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Only the signed-in user may manage this browser's push subscription.")
+		return
+	}
+	if !validPushEndpointID(endpointID) {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "malformed_write", "A valid push endpoint ID is required.")
+		return
+	}
+	if e.Repository == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "Push subscriptions are temporarily unavailable.")
+		return
+	}
+	if err := e.Repository.DeactivatePushEndpoint(r.Context(), uid, endpointID); err != nil {
+		e.writePushEndpointError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (e *Endpoint) writePushEndpointError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, deletionguard.ErrDeletionInProgress):
+		firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "Push subscriptions cannot be changed while account deletion is in progress.")
+	case errors.Is(err, errDocumentMissing):
+		firebaseauth.WriteError(w, http.StatusNotFound, "private_profile_not_found", "The private profile was not found.")
+	case errors.Is(err, errPushEndpointIDConflict):
+		firebaseauth.WriteError(w, http.StatusConflict, "push_endpoint_conflict", "The push endpoint ID is already associated with another subscription.")
+	default:
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The push subscription could not be updated.")
+	}
+}
+
+func decodePushEndpointRegistration(r *http.Request) (PushEndpointRegistration, error) {
+	input, err := decodeObject(r)
+	if err != nil || input == nil {
+		return PushEndpointRegistration{}, errors.New("request body must be a JSON object")
+	}
+	for field := range input {
+		switch field {
+		case "endpoint", "p256dh", "auth", "user_agent", "platform", "app_version":
+		default:
+			return PushEndpointRegistration{}, errors.New("request contains an unsupported push-endpoint field")
+		}
+	}
+	var registration PushEndpointRegistration
+	if err := json.Unmarshal(rawObject(input), &registration); err != nil {
+		return PushEndpointRegistration{}, errors.New("push-endpoint fields have invalid types")
+	}
+	if !validPushEndpointRegistration(registration) {
+		return PushEndpointRegistration{}, errors.New("push endpoint or subscription keys are invalid")
+	}
+	return registration, nil
+}
+
+func rawObject(input map[string]json.RawMessage) []byte {
+	encoded, _ := json.Marshal(input)
+	return encoded
+}
+
+func validPushEndpointRegistration(registration PushEndpointRegistration) bool {
+	if len(registration.Endpoint) > 2048 || len(registration.UserAgent) > 1024 || len(registration.Platform) > 256 || len(registration.AppVersion) > 128 {
+		return false
+	}
+	parsed, err := url.ParseRequestURI(registration.Endpoint)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return false
+	}
+	publicKey, publicKeyErr := base64.RawURLEncoding.DecodeString(registration.P256DH)
+	authSecret, authErr := base64.RawURLEncoding.DecodeString(registration.Auth)
+	if publicKeyErr != nil || authErr != nil || len(authSecret) != 16 {
+		return false
+	}
+	_, publicKeyErr = ecdh.P256().NewPublicKey(publicKey)
+	return publicKeyErr == nil
+}
+
+func pushEndpointID(endpoint string) string {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(endpoint))
+	return fmt.Sprintf("ep_%x", hash.Sum32())
+}
+
+func validPushEndpointID(endpointID string) bool {
+	if !strings.HasPrefix(endpointID, "ep_") {
+		return false
+	}
+	encoded := strings.TrimPrefix(endpointID, "ep_")
+	if len(encoded) == 0 || len(encoded) > 8 {
+		return false
+	}
+	_, err := hex.DecodeString(encoded)
+	return err == nil
+}
+
+func (e *Endpoint) muteMeet(w http.ResponseWriter, r *http.Request) {
+	e.changeMeetMute(w, r, true)
+}
+
+func (e *Endpoint) unmuteMeet(w http.ResponseWriter, r *http.Request) {
+	e.changeMeetMute(w, r, false)
+}
+
+func (e *Endpoint) changeMeetMute(w http.ResponseWriter, r *http.Request, muted bool) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return
+	}
+	uid := r.PathValue("uid")
+	meetID := r.PathValue("meet_id")
+	if uid == "" || meetID == "" {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "malformed_write", "A user and Meet ID are required.")
+		return
+	}
+	allowed, err := e.ownerOrGlobalAdmin(r.Context(), principal.UID, uid)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "authorization_unavailable", "User authorization is temporarily unavailable.")
+		return
+	}
+	if !allowed {
+		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Only the profile owner or a global administrator may update notification preferences.")
+		return
+	}
+	if e.Repository == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "User profiles are temporarily unavailable.")
+		return
+	}
+	if err := e.Repository.ChangeMutedMeet(r.Context(), uid, meetID, muted); err != nil {
+		switch {
+		case errors.Is(err, deletionguard.ErrDeletionInProgress):
+			firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "Notification preferences cannot be updated while account deletion is in progress.")
+		case errors.Is(err, errDocumentMissing):
+			firebaseauth.WriteError(w, http.StatusNotFound, "private_profile_not_found", "The private profile was not found.")
+		default:
+			firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The notification preference could not be updated.")
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (e *Endpoint) streamPublicProfiles(w http.ResponseWriter, r *http.Request) {
@@ -322,13 +521,7 @@ func (e *Endpoint) getPrivateProfile(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusNotFound, "private_profile_not_found", "The private profile was not found.")
 		return
 	}
-	response := make(map[string]any)
-	for field := range privateProfileFields {
-		if value, ok := data[field]; ok {
-			response[field] = value
-		}
-	}
-	writeJSON(w, http.StatusOK, response)
+	writeJSON(w, http.StatusOK, projectPrivateProfile(data))
 }
 
 func (e *Endpoint) ownerOrGlobalAdmin(ctx context.Context, callerUID, targetUID string) (bool, error) {
@@ -577,6 +770,20 @@ func projectPrivateProfile(data map[string]any) map[string]any {
 	response := make(map[string]any)
 	for field := range privateProfileFields {
 		if value, ok := data[field]; ok {
+			if field == "pushPreferences" {
+				preferences, valid := value.(map[string]any)
+				if !valid {
+					continue
+				}
+				allowed := make(map[string]any, len(preferences))
+				for preference := range pushPreferenceFields {
+					if setting, exists := preferences[preference]; exists {
+						allowed[preference] = setting
+					}
+				}
+				response[field] = allowed
+				continue
+			}
 			response[field] = value
 		}
 	}
@@ -674,6 +881,82 @@ func (r *firestoreRepository) PatchPrivate(ctx context.Context, uid string, fiel
 			return err
 		}
 		return transaction.Update(ref, updates)
+	})
+}
+
+func (r *firestoreRepository) ChangeMutedMeet(ctx context.Context, uid, meetID string, muted bool) error {
+	ref := r.client.Collection("users").Doc(uid)
+	value := any(firestore.ArrayRemove(meetID))
+	if muted {
+		value = firestore.ArrayUnion(meetID)
+	}
+	return r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, r.client, uid, time.Now().UTC()); err != nil {
+			return err
+		}
+		if _, err := transaction.Get(ref); status.Code(err) == codes.NotFound {
+			return errDocumentMissing
+		} else if err != nil {
+			return err
+		}
+		return transaction.Update(ref, []firestore.Update{{Path: "pushPreferences.eventChatMutedPollIds", Value: value}})
+	})
+}
+
+func (r *firestoreRepository) RegisterPushEndpoint(ctx context.Context, uid string, registration PushEndpointRegistration) (string, error) {
+	endpointID := pushEndpointID(registration.Endpoint)
+	profileRef := r.client.Collection("users").Doc(uid)
+	endpointRef := profileRef.Collection("push_endpoints").Doc(endpointID)
+	err := r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if _, err := transaction.Get(profileRef); status.Code(err) == codes.NotFound {
+			return errDocumentMissing
+		} else if err != nil {
+			return err
+		}
+		createdAt := any(firestore.ServerTimestamp)
+		current, err := transaction.Get(endpointRef)
+		if err == nil {
+			currentData := current.Data()
+			if existingEndpoint, _ := currentData["endpoint"].(string); existingEndpoint != "" && existingEndpoint != registration.Endpoint {
+				return errPushEndpointIDConflict
+			}
+			if value, exists := currentData["createdAt"]; exists {
+				createdAt = value
+			}
+		} else if status.Code(err) != codes.NotFound {
+			return err
+		}
+		return transaction.Set(endpointRef, map[string]any{
+			"endpoint": registration.Endpoint, "p256dh": registration.P256DH, "auth": registration.Auth,
+			"active": true, "createdAt": createdAt, "lastSeenAt": firestore.ServerTimestamp, "disabledAt": nil,
+			"userAgent": registration.UserAgent, "platform": registration.Platform, "appVersion": registration.AppVersion,
+		}, firestore.MergeAll)
+	})
+	return endpointID, err
+}
+
+func (r *firestoreRepository) DeactivatePushEndpoint(ctx context.Context, uid, endpointID string) error {
+	profileRef := r.client.Collection("users").Doc(uid)
+	endpointRef := profileRef.Collection("push_endpoints").Doc(endpointID)
+	return r.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		if err := deletionguard.Check(ctx, transaction, r.client, uid, time.Now().UTC()); err != nil {
+			return err
+		}
+		if _, err := transaction.Get(profileRef); status.Code(err) == codes.NotFound {
+			return errDocumentMissing
+		} else if err != nil {
+			return err
+		}
+		if _, err := transaction.Get(endpointRef); status.Code(err) == codes.NotFound {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		return transaction.Update(endpointRef, []firestore.Update{
+			{Path: "active", Value: false},
+			{Path: "disabledAt", Value: firestore.ServerTimestamp},
+			{Path: "lastSeenAt", Value: firestore.ServerTimestamp},
+		})
 	})
 }
 
@@ -785,4 +1068,7 @@ func (r *firestoreRepository) ListUsers(ctx context.Context) ([]UserRecord, erro
 	return result, nil
 }
 
-var errDocumentMissing = errors.New("document missing")
+var (
+	errDocumentMissing        = errors.New("document missing")
+	errPushEndpointIDConflict = errors.New("push endpoint ID conflict")
+)

@@ -803,7 +803,18 @@ paths:
                   notificationEmail: { type: string }
                   notificationEmailEnabled: { type: boolean }
                   openPollEmailEnabled: { type: boolean }
+                  webPushEnabled: { type: boolean }
                   defaultArrivalTime: { type: string, nullable: true }
+                  pushPreferences:
+                    type: object
+                    properties:
+                      pollOpens: { type: boolean }
+                      pollCompletes: { type: boolean }
+                      globalChat: { type: boolean }
+                      eventChat: { type: boolean }
+                      eventChatMutedPollIds:
+                        type: array
+                        items: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -842,6 +853,123 @@ paths:
             application/json:
               schema:
                 type: object
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-preferences/muted-meets/{meet_id}:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: meet_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Account]
+      operationId: muteMeetChatNotifications
+      summary: Mute chat notifications for one Meet
+      description: |
+        Allowed for the profile owner or a verified global administrator. The
+        Firestore array addition is atomic, so concurrent browser updates for
+        different Meets compose. The write participates in the durable account
+        deletion guard. This operation changes preference only; it does not
+        manage a browser subscription.
+      responses:
+        '204': { description: Meet mute applied; repeated requests are idempotent. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+    delete:
+      tags: [Account]
+      operationId: unmuteMeetChatNotifications
+      summary: Unmute chat notifications for one Meet
+      description: Allowed for the profile owner or a verified global administrator. The Firestore array removal is atomic and participates in the durable account deletion guard.
+      responses:
+        '204': { description: Meet mute removed; repeated requests are idempotent. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-endpoints:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Account]
+      operationId: registerOrRefreshBrowserPushEndpoint
+      summary: Register or refresh the caller's browser push endpoint
+      description: |
+        Owner only; global administrator preference access does not grant
+        management of another user's browser subscription. The server derives
+        a stable endpoint ID and requires the private user profile to exist.
+        Registration intentionally does not participate in the account deletion
+        guard. A registration that races endpoint cleanup may leave an orphan
+        endpoint until the weekly HandPump housekeeping sweep removes it.
+        Orphan endpoints are ineligible for push delivery. Repeating the request
+        refreshes the same record. Subscription secrets are accepted only in
+        this request, are never logged, and are not returned by profile APIs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint: { type: string, format: uri, maxLength: 2048 }
+                p256dh: { type: string, description: Base64url-encoded uncompressed P-256 public key. }
+                auth: { type: string, description: Base64url-encoded Web Push authentication secret. }
+                user_agent: { type: string, maxLength: 1024 }
+                platform: { type: string, maxLength: 256 }
+                app_version: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: The stable, non-secret endpoint identifier.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [endpoint_id]
+                properties:
+                  endpoint_id: { type: string, pattern: '^ep_[a-f0-9]{1,8}$' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-endpoints/{endpoint_id}:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: endpoint_id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^ep_[a-f0-9]{1,8}$' }
+    delete:
+      tags: [Account]
+      operationId: deactivateBrowserPushEndpoint
+      summary: Deactivate the caller's browser push endpoint
+      description: |
+        Owner only. Does not change the account-wide webPushEnabled preference
+        or another device's endpoint. The write participates in the durable
+        account deletion guard. Deleting an already missing endpoint succeeds.
+      responses:
+        '204': { description: Endpoint deactivated; repeated requests are idempotent. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }

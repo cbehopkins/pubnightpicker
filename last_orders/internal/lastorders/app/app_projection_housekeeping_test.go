@@ -107,6 +107,53 @@ func TestRegisterOnDemandProjectionHousekeepingUsesOneMinuteTimer(t *testing.T) 
 	}
 }
 
+func TestRegisterOrphanPushEndpointHousekeepingUsesWeeklyTimer(t *testing.T) {
+	instant := time.Date(2026, time.December, 2, 12, 0, 0, 0, time.UTC)
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseStore, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = baseStore.Close() })
+	cellarStore, err := publicsqlite.NewStore(baseStore.DB(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := cellar.New(cellarStore, cellar.Config{Clock: projectionHousekeepingTestClock{instant: instant}})
+	logger := slog.New(slog.NewTextHandler(&strings.Builder{}, nil))
+
+	timer, err := registerOrphanPushEndpointHousekeeping(runtime, logger, func(context.Context) (int, error) {
+		return 0, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timer == nil {
+		t.Fatal("weekly orphan endpoint timer is nil")
+	}
+	active, err := cellarStore.ListActive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 1 || len(active[0].Steps) != 1 || active[0].Steps[0].HandlerName != "push-endpoint.orphan-housekeeping" {
+		t.Fatalf("scheduled timer cells=%+v", active)
+	}
+	var timerConfig cellar.TimerConfig
+	if err := json.Unmarshal(active[0].Steps[0].Payload, &timerConfig); err != nil {
+		t.Fatal(err)
+	}
+	if timerConfig.Interval != 7*24*time.Hour || timerConfig.Mode != cellar.TimerFixedRate {
+		t.Fatalf("timer config=%+v, want weekly fixed-rate timer", timerConfig)
+	}
+	wantFirstRun := instant.Add(7 * 24 * time.Hour)
+	if active[0].NotBefore == nil || !active[0].NotBefore.Equal(wantFirstRun) {
+		t.Fatalf("first occurrence=%v, want %v", active[0].NotBefore, wantFirstRun)
+	}
+}
+
 func TestSweepOnDemandProjectionsContinuesAfterProjectionFailure(t *testing.T) {
 	var logs strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logs, nil))

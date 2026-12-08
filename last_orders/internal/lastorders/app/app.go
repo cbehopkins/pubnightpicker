@@ -85,6 +85,7 @@ import (
 	logsvc "last_orders/internal/lastorders/services/log"
 	meetwritesvc "last_orders/internal/lastorders/services/meetwrite"
 	"last_orders/internal/lastorders/services/messagecleanup"
+	"last_orders/internal/lastorders/services/pushendpointcleanup"
 	"last_orders/internal/lastorders/services/votecleanup"
 	"last_orders/internal/lastorders/truths"
 
@@ -595,6 +596,15 @@ func New(cfg Config) (application *App, err error) {
 		}
 		if housekeepingTimer != nil {
 			periodicTimers = append(periodicTimers, housekeepingTimer)
+		}
+		if firestoreClient != nil {
+			orphanEndpointTimer, err := registerOrphanPushEndpointHousekeeping(cellarRuntime, cfg.Logger, func(ctx context.Context) (int, error) {
+				return pushendpointcleanup.SweepOrphaned(ctx, firestoreClient)
+			})
+			if err != nil {
+				return nil, err
+			}
+			periodicTimers = append(periodicTimers, orphanEndpointTimer)
 		}
 		if currentMeetCacheService != nil {
 			midnightTimer, err := registerCurrentMeetProjectionMidnightRetirement(cellarRuntime, currentMeetCacheService, cfg.Logger)
@@ -1587,6 +1597,36 @@ func registerOnDemandProjectionHousekeeping(runtime *cellar.Cellar, clock cellar
 		Mode:     cellar.TimerFixedRate,
 	}, func(ctx context.Context) error {
 		sweepOnDemandProjections(ctx, clock.Now(), logger, sweeps)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := timer.Register(runtime); err != nil {
+		return nil, err
+	}
+	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
+		return nil, err
+	}
+	return timer, nil
+}
+
+func registerOrphanPushEndpointHousekeeping(runtime *cellar.Cellar, logger *slog.Logger, sweep func(context.Context) (int, error)) (*cellar.Timer, error) {
+	if sweep == nil {
+		return nil, fmt.Errorf("orphan push endpoint sweep is required")
+	}
+	timer, err := cellar.NewTimer("push-endpoint.orphan-housekeeping", cellar.TimerConfig{
+		Interval: 7 * 24 * time.Hour,
+		Mode:     cellar.TimerFixedRate,
+	}, func(ctx context.Context) error {
+		removed, err := sweep(ctx)
+		if err != nil {
+			logger.Error("orphan push endpoint housekeeping failed", "err", err)
+			return nil
+		}
+		if removed > 0 {
+			logger.Info("orphan push endpoints removed", "count", removed)
+		}
 		return nil
 	})
 	if err != nil {

@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import {
-    deactivateCurrentWebPushEndpoint,
     enableWebPush,
     hasCurrentWebPushSubscription,
     registerPushServiceWorker,
+    releasePushSignOut,
     touchCurrentWebPushEndpoint,
     webPushStatus,
 } from "../push/webPush";
@@ -32,12 +32,13 @@ function showForegroundBrowserNotification(notificationPayload) {
 }
 
 export default function useWebPushLifecycle(uid) {
-    const previousUidRef = useRef(uid || null);
-
     useEffect(() => {
         const status = webPushStatus();
         if (!status.featureEnabled || !status.supported) {
             return;
+        }
+        if (uid) {
+            releasePushSignOut(uid);
         }
 
         let cancelled = false;
@@ -121,13 +122,5 @@ export default function useWebPushLifecycle(uid) {
             cancelled = true;
             navigator.serviceWorker.removeEventListener("message", handleServiceWorkerMessage);
         };
-    }, [uid]);
-
-    useEffect(() => {
-        const previousUid = previousUidRef.current;
-        if (previousUid && !uid) {
-            void deactivateCurrentWebPushEndpoint(previousUid, { unsubscribe: true });
-        }
-        previousUidRef.current = uid || null;
     }, [uid]);
 }

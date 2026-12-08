@@ -2,6 +2,10 @@ package accountdata
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,16 +26,31 @@ func (testAuthVerifier) Verify(_ context.Context, token string) (firebaseauth.Pr
 }
 
 type testRepository struct {
-	public         map[string]map[string]any
-	private        map[string]map[string]any
-	globalAdmins   map[string]bool
-	publicPatches  map[string]map[string]any
-	privatePatches map[string]map[string]any
-	patchErr       error
-	ensureErr      error
-	ensureCalls    int
-	publicStream   PublicProfileStream
-	publicStreams  []PublicProfileStream
+	public            map[string]map[string]any
+	private           map[string]map[string]any
+	globalAdmins      map[string]bool
+	publicPatches     map[string]map[string]any
+	privatePatches    map[string]map[string]any
+	mutedMeetChanges  []mutedMeetChange
+	pushRegistrations []PushEndpointRegistration
+	pushDeactivations []string
+	endpointErr       error
+	patchErr          error
+	ensureErr         error
+	ensureCalls       int
+	publicStream      PublicProfileStream
+	publicStreams     []PublicProfileStream
+}
+
+type mutedMeetChange struct {
+	uid    string
+	meetID string
+	muted  bool
+}
+
+type pushEndpointChange struct {
+	uid        string
+	endpointID string
 }
 
 type testPublicProfileStream struct {
@@ -110,6 +129,27 @@ func (r *testRepository) PatchPrivate(_ context.Context, uid string, fields map[
 		r.privatePatches = make(map[string]map[string]any)
 	}
 	r.privatePatches[uid] = fields
+	return nil
+}
+
+func (r *testRepository) ChangeMutedMeet(_ context.Context, uid, meetID string, muted bool) error {
+	r.mutedMeetChanges = append(r.mutedMeetChanges, mutedMeetChange{uid: uid, meetID: meetID, muted: muted})
+	return nil
+}
+
+func (r *testRepository) RegisterPushEndpoint(_ context.Context, uid string, registration PushEndpointRegistration) (string, error) {
+	if r.endpointErr != nil {
+		return "", r.endpointErr
+	}
+	r.pushRegistrations = append(r.pushRegistrations, registration)
+	return "ep_1234abcd", nil
+}
+
+func (r *testRepository) DeactivatePushEndpoint(_ context.Context, uid, endpointID string) error {
+	if r.endpointErr != nil {
+		return r.endpointErr
+	}
+	r.pushDeactivations = append(r.pushDeactivations, uid+":"+endpointID)
 	return nil
 }
 
@@ -319,8 +359,11 @@ func TestPublicProfileOwnerGet(t *testing.T) {
 
 func TestPrivateProfileOwnerGet(t *testing.T) {
 	repository := &testRepository{
-		public:       map[string]map[string]any{},
-		private:      map[string]map[string]any{"owner": {"notificationEmail": "private@example.com", "notificationEmailEnabled": true, "name": "Do not expose"}},
+		public: map[string]map[string]any{},
+		private: map[string]map[string]any{"owner": {
+			"notificationEmail": "private@example.com", "notificationEmailEnabled": true, "name": "Do not expose",
+			"pushPreferences": map[string]any{"globalChat": true, "endpoint": "https://secret.example.test", "p256dh": "private-key", "auth": "private-auth"},
+		}},
 		globalAdmins: map[string]bool{},
 	}
 	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
@@ -341,6 +384,9 @@ func TestPrivateProfileOwnerGet(t *testing.T) {
 	}
 	if contains(body, "Do not expose") {
 		t.Fatalf("private profile exposed unrelated field: %s", body)
+	}
+	if !contains(body, `"globalChat":true`) || contains(body, "secret.example.test") || contains(body, "private-key") || contains(body, "private-auth") {
+		t.Fatalf("private profile did not project safe push preferences: %s", body)
 	}
 }
 
@@ -457,6 +503,117 @@ func TestPrivateProfileOwnerPartialPatch(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported private status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+func TestOwnerCanChangeMeetChatMuteThroughAuthenticatedAPI(t *testing.T) {
+	repository := &testRepository{
+		public:       map[string]map[string]any{},
+		private:      map[string]map[string]any{"owner": {}, "target": {}},
+		globalAdmins: map[string]bool{"admin": true},
+	}
+	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPut, "/api/users/owner/push-preferences/muted-meets/meet-1", nil)
+	request.Header.Set("Authorization", "Bearer owner")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, http.StatusNoContent)
+	}
+	if len(repository.mutedMeetChanges) != 1 || repository.mutedMeetChanges[0] != (mutedMeetChange{uid: "owner", meetID: "meet-1", muted: true}) {
+		t.Fatalf("muted meet changes=%+v", repository.mutedMeetChanges)
+	}
+
+	request = httptest.NewRequest(http.MethodDelete, "/api/users/target/push-preferences/muted-meets/meet-1", nil)
+	request.Header.Set("Authorization", "Bearer admin")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || repository.mutedMeetChanges[1] != (mutedMeetChange{uid: "target", meetID: "meet-1", muted: false}) {
+		t.Fatalf("admin unmute status=%d changes=%+v body=%s", response.Code, repository.mutedMeetChanges, response.Body)
+	}
+
+	request = httptest.NewRequest(http.MethodPut, "/api/users/target/push-preferences/muted-meets/meet-2", nil)
+	request.Header.Set("Authorization", "Bearer other")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("unrelated caller status=%d body=%s, want %d", response.Code, response.Body, http.StatusForbidden)
+	}
+}
+
+func TestBrowserPushEndpointLifecycleIsOwnerScopedAndDoesNotReturnSecrets(t *testing.T) {
+	repository := &testRepository{
+		public:       map[string]map[string]any{},
+		private:      map[string]map[string]any{"owner": {}, "target": {}},
+		globalAdmins: map[string]bool{"admin": true},
+	}
+	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+	privateKey, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := privateKey.PublicKey().Bytes()
+	payload, err := json.Marshal(PushEndpointRegistration{
+		Endpoint:  "https://push.example.test/subscription/1",
+		P256DH:    base64.RawURLEncoding.EncodeToString(publicKey),
+		Auth:      base64.RawURLEncoding.EncodeToString(make([]byte, 16)),
+		UserAgent: "browser", Platform: "desktop", AppVersion: "1.2.3",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPut, "/api/users/owner/push-endpoints", strings.NewReader(string(payload)))
+	request.Header.Set("Authorization", "Bearer owner")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("registration status=%d body=%s", response.Code, response.Body)
+	}
+	if strings.Contains(response.Body.String(), "push.example.test") || strings.Contains(response.Body.String(), "p256dh") || strings.Contains(response.Body.String(), "auth") {
+		t.Fatalf("registration response exposed subscription data: %s", response.Body)
+	}
+	var result struct {
+		EndpointID string `json:"endpoint_id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.EndpointID == "" {
+		t.Fatalf("registration response=%s err=%v", response.Body, err)
+	}
+	request = httptest.NewRequest(http.MethodPut, "/api/users/owner/push-endpoints", strings.NewReader(`{"endpoint":"http://push.example.test"}`))
+	request.Header.Set("Authorization", "Bearer owner")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || len(repository.pushRegistrations) != 1 {
+		t.Fatalf("invalid registration status=%d registrations=%d body=%s", response.Code, len(repository.pushRegistrations), response.Body)
+	}
+
+	request = httptest.NewRequest(http.MethodPut, "/api/users/target/push-endpoints", strings.NewReader(string(payload)))
+	request.Header.Set("Authorization", "Bearer admin")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || len(repository.pushRegistrations) != 1 {
+		t.Fatalf("administrator registration status=%d registrations=%d body=%s", response.Code, len(repository.pushRegistrations), response.Body)
+	}
+
+	request = httptest.NewRequest(http.MethodDelete, "/api/users/owner/push-endpoints/"+result.EndpointID, nil)
+	request.Header.Set("Authorization", "Bearer owner")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || len(repository.pushDeactivations) != 1 {
+		t.Fatalf("deactivation status=%d calls=%v body=%s", response.Code, repository.pushDeactivations, response.Body)
+	}
+
+	request = httptest.NewRequest(http.MethodDelete, "/api/users/target/push-endpoints/ep_1234abcd", nil)
+	request.Header.Set("Authorization", "Bearer admin")
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("administrator endpoint deactivation status=%d body=%s", response.Code, response.Body)
 	}
 }
 

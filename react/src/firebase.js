@@ -21,7 +21,6 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from "firebase/firestore";
-import { redirect } from "react-router-dom";
 import { firebaseConfig } from "./firebase_config";
 import { notifyError, notifyInfo } from "./utils/notify";
 import { requestLastOrders } from "./utils/lastOrdersApi";
@@ -321,11 +320,6 @@ const signOutCurrentUser = async () => {
   }
 };
 
-const logout = () => {
-  signOut(auth);
-  redirect("/")
-};
-
 export {
   auth,
   db,
@@ -337,5 +331,4 @@ export {
   reauthenticateGoogleUser,
   requestLoginEmailChange,
   signOutCurrentUser,
-  logout,
 };

@@ -5,14 +5,16 @@ Updated: 2026-11-16
 
 ## Scope
 
-This contract defines web push behavior across the React app and Last Orders.
+This contract defines web push behaviour across the React app and Last Orders.
 
 - React client responsibilities:
   - permission request UX
   - service worker registration and push click handling
-  - per-user endpoint registration lifecycle
-  - per-type push preference storage (`users/{uid}.pushPreferences`)
+  - local subscription lifecycle and authenticated Last Orders API calls
 - Last Orders responsibilities:
+  - owner-scoped endpoint registration, refresh and deactivation
+  - owner/global-admin preference writes, including atomic Meet-mute add/remove
+  - weekly cleanup of endpoint documents whose private user profile is absent
   - decide when to send (poll lifecycle listeners + chat message listeners)
   - resolve recipients from active endpoint records filtered by per-type preference
   - send push messages
@@ -58,6 +60,7 @@ Fields:
 - pollCompletes: boolean (default true when absent)
 - globalChat: boolean (default false when absent)
 - eventChat: boolean (default false when absent)
+- eventChatMutedPollIds: array of muted Meet IDs; additions/removals use atomic Last Orders operations
 
 Migration default: if `pushPreferences` is missing from a user doc, treat as
 `{ pollOpens: true, pollCompletes: true, globalChat: false, eventChat: false }`.
@@ -78,14 +81,15 @@ Use a dedicated PUSH action namespace in notifier action tracking.
 - existing namespaces remain unchanged (EMAIL, PEMAIL)
 - new namespace: PUSH
 
-## Firestore Endpoint Data Model
+## Browser Endpoint Data Model
 
 Collection path:
 - users/{uid}/push_endpoints/{endpointId}
 
 Ownership and access:
-- user can create/update/delete only under their own uid
-- user can read only their own endpoints
+- authenticated Last Orders API writes only for the verified owner
+- global administrator preference access does not grant endpoint management
+- React does not read or write endpoint documents directly
 - notifier runtime can read endpoint docs (server/admin identity)
 
 Recommended endpointId:
@@ -106,7 +110,27 @@ Document shape:
 Semantics:
 - enable/refresh sets active=true and updates lastSeenAt
 - disable sets active=false and disabledAt
+- repeated register/refresh and deactivation are idempotent
+- registration requires an existing private profile but is not part of the deletion guard
+- deletion cleanup may race registration; resulting orphan endpoints are ineligible for delivery and removed by weekly housekeeping
+- endpoint deactivation and preference writes participate in the durable deletion guard
+- private-profile responses and API logs never expose endpoint or subscription keys
 - invalid endpoint response from push provider must deactivate endpoint
+
+## Browser and Sign-Out Lifecycle
+
+The browser requests notification permission before subscribing. It sends the
+subscription to `PUT /api/users/{uid}/push-endpoints`; the API returns only the
+stable endpoint ID. VAPID key rotation deactivates the old endpoint before the
+browser unsubscribes and registers the replacement. Refresh does not change the
+account-wide preference.
+
+Normal sign-out blocks new registrations, waits for in-flight registration to
+settle, then deactivates and unsubscribes only the current browser before
+clearing Firebase credentials. It does not disable `webPushEnabled` or affect
+other devices. If cleanup fails, the UI offers retry or sign-out anyway and
+warns that notifications may continue on this browser. On the next sign-in,
+registration coordination is reset for that account.
 
 ## Chat Push Actions Collection
 
@@ -120,7 +144,7 @@ Document shape:
 - notified: array of uid strings (records who has been push-notified for this message)
 - createdAt: timestamp
 
-Notifier behavior:
+Notifier behaviour:
 1. On new message in `messages` collection (Firestore trigger):
    - Resolve eligible recipients: active push endpoints where `webPushEnabled=true`
      and the matching `pushPreferences` boolean is true.
@@ -154,7 +178,7 @@ JSON payload sent by notifier for chat events:
 - tag: string ("chat:{scopeId}" — groups notifications by conversation)
 - sentAt: ISO timestamp
 
-Client behavior:
+Client behaviour:
 - service worker displays notification with title/body/tag
 - clicking notification focuses existing app tab when available, otherwise opens URL
 
@@ -166,11 +190,11 @@ Frontend feature flag:
 Backend feature flag:
 - ENABLE_WEB_PUSH=true|false
 
-If disabled, system must keep existing email behavior unchanged.
+If disabled, system must keep existing email behaviour unchanged.
 
 ## Delivery and Failure Semantics
 
-Notifier action marking behavior for PUSH:
+Notifier action marking behaviour for PUSH:
 - mark action key only when push send operation completes without retryable failure.
 - partial failures are allowed:
   - successful endpoints are delivered

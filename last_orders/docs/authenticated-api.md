@@ -37,6 +37,27 @@ The push diagnostic requires global-administrator authority on the backend and
 always targets the verified caller's own eligible endpoints. It never accepts a
 target UID. The UI restriction is supplementary, not the authorization boundary.
 
+## Push Preferences and Browser Endpoints
+
+`GET` and `PATCH /api/users/{uid}/private-profile` expose allowlisted private
+settings to the owner or a verified global administrator. This includes
+`webPushEnabled` and global/per-type push preferences. `PUT` and `DELETE
+/api/users/{uid}/push-preferences/muted-meets/{meet_id}` add or remove a muted
+Meet atomically, so concurrent updates for different Meets compose.
+
+Browser endpoint management is owner-only, even for global administrators:
+`PUT /api/users/{uid}/push-endpoints` registers or refreshes the current
+subscription and returns only its stable `endpoint_id`; `DELETE
+/api/users/{uid}/push-endpoints/{endpoint_id}` deactivates that browser. These
+operations are idempotent and do not change the account-wide push preference
+or affect other devices. Registration requires the private profile to exist but
+does not check the deletion guard. If registration races the deletion worker's
+endpoint cleanup, it may leave an orphan endpoint; the weekly HandPump sweep
+removes endpoints whose private profile is absent. Orphan endpoints are
+ineligible for push delivery. Endpoint deactivation remains guarded.
+Subscription endpoint URLs and keys are never returned by profile APIs or
+written to logs. Direct browser Firestore access is not part of this contract.
+
 ## Account Deletion
 
 `POST /api/deletion-requests` accepts only `target_uid`. The verified token UID

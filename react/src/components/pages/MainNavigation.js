@@ -3,21 +3,23 @@ import { NavLink } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Container, Nav, Navbar } from "react-bootstrap";
 import styles from "./MainNavigation.module.css";
-import { logout } from "../../firebase";
+import { signOutCurrentUser } from "../../firebase";
+import { preparePushSignOut, releasePushSignOut } from "../../push/webPush";
 import useAdmin from "../../hooks/useAdmin";
 import useRole from "../../hooks/useRole";
 import { fetchPublicProfile } from "../../utils/publicProfiles";
 import Button from "../UI/Button";
+import Modal from "../UI/Modal";
 import { applyThemeMode, getStoredThemeMode, subscribeToSystemThemeChanges } from "../../utils/themeMode";
 
-const LoggedInElement = (params) => {
+const LoggedInElement = ({ name, email, onLogout, logoutBusy }) => {
   return (
     <div className={`${styles.logged_in} text-md-end`}>
       <div className="small text-uppercase text-body-secondary">Logged in as</div>
-      <div className="fw-semibold">{params.name}</div>
-      <div className="small text-break text-body-secondary">{params.email}</div>
-      <Button type="button" variant="outline-secondary" className={styles.logged_in__btn} onClick={logout}>
-        Logout
+      <div className="fw-semibold">{name}</div>
+      <div className="small text-break text-body-secondary">{email}</div>
+      <Button type="button" variant="outline-secondary" className={styles.logged_in__btn} onClick={onLogout} disabled={logoutBusy}>
+        {logoutBusy ? "Signing out..." : "Logout"}
       </Button>
     </div>
   );
@@ -32,6 +34,8 @@ function MainNavigation() {
   const canChat = useRole("canChat");
   const email = useSelector((state) => state.auth.email);
   const [profileName, setProfileName] = useState("");
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutIssue, setLogoutIssue] = useState(null);
   useEffect(() => {
     setProfileName("");
     if (!uid) return undefined;
@@ -48,6 +52,40 @@ function MainNavigation() {
     };
   }, [uid]);
   const name = profileName || authName;
+
+  const signOut = async (skipPushCleanup = false) => {
+    setLogoutBusy(true);
+    if (!skipPushCleanup && uid) {
+      try {
+        await preparePushSignOut(uid);
+      } catch (error) {
+        setLogoutIssue({
+          message: error?.message || "This browser's push subscription could not be cleaned up.",
+          cleanupFailed: true,
+        });
+        setLogoutBusy(false);
+        return;
+      }
+    }
+    const result = await signOutCurrentUser();
+    if (!result.ok) {
+      if (uid) {
+        releasePushSignOut(uid);
+      }
+      setLogoutIssue({ message: result.message || "Unable to clear this sign-in session.", cleanupFailed: false });
+    } else {
+      setLogoutIssue(null);
+    }
+    setLogoutBusy(false);
+  };
+
+  const staySignedIn = () => {
+    if (uid) {
+      releasePushSignOut(uid);
+    }
+    setLogoutIssue(null);
+  };
+
   useEffect(() => {
     const mode = getStoredThemeMode();
     applyThemeMode(mode);
@@ -88,11 +126,37 @@ function MainNavigation() {
             </Nav>
 
             <div className={`${styles.controls} d-flex flex-column flex-lg-row align-items-start align-items-lg-center gap-2 gap-lg-3`}>
-              {loggedIn && <LoggedInElement name={name || email} email={email} />}
+              {loggedIn && <LoggedInElement name={name || email} email={email} onLogout={() => { void signOut(); }} logoutBusy={logoutBusy} />}
             </div>
           </Navbar.Collapse>
         </Container>
       </Navbar>
+      {logoutIssue && (
+        <Modal onBackdropClick={logoutBusy ? undefined : staySignedIn}>
+          <div className="d-flex flex-column gap-3" role="alertdialog" aria-labelledby="logout-cleanup-title" aria-describedby="logout-cleanup-message">
+            <h2 className="h5 mb-0" id="logout-cleanup-title">
+              {logoutIssue.cleanupFailed ? "Push cleanup failed" : "Sign-out failed"}
+            </h2>
+            <p className="mb-0" id="logout-cleanup-message">{logoutIssue.message}</p>
+            {logoutIssue.cleanupFailed && (
+              <p className="mb-0">Notifications may continue on this browser until its subscription is cleaned up.</p>
+            )}
+            <div className="d-flex flex-wrap justify-content-end gap-2">
+              <Button type="button" variant="secondary" onClick={staySignedIn} disabled={logoutBusy}>
+                Stay signed in
+              </Button>
+              {logoutIssue.cleanupFailed && (
+                <Button type="button" variant="outline-secondary" onClick={() => { void signOut(true); }} disabled={logoutBusy}>
+                  Sign out anyway
+                </Button>
+              )}
+              <Button type="button" onClick={() => { void signOut(); }} disabled={logoutBusy}>
+                Retry cleanup
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </header>
   );
 }

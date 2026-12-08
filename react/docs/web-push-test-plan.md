@@ -1,19 +1,23 @@
 # Web Push Test Plan
 
-Status: draft for implementation
-Updated: 2026-04-16
+Status: active
+Updated: 2026-12-08
 
 ## Goals
 
-Prove that web push notifications work across the React app and Python notifier without regressing existing email behavior.
+Prove that web push preferences and browser endpoints use authenticated Last Orders APIs, while preserving notification delivery and existing email behaviour.
 
-Core behaviors to prove:
+Core behaviours to prove:
 - poll opened sends once per active endpoint
 - poll completed sends once per active endpoint
 - poll rescheduled sends exactly one additional notification when the dedupe key changes
 - replay/reconnect does not duplicate identical keys
 - disabling push prevents future sends
 - users cannot manage other users' push endpoints
+- global administrators can edit another user's preferences but cannot manage that user's browser endpoint
+- concurrent per-Meet mute additions/removals compose
+- sign-out cleans only the current browser before credentials are cleared and does not change the global preference
+- endpoint and preference writes are rejected after deletion admission
 
 ## Frontend Unit Tests
 
@@ -25,19 +29,21 @@ Target files:
 
 ### `src/push/webPush.test.js`
 - reports unsupported status when browser APIs are unavailable
-- enable flow requests permission and creates/updates `users/{uid}/push_endpoints/{endpointId}`
-- enable flow sets `users/{uid}.webPushEnabled = true`
+- enable flow requests permission and registers or refreshes the current endpoint through Last Orders
+- endpoint API response contains only the stable endpoint ID, never subscription secrets
+- enable flow sets `users/{uid}.webPushEnabled = true` through the private-profile API
 - enable flow fails cleanly when feature flag is disabled
 - enable flow fails cleanly when permission is denied
-- disable flow marks endpoint inactive and unsubscribes browser subscription
-- disable flow sets `users/{uid}.webPushEnabled = false`
-- touch flow refreshes `lastSeenAt` and reactivates endpoint
-- touch flow falls back to upsert when endpoint doc is missing
+- disable flow deactivates only the current endpoint and unsubscribes the browser subscription
+- disable flow sets `users/{uid}.webPushEnabled = false` through the private-profile API
+- touch flow refreshes/reactivates the current endpoint through Last Orders
+- VAPID rotation deactivates the old endpoint before registering the replacement
+- sign-out coordinates pending endpoint requests, remains bounded during a stalled browser prompt/API, and does not disable other devices
 
 ### `src/hooks/useWebPushLifecycle.test.js`
 - registers service worker on supported, feature-enabled browsers
 - touches current endpoint on login/startup when uid exists
-- deactivates previous endpoint on logout
+- does not attempt authenticated cleanup after credentials are gone
 - ignores service worker messages with unrelated payloads
 - emits foreground notification info on `push-received`
 
@@ -66,6 +72,10 @@ Manual service worker checks:
 
 ## Firestore Rules Tests
 
+These tests cover the existing direct-client rules and legacy compatibility.
+The runtime React push flow now uses Last Orders and does not rely on these
+rules for endpoint registration or preference writes.
+
 Target file:
 - `firestore.rules`
 
@@ -84,46 +94,21 @@ Recommended harness:
 - notifier/admin read path allowed as designed
 - existing `users` and `user-public` access patterns remain unchanged
 
-## Python Unit Tests
+## Last Orders API Tests
 
-Target files:
-- notifier push contract module
-- push sender adapter
-- action binding and action tracking integration
+Target package: `last_orders/internal/lastorders/endpoints/accountdata`
 
-### `firebase_sub/tests/test_push_contract.py`
-- open key builder returns `open:{pollId}`
-- complete key builder returns `complete:{pollId}:{pubId}:{restaurantId}:{restaurantTime}`
-- missing restaurant/time normalize to empty strings
-
-### `firebase_sub/tests/test_push_bindings.py`
-- open notifier binds `ActionType.PUSH`
-- complete notifier binds `ActionType.PUSH` alongside existing email actions
-
-### `firebase_sub/tests/test_push_sender.py`
-- builds `poll_opened` payload correctly
-- builds `poll_completed` payload correctly
-- uses `poll_rescheduled` when `previously_actioned=True`
-- deactivates invalid endpoints on provider invalid response
-- raises retry exception on retryable provider failure
-- does not mark false full success on partial failures
-
-## Python Integration Tests
-
-Target file:
-- `firebase_sub/tests/integration/test_handlers_integration.py`
-
-Add coverage for:
-- open handler persists push action key when callback succeeds
-- complete handler persists push action key when callback succeeds
-- replay of same key does not invoke callback again
-- changed restaurant/time produces a new key and one extra callback invocation
-- stale endpoint records are deactivated when sender reports invalid subscription
-- existing email action docs still work unchanged
+- owner and global-admin preference access; unrelated callers are forbidden
+- endpoint registration validates HTTPS URL, P-256 key and auth secret shape
+- endpoint registration/refresh is idempotent and preserves creation time
+- deactivation is idempotent, owner-only and leaves other devices/global preference unchanged
+- private-profile responses never expose unknown nested endpoint credentials
+- concurrent Meet mute additions and removals preserve unrelated Meet IDs
+- endpoint and preference writes fail after deletion admission
 
 ## Manual End-to-End Checks
 
-Use local frontend + Firestore/Auth emulator + Python notifier process.
+Use the local frontend, Firebase emulators and Last Orders backend.
 
 ### Scenario 1: Poll opened
 - enable push for test user
@@ -154,5 +139,5 @@ Collect evidence as:
 - unit/integration test pass output
 - screenshots of preferences enable/disable states
 - screenshots or logs of delivered browser notifications
-- Firestore snapshots for endpoint docs and action docs
-- notifier logs showing delivery/deactivation/failure counts
+- API responses for registration/deactivation (never subscription secrets)
+- Last Orders logs showing delivery/deactivation/failure counts
