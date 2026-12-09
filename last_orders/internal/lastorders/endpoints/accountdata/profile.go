@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ecdh"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -231,7 +231,7 @@ func validPushEndpointID(endpointID string) bool {
 	if len(encoded) == 0 || len(encoded) > 8 {
 		return false
 	}
-	_, err := hex.DecodeString(encoded)
+	_, err := strconv.ParseUint(encoded, 16, 32)
 	return err == nil
 }
 

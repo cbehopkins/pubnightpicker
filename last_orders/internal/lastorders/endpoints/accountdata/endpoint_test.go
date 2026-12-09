@@ -48,11 +48,6 @@ type mutedMeetChange struct {
 	muted  bool
 }
 
-type pushEndpointChange struct {
-	uid        string
-	endpointID string
-}
-
 type testPublicProfileStream struct {
 	initial []UserRecord
 	batches [][]PublicProfileChange
@@ -614,6 +609,51 @@ func TestBrowserPushEndpointLifecycleIsOwnerScopedAndDoesNotReturnSecrets(t *tes
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("administrator endpoint deactivation status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+func TestDeactivatePushEndpointIDLengths(t *testing.T) {
+	for _, test := range []struct {
+		endpointID string
+		wantStatus int
+	}{
+		{"ep_0", http.StatusNoContent},
+		{"ep_1", http.StatusNoContent},
+		{"ep_ab", http.StatusNoContent},
+		{"ep_abc", http.StatusNoContent},
+		{"ep_abcd", http.StatusNoContent},
+		{"ep_abcde", http.StatusNoContent},
+		{"ep_abcdef", http.StatusNoContent},
+		{"ep_abcdef1", http.StatusNoContent},
+		{"ep_abcdef12", http.StatusNoContent},
+		{"ep_", http.StatusBadRequest},
+		{"ep_abcdef123", http.StatusBadRequest},
+		{"ep_abcdeg", http.StatusBadRequest},
+		{"ep_+1", http.StatusBadRequest},
+		{"ep_-1", http.StatusBadRequest},
+		{"ep_0x1", http.StatusBadRequest},
+		{"other_1234abcd", http.StatusBadRequest},
+	} {
+		t.Run(test.endpointID, func(t *testing.T) {
+			repository := &testRepository{}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+			request := httptest.NewRequest(http.MethodDelete, "/api/users/owner/push-endpoints/"+test.endpointID, nil)
+			request.Header.Set("Authorization", "Bearer owner")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, test.wantStatus)
+			}
+			if test.wantStatus == http.StatusNoContent {
+				if len(repository.pushDeactivations) != 1 || repository.pushDeactivations[0] != "owner:"+test.endpointID {
+					t.Fatalf("deactivations=%v, want owner:%s", repository.pushDeactivations, test.endpointID)
+				}
+			} else if len(repository.pushDeactivations) != 0 {
+				t.Fatalf("invalid endpoint reached repository: %v", repository.pushDeactivations)
+			}
+		})
 	}
 }
 

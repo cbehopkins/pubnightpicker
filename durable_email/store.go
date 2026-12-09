@@ -641,7 +641,7 @@ func (s *Store) absentWork(token, recipient string) cellar.ApplicationWork {
 		return tx.Exec(`
 			UPDATE email_progress SET state = ?, submitted_at = NULL
 			WHERE idempotency_token = ? AND recipient = ? AND state = ?
-		`, StateUnknown, token, recipient, StateRecoveryWaiting)
+		`, StatePending, token, recipient, StateRecoveryWaiting)
 	}
 }
 

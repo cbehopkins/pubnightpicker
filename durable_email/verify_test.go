@@ -122,7 +122,7 @@ func TestVerifyMarksFoundRecipientsAccepted(t *testing.T) {
 	}
 }
 
-func TestVerifyLeavesRecipientUnknownWhenNotFound(t *testing.T) {
+func TestVerifyReturnsRecipientToPendingWhenNotFound(t *testing.T) {
 	db := openTestDB(t)
 	cellarStore, store := seedSubmittedRecipient(t, db, "alice@example.com")
 
@@ -144,8 +144,8 @@ func TestVerifyLeavesRecipientUnknownWhenNotFound(t *testing.T) {
 	}
 
 	state, pmuid, submittedAt := progressRow(t, db, "send-1", "alice@example.com")
-	if state != StateUnknown {
-		t.Errorf("state = %q, want %q", state, StateUnknown)
+	if state != StatePending {
+		t.Errorf("state = %q, want %q", state, StatePending)
 	}
 	if pmuid.Valid {
 		t.Errorf("pmuid = %q, want NULL while unverified", pmuid.String)
