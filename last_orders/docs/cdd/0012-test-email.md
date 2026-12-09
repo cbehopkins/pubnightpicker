@@ -1,6 +1,6 @@
 # CDD: Diagnostics Test Email
 
-**Status:** Accepted
+**Status:** Implemented
 **Date:** 2026-10-01
 
 ---
@@ -24,7 +24,7 @@ The request and its acknowledgement live on the user's private document, `users/
 
 The Firestore rules forbid clients from writing `testEmailAck`.
 
-A request is pending when `testEmailReq` is a non-empty string which differs from `testEmailAck`.
+A request is pending when `testEmailReq` is a non-empty string which differs from `testEmailAck`. This remains a legacy compatibility admission while Last Orders and the Python backend are both enabled; the React client no longer creates this field.
 
 The frontend treats the request as sent only when `testEmailAck` equals the UUID it wrote during the current session.
 
@@ -69,3 +69,31 @@ Test emails consume tokens from a dedicated `email.test` token source (CDD-0010)
 * State: in-memory (Version 0), so a restart restores the full allowance.
 
 A token is acquired only when an email will actually be sent.
+
+## 6. Authenticated API Contract
+
+The React client requests `POST /api/diagnostics/email` with a canonical UUID
+`request_id`. The caller UID and recipient are derived by Last Orders; clients
+cannot select an owner or recipient.
+
+`GET /api/diagnostics/email/{request_id}` is owner-scoped and reports one of:
+
+* `pending`: no provider acceptance has been established;
+* `accepted`: a real provider accepted the submission, not inbox delivery;
+* `suppressed`: notification settings or dummy/sandbox/dry-run handling prevented real delivery;
+* `missing_address`: no notification or login email was available;
+* `rate_limited`: the shared test-email token limit rejected the intent;
+* `refused`: the provider definitively refused the submission;
+* `failed`: definite provider delivery failure;
+* `unknown`: acceptance could not be conclusively established.
+
+The stable request ID is retained in browser session storage so reload or a lost
+response can recover status. API and legacy Firestore admissions use the same
+`test-email:{uid}:{request_id}` durable idempotency token. Normal recipients are
+snapshotted in the durable email request, so later profile changes do not alter
+an admitted intent.
+
+Ambiguous provider submissions remain `unknown` and are not reset to `Pending`.
+An inconclusive provider-log lookup therefore does not trigger another provider
+submission unless the provider guarantees idempotency. Dummy and suppression
+PMUIDs are not reported as real provider acceptance.

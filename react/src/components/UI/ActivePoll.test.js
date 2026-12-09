@@ -52,10 +52,6 @@ vi.mock("./VenueOptions", () => ({
     ),
 }));
 
-vi.mock("./NotificationPingStatus", () => ({
-    default: () => <div data-testid="notification-ping-status" />,
-}));
-
 vi.mock("../pages/MeetChatModal", () => ({
     default: () => <div data-testid="event-chat-modal" />,
 }));
@@ -97,6 +93,11 @@ describe("ActivePoll autopopulate", () => {
     it("renders autopopulate button when add-pub permission is available", () => {
         renderComponent();
         expect(screen.getByRole("button", { name: /autopopulate/i })).toBeTruthy();
+    });
+
+    it("does not show a notification-tool warning when an open Meet is rendered", () => {
+        renderComponent();
+        expect(screen.queryByText(/Notification Tool:/)).toBeNull();
     });
 
     it("passes the Meet to the on-demand action hook", () => {

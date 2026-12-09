@@ -139,3 +139,51 @@ func TestInitialFailureDoesNotEstablishReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWatchRecoversAfterSourceError(t *testing.T) {
+	failed := make(chan struct{})
+	reconnected := make(chan struct{})
+	recovered := make(chan struct{})
+	attempt := 0
+	service := New(func(ctx context.Context, update func(Settings)) error {
+		attempt++
+		if attempt == 1 {
+			update(Settings{SilenceNotifications: true})
+			close(failed)
+			return errors.New("watch interrupted")
+		}
+		if attempt == 2 {
+			close(reconnected)
+			update(Settings{KeepChatNotificationsWhenSilenced: true})
+			close(recovered)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil)
+	if err := service.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+
+	select {
+	case <-failed:
+	case <-time.After(time.Second):
+		t.Fatal("initial configuration was not observed")
+	}
+	if settings, known := service.Snapshot(); !known || !settings.SilenceNotifications {
+		t.Fatalf("last known configuration = %+v, %t; want notifications silenced", settings, known)
+	}
+	select {
+	case <-reconnected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("configuration source was not retried")
+	}
+	select {
+	case <-recovered:
+	case <-time.After(time.Second):
+		t.Fatal("reconnected configuration was not applied")
+	}
+	if settings, known := service.Snapshot(); !known || settings.SilenceNotifications || !settings.KeepChatNotificationsWhenSilenced {
+		t.Fatalf("recovered configuration = %+v, %t", settings, known)
+	}
+}

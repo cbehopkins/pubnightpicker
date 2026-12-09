@@ -1,13 +1,53 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { getAuth } from "firebase/auth";
-import { reauthenticatePasswordUser, deleteCurrentAuthUser } from "../firebase";
+import { reauthenticateGoogleUser, reauthenticatePasswordUser, signOutCurrentUser } from "../firebase";
 import { notifyError, notifyInfo } from "../utils/notify";
 import { downloadCurrentUserDataExport } from "../utils/userDataExport";
-import { deleteUserAppData, deletionSummaryLines, summarizeDeletionResult } from "../dbtools/userDeletion";
+import { requestLastOrders } from "../utils/lastOrdersApi";
 
 /** @typedef {import("../store").RootState} RootState */
+
+const deletionRequestStorageKey = "pubnightpicker.accountDeletionRequestId";
+const deletionStatusPollIntervalMs = 3000;
+
+function savedDeletionRequestID(uid) {
+    try {
+        return globalThis.sessionStorage?.getItem(`${deletionRequestStorageKey}:${uid}`) || "";
+    } catch {
+        return "";
+    }
+}
+
+function saveDeletionRequestID(uid, requestID) {
+    try {
+        const key = `${deletionRequestStorageKey}:${uid}`;
+        if (requestID) {
+            globalThis.sessionStorage?.setItem(key, requestID);
+        } else {
+            globalThis.sessionStorage?.removeItem(key);
+        }
+    } catch {
+        // The in-memory request ID still supports this page if storage is unavailable.
+    }
+}
+
+function waitForNextStatus(signal) {
+    return new Promise((resolve) => {
+        if (signal.aborted) {
+            resolve();
+            return;
+        }
+        const finish = () => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", finish);
+            resolve();
+        };
+        const timer = setTimeout(finish, deletionStatusPollIntervalMs);
+        signal.addEventListener("abort", finish, { once: true });
+    });
+}
 
 function useDeleteMyAccount() {
     const navigate = useNavigate();
@@ -20,13 +60,83 @@ function useDeleteMyAccount() {
     const [isExporting, setIsExporting] = useState(false);
     const [errorString, setErrorString] = useState("");
     const [deleteProgress, setDeleteProgress] = useState("");
-    const [deleteSummary, setDeleteSummary] = useState(null);
+    const [requestID, setRequestID] = useState(() => savedDeletionRequestID(uid));
 
     const auth = getAuth();
     const providerIds = auth.currentUser?.providerData?.map((provider) => provider.providerId) || [];
-    const requiresPasswordReauth = providerIds.includes("password");
+    const reauthenticationProvider = providerIds.includes("password")
+        ? "password"
+        : providerIds.includes("google.com")
+            ? "google.com"
+            : null;
     const confirmLabel = email || uid || "your account identifier";
     const expectedConfirmation = String(confirmLabel).trim().toLowerCase();
+
+    useEffect(() => {
+        if (!uid || !requestID) {
+            return undefined;
+        }
+        const controller = new AbortController();
+        setIsDeleting(true);
+        setDeleteProgress("Deletion request accepted. Waiting for cleanup...");
+
+        const observeRequest = async () => {
+            while (!controller.signal.aborted) {
+                let status;
+                try {
+                    status = await requestLastOrders(`api/deletion-requests/${encodeURIComponent(requestID)}`, {
+                        method: "GET",
+                        signal: controller.signal,
+                    });
+                } catch (error) {
+                    if (controller.signal.aborted) {
+                        return;
+                    }
+                    if (error?.status >= 500 || ["connection_error", "backend_error"].includes(error?.code)) {
+                        setDeleteProgress("Deletion is still pending. Status is temporarily unavailable; retrying...");
+                        await waitForNextStatus(controller.signal);
+                        continue;
+                    }
+                    setIsDeleting(false);
+                    setDeleteProgress("");
+                    setErrorString("The deletion request was accepted, but its outcome could not be confirmed. Contact an administrator.");
+                    return;
+                }
+
+                if (status?.status === "auth_deleted") {
+                    const signOutResult = await signOutCurrentUser();
+                    if (!signOutResult.ok) {
+                        setIsDeleting(false);
+                        setDeleteProgress("");
+                        setErrorString(signOutResult.message || "The account was deleted, but this browser could not clear its sign-in session.");
+                        return;
+                    }
+                    saveDeletionRequestID(uid, "");
+                    setRequestID("");
+                    setIsDeleting(false);
+                    setDeleteProgress("");
+                    notifyInfo("Your account and app data were deleted.");
+                    navigate("/");
+                    return;
+                }
+                if (status?.status === "pending" || status?.status === "dry_run_validated") {
+                    setDeleteProgress(status.status === "pending"
+                        ? "Deletion is pending. Your account has not yet been deleted."
+                        : "Deletion is queued but not yet complete.");
+                    await waitForNextStatus(controller.signal);
+                    continue;
+                }
+
+                setIsDeleting(false);
+                setDeleteProgress("");
+                setErrorString(`Deletion was not confirmed (status: ${status?.status || "unknown"}). Contact an administrator.`);
+                return;
+            }
+        };
+
+        void observeRequest();
+        return () => controller.abort();
+    }, [navigate, requestID, uid]);
 
     const runSelfDelete = useCallback(async () => {
         if (!uid) {
@@ -35,30 +145,27 @@ function useDeleteMyAccount() {
         }
 
         setIsDeleting(true);
-        setDeleteProgress("Removing profile and participation data...");
+        setDeleteProgress("Submitting deletion request...");
         try {
-            const deletionResult = await deleteUserAppData(uid);
-            const summary = summarizeDeletionResult(deletionResult);
-            setDeleteSummary(summary);
-
-            setDeleteProgress("Deleting Firebase account...");
-
-            const authDeleteResult = await deleteCurrentAuthUser();
-            if (!authDeleteResult.ok) {
-                setErrorString(authDeleteResult.message || "Unable to delete this account right now");
-                return;
+            const response = await requestLastOrders("api/deletion-requests", {
+                method: "POST",
+                body: { target_uid: uid },
+            });
+            if (!response?.request_id || response.status !== "pending") {
+                throw new Error("Last Orders returned an invalid deletion request response.");
             }
-
-            notifyInfo("Your account and app data were deleted.");
-            navigate("/");
+            saveDeletionRequestID(uid, response.request_id);
+            setRequestID(response.request_id);
+            setDeleteProgress("Deletion request accepted. Waiting for cleanup...");
         } catch (error) {
             console.error(error);
-            setErrorString(error?.message || "Could not complete account deletion");
-        } finally {
             setIsDeleting(false);
             setDeleteProgress("");
+            setErrorString(error?.code === "connection_error"
+                ? "The submission could not be confirmed. Retrying may create a duplicate request; contact an administrator if the status is unclear."
+                : error?.message || "Could not submit the account deletion request.");
         }
-    }, [navigate, uid]);
+    }, [uid]);
 
     const exportMyData = useCallback(async () => {
         if (!uid) {
@@ -103,13 +210,21 @@ function useDeleteMyAccount() {
         }
 
         setShowTypedConfirm(false);
-        if (requiresPasswordReauth) {
+        if (reauthenticationProvider === "password") {
             setShowReauth(true);
             return;
         }
-
-        await runSelfDelete();
-    }, [confirmLabel, expectedConfirmation, requiresPasswordReauth, runSelfDelete]);
+        if (reauthenticationProvider === "google.com") {
+            const reauthResult = await reauthenticateGoogleUser();
+            if (!reauthResult.ok) {
+                setErrorString(reauthResult.message || "Could not verify your Google account.");
+                return;
+            }
+            await runSelfDelete();
+            return;
+        }
+        setErrorString("This account cannot be reauthenticated for deletion. Please sign in with a supported provider.");
+    }, [confirmLabel, expectedConfirmation, reauthenticationProvider, runSelfDelete]);
 
     const reauthenticateAndDelete = useCallback(async (event, ref) => {
         event.preventDefault();
@@ -142,7 +257,6 @@ function useDeleteMyAccount() {
         isExporting,
         errorString,
         deleteProgress,
-        deleteSummaryLines: deleteSummary ? deletionSummaryLines(deleteSummary) : [],
         requestDelete,
         cancelDelete,
         confirmDeleteStepOne,

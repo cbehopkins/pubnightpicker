@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
@@ -60,6 +61,7 @@ func TestSelfJoinUsesVerifiedCallerAndMapsFailures(t *testing.T) {
 		{name: "join", user: "caller", want: http.StatusNoContent},
 		{name: "other user", user: "other", want: http.StatusForbidden},
 		{name: "private", user: "caller", err: errPrivateGroup, want: http.StatusForbidden},
+		{name: "deletion in progress", user: "caller", err: deletionguard.ErrDeletionInProgress, want: http.StatusConflict},
 		{name: "missing", user: "caller", err: errGroupNotFound, want: http.StatusNotFound},
 		{name: "unavailable", user: "caller", err: errors.New("offline"), want: http.StatusServiceUnavailable},
 	} {

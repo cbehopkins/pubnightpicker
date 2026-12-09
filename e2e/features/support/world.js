@@ -18,6 +18,7 @@ class BrowserWorld extends World {
         : {}),
     });
     this.actors = new Map();
+    this.activeStreamRequests = new Map();
     this.page = await this.openActor("default");
   }
 
@@ -37,6 +38,20 @@ class BrowserWorld extends World {
     this.pushIdentities ??= new Map();
     this.pushIdentities.set(name, await installPushBoundary(context, this.pushPermissionResponses?.get(name) ?? "denied"));
     const page = await context.newPage();
+    const activeStreams = new Map();
+    this.activeStreamRequests.set(name, activeStreams);
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (request.method() === "GET" && ["8083", "8084"].includes(url.port) && url.pathname.endsWith("/stream")) {
+        activeStreams.set(request, { path: url.pathname, port: url.port, status: null });
+      }
+    });
+    page.on("response", (response) => {
+      const stream = activeStreams.get(response.request());
+      if (stream) stream.status = response.status();
+    });
+    page.on("requestfinished", (request) => activeStreams.delete(request));
+    page.on("requestfailed", (request) => activeStreams.delete(request));
     page.setDefaultTimeout(15_000);
     page.setDefaultNavigationTimeout(30_000);
     page.on("console", (message) => {

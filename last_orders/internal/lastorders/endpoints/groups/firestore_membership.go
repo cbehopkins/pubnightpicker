@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	"last_orders/internal/lastorders/components/deletionguard"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -47,6 +50,9 @@ func (writer *firestoreMembership) EnsureMember(ctx context.Context, groupID, ui
 			if allowed, _ := admins.Data()[uid].(bool); !allowed {
 				return errPrivateGroup
 			}
+		}
+		if err := deletionguard.Check(ctx, transaction, writer.client, uid, time.Now().UTC()); err != nil {
+			return err
 		}
 		if raw, exists := data["members"]; exists {
 			members, valid := raw.(map[string]any)

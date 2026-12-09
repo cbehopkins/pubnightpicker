@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/auth"
@@ -68,5 +69,23 @@ func (verifier *FirebaseVerifier) Verify(ctx context.Context, token string) (Pri
 	if verified.UID == "" {
 		return Principal{}, ErrUnauthenticated
 	}
-	return Principal{UID: verified.UID}, nil
+	return Principal{UID: verified.UID, AuthTime: verifiedAuthTime(verified.Claims["auth_time"])}, nil
+}
+
+func verifiedAuthTime(value any) time.Time {
+	var seconds int64
+	switch claim := value.(type) {
+	case float64:
+		seconds = int64(claim)
+	case int64:
+		seconds = claim
+	case int:
+		seconds = int64(claim)
+	default:
+		return time.Time{}
+	}
+	if seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0).UTC()
 }

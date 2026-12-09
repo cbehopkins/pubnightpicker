@@ -122,6 +122,32 @@ UID verified by the backend, authentication refusal, timeout or connection error
 It does not use Firestore as the request/response transport or contact the Python
 backend.
 
+**Push Diagnostics** also uses the authenticated Last Orders API and is
+authorised by the backend for global administrators. The server targets only the
+verified caller's eligible endpoints. Results distinguish push-service
+acceptance, notification-setting suppression and no eligible endpoints; service
+acceptance does not confirm that a browser displayed a notification. The control
+retains its five-second countdown and supports retry after an error or timeout.
+
+The Meet completion modal runs the same authenticated API connectivity check when
+it opens. If the check times out or fails, completion requires the user's choice
+to continue or cancel. This check does not establish whether Meet notifications
+were processed; backend Meet notification processing remains independent.
+
+Ordinary Last Orders API requests that remain pending for ten seconds show a
+connection warning. The warning clears when the request settles and does not
+cancel it. A slow write may still succeed. The administrator diagnostics panel
+also shows the last API protocol observed in the current browser tab, or
+`unknown` when timing information is unavailable. The observed protocol and a
+slow request are diagnostic clues, not proof of connection exhaustion. No
+protocol diagnostics are sent to the backend.
+
+Build version diagnostics separately display the frontend build and the running
+backend identity from the public `GET /api/version` endpoint. The former expected
+identity comparison with Firestore `config/deployment` is retired; this display
+does not validate the intended deployment identity, image digest or service
+health. It does not replace or affect **Ping Last Orders**.
+
 Set `VITE_LAST_ORDERS_API_BASE_URL` before building. It defaults to
 `http://localhost:8081` for development; production must set the deployed backend's
 HTTPS URL. The value is public configuration, not a secret. Keep backend

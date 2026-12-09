@@ -1,30 +1,41 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CompletePollModal from "./CompletePollModal";
-import { NOTIFICATION_PING_TIMEOUT_MS } from "../../constants/notificationPing";
 
-const { useNotificationPingMock } = vi.hoisted(() => {
+const { authMock, requestLastOrdersMock, LastOrdersApiErrorMock } = vi.hoisted(() => {
+    class MockLastOrdersApiError extends Error {
+        constructor(code, message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
     return {
-        useNotificationPingMock: vi.fn(),
+        authMock: { currentUser: { uid: "signed-in-user" } },
+        requestLastOrdersMock: vi.fn(),
+        LastOrdersApiErrorMock: MockLastOrdersApiError,
     };
 });
 
-vi.mock("../../hooks/useNotificationPing", () => {
-    return {
-        useNotificationPing: useNotificationPingMock,
-    };
-});
+vi.mock("../../firebase", () => ({ auth: authMock }));
+vi.mock("firebase/auth", () => ({ onAuthStateChanged: vi.fn(() => () => undefined) }));
+vi.mock("../../utils/lastOrdersApi", () => ({
+    LastOrdersApiError: LastOrdersApiErrorMock,
+    requestLastOrders: requestLastOrdersMock,
+}));
 
 vi.mock("./VenueAssignmentModal", () => {
     return {
-        default: ({ title, footerStatusNode, onConfirm, onCancel }) => {
+        default: ({ title, subtitle, infoNote, footerStatusNode, confirmDisabled, onConfirm, onCancel }) => {
             return (
                 <div>
                     <h1>{title}</h1>
+                    <p>{subtitle}</p>
+                    {infoNote && <p>{infoNote}</p>}
                     <div data-testid="footer-status">{footerStatusNode}</div>
-                    <button type="button" onClick={onConfirm}>Confirm</button>
+                    <button type="button" onClick={onConfirm} disabled={confirmDisabled}>Confirm</button>
                     <button type="button" onClick={onCancel}>Cancel</button>
                 </div>
             );
@@ -34,7 +45,7 @@ vi.mock("./VenueAssignmentModal", () => {
 
 function createProps(overrides = {}) {
     return {
-        pollId: "poll-123",
+        timeoutMs: 10000,
         venueName: "The Maypole",
         venueHasFood: false,
         availableRestaurants: [],
@@ -51,34 +62,57 @@ function createProps(overrides = {}) {
 
 describe("CompletePollModal", () => {
     beforeEach(() => {
-        useNotificationPingMock.mockReset();
         vi.restoreAllMocks();
+        requestLastOrdersMock.mockReset();
+        requestLastOrdersMock.mockImplementation(async (_path, { body }) => ({
+            status: "ok",
+            uid: "signed-in-user",
+            request_id: body.request_id,
+        }));
+        vi.spyOn(crypto, "randomUUID").mockReturnValue("request-123");
     });
 
     afterEach(() => {
         cleanup();
+        vi.useRealTimers();
     });
 
-    it("runs the complete ping handshake when mounted", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: true, pingValue: 1 }));
-        useNotificationPingMock.mockReturnValue({ status: "checking", runPing });
-
+    it("checks Last Orders API connectivity when mounted", async () => {
         render(<CompletePollModal {...createProps()} />);
 
-        await waitFor(() => {
-            expect(runPing).toHaveBeenCalledTimes(1);
-        });
-        expect(useNotificationPingMock).toHaveBeenCalledWith("poll-123", "complete", NOTIFICATION_PING_TIMEOUT_MS);
+        expect(await screen.findByText("Last Orders API: Connected")).toBeInTheDocument();
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/ping", expect.objectContaining({
+            body: { request_id: "request-123" },
+        }));
+        expect(screen.getByText(/does not confirm whether Meet notifications were processed/i)).toBeInTheDocument();
     });
 
-    it("confirms without browser warning when handshake status is ok", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: true, pingValue: 1 }));
+    it("shows a pending state and prevents completion until the check settles", async () => {
+        let resolvePing;
+        requestLastOrdersMock.mockReturnValue(new Promise((resolve) => { resolvePing = resolve; }));
+        const onConfirm = vi.fn(async () => undefined);
+
+        render(<CompletePollModal {...createProps({ venueHasFood: true, onConfirm })} />);
+
+        expect(screen.getByText("Last Orders API: Checking...")).toBeInTheDocument();
+        expect(screen.getByText("This venue serves food - no separate restaurant needed.")).toBeInTheDocument();
+        expect(screen.getByText(/Last Orders API check confirms connectivity only/i)).toBeInTheDocument();
+        const confirmButton = screen.getByRole("button", { name: "Confirm" });
+        expect(confirmButton).toBeDisabled();
+        fireEvent.click(confirmButton);
+        expect(onConfirm).not.toHaveBeenCalled();
+
+        await act(async () => resolvePing({ status: "ok", uid: "signed-in-user", request_id: "request-123" }));
+        expect(await screen.findByText("Last Orders API: Connected")).toBeInTheDocument();
+        expect(confirmButton).toBeEnabled();
+    });
+
+    it("completes without a warning after a successful API connectivity check", async () => {
         const onConfirm = vi.fn(async () => undefined);
         const confirmSpy = vi.spyOn(window, "confirm");
 
-        useNotificationPingMock.mockReturnValue({ status: "ok", runPing });
-
         render(<CompletePollModal {...createProps({ venueHasFood: true, onConfirm })} />);
+        await screen.findByText("Last Orders API: Connected");
 
         fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
@@ -88,31 +122,33 @@ describe("CompletePollModal", () => {
         expect(confirmSpy).not.toHaveBeenCalled();
     });
 
-    it("warns and blocks completion when handshake is not ok and user cancels", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: false, timedOut: true, pingValue: 1 }));
+    it("warns and cancels completion when the API connectivity check times out", async () => {
+        requestLastOrdersMock.mockImplementation((_path, { signal }) => new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }));
+        vi.useFakeTimers();
         const onConfirm = vi.fn(async () => undefined);
         vi.spyOn(window, "confirm").mockReturnValue(false);
 
-        useNotificationPingMock.mockReturnValue({ status: "timeout", runPing });
-
-        render(<CompletePollModal {...createProps({ onConfirm })} />);
+        render(<CompletePollModal {...createProps({ timeoutMs: 100, onConfirm })} />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+        expect(screen.getByText("Last Orders API: Timeout")).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
-        await waitFor(() => {
-            expect(window.confirm).toHaveBeenCalledTimes(1);
-        });
+        expect(window.confirm).toHaveBeenCalledWith(
+            "The Last Orders API connectivity check did not succeed. This check does not report whether Meet notifications were processed. Continue completing this Meet?"
+        );
         expect(onConfirm).not.toHaveBeenCalled();
     });
 
-    it("warns and allows completion when handshake is not ok and user proceeds", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: false, timedOut: true, pingValue: 1 }));
+    it("warns and allows completion when the API connectivity check errors and the user proceeds", async () => {
+        requestLastOrdersMock.mockRejectedValue(new LastOrdersApiErrorMock("connection_error", "Backend unavailable."));
         const onConfirm = vi.fn(async () => undefined);
         vi.spyOn(window, "confirm").mockReturnValue(true);
 
-        useNotificationPingMock.mockReturnValue({ status: "error", runPing });
-
         render(<CompletePollModal {...createProps({ venueHasFood: true, onConfirm })} />);
+        expect(await screen.findByText("Last Orders API: Error")).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
@@ -123,11 +159,8 @@ describe("CompletePollModal", () => {
     });
 
     it("asks for explicit confirmation when pub has no food and no restaurant is selected", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: true, pingValue: 1 }));
         const onConfirm = vi.fn(async () => undefined);
         const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-
-        useNotificationPingMock.mockReturnValue({ status: "ok", runPing });
 
         render(
             <CompletePollModal
@@ -138,6 +171,7 @@ describe("CompletePollModal", () => {
                 })}
             />
         );
+        await screen.findByText("Last Orders API: Connected");
 
         fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
@@ -147,14 +181,12 @@ describe("CompletePollModal", () => {
         expect(onConfirm).toHaveBeenCalledTimes(1);
     });
 
-    it("asks both warnings in order when handshake is not ok and no food plan is selected", async () => {
-        const runPing = vi.fn(async () => ({ acknowledged: false, timedOut: true, pingValue: 1 }));
+    it("asks both warnings in order when the check fails and no food plan is selected", async () => {
+        requestLastOrdersMock.mockRejectedValue(new LastOrdersApiErrorMock("connection_error", "Backend unavailable."));
         const onConfirm = vi.fn(async () => undefined);
         const confirmSpy = vi.spyOn(window, "confirm")
             .mockReturnValueOnce(true)
             .mockReturnValueOnce(false);
-
-        useNotificationPingMock.mockReturnValue({ status: "timeout", runPing });
 
         render(
             <CompletePollModal
@@ -165,6 +197,7 @@ describe("CompletePollModal", () => {
                 })}
             />
         );
+        await screen.findByText("Last Orders API: Error");
 
         fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
@@ -174,7 +207,7 @@ describe("CompletePollModal", () => {
 
         expect(confirmSpy).toHaveBeenNthCalledWith(
             1,
-            "Notification tool has not acknowledged the completion handshake yet. Completing now may skip notification processing. Do you want to continue?"
+            "The Last Orders API connectivity check did not succeed. This check does not report whether Meet notifications were processed. Continue completing this Meet?"
         );
         expect(confirmSpy).toHaveBeenNthCalledWith(
             2,
@@ -183,24 +216,4 @@ describe("CompletePollModal", () => {
         expect(onConfirm).not.toHaveBeenCalled();
     });
 
-    it.each(["idle", "checking", "ok"])("hides the notification status badge in modal footer for %s", (status) => {
-        const runPing = vi.fn(async () => ({ acknowledged: true, pingValue: 1 }));
-        useNotificationPingMock.mockReturnValue({ status, runPing });
-
-        render(<CompletePollModal {...createProps()} />);
-
-        expect(screen.getByTestId("footer-status").textContent).toBe("");
-    });
-
-    it.each([
-        ["timeout", "Notification Tool: Timeout"],
-        ["error", "Notification Tool: Error"],
-    ])("renders the notification status badge in modal footer for %s", (status, label) => {
-        const runPing = vi.fn(async () => ({ acknowledged: false, timedOut: status === "timeout", pingValue: 1 }));
-        useNotificationPingMock.mockReturnValue({ status, runPing });
-
-        render(<CompletePollModal {...createProps()} />);
-
-        expect(screen.getByTestId("footer-status").textContent).toContain(label);
-    });
 });

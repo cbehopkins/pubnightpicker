@@ -58,12 +58,18 @@ import (
 	accountcleanupendpoint "last_orders/internal/lastorders/endpoints/accountcleanup"
 	accountdataendpoint "last_orders/internal/lastorders/endpoints/accountdata"
 	chatendpoint "last_orders/internal/lastorders/endpoints/chat"
+	deletionrequestsendpoint "last_orders/internal/lastorders/endpoints/deletionrequests"
+	diagnosticsconfigendpoint "last_orders/internal/lastorders/endpoints/diagnosticsconfig"
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
 	logendpoint "last_orders/internal/lastorders/endpoints/log"
+	meetauditendpoint "last_orders/internal/lastorders/endpoints/meetaudit"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
+	permissionsendpoint "last_orders/internal/lastorders/endpoints/permissions"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
+	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
+	testemailendpoint "last_orders/internal/lastorders/endpoints/testemail"
 	venuesendpoint "last_orders/internal/lastorders/endpoints/venues"
 	versionendpoint "last_orders/internal/lastorders/endpoints/version"
 	admindeleteplugin "last_orders/internal/lastorders/plugins/admindelete"
@@ -80,6 +86,7 @@ import (
 	logsvc "last_orders/internal/lastorders/services/log"
 	meetwritesvc "last_orders/internal/lastorders/services/meetwrite"
 	"last_orders/internal/lastorders/services/messagecleanup"
+	"last_orders/internal/lastorders/services/pushendpointcleanup"
 	"last_orders/internal/lastorders/services/votecleanup"
 	"last_orders/internal/lastorders/truths"
 
@@ -227,6 +234,7 @@ type App struct {
 	firestoreClient             *firestore.Client
 	cellarRuntime               *cellar.Cellar
 	emailPlugin                 *emailplugin.Plugin
+	pushPlugin                  *pushplugin.Plugin
 	diagnosticsConfiguration    *diagnosticsconfig.Service
 	autoCompleteListener        *autocompletelistener.Listener
 	eventVenueListener          *eventvenuelistener.Listener
@@ -235,6 +243,7 @@ type App struct {
 	chatMessageListener         *chatmessagelistener.Listener
 	pushTestListener            *pushtestlistener.Listener
 	testEmailListener           *testemaillistener.Listener
+	testEmailTokens             ratelimit.TokenSource
 	adminDeleteListener         *admindeletelistener.Listener
 	adminDeleteEvaluateOnce     bool
 	adminDeleteDryRun           bool
@@ -590,6 +599,15 @@ func New(cfg Config) (application *App, err error) {
 		if housekeepingTimer != nil {
 			periodicTimers = append(periodicTimers, housekeepingTimer)
 		}
+		if firestoreClient != nil {
+			orphanEndpointTimer, err := registerOrphanPushEndpointHousekeeping(cellarRuntime, cfg.Logger, func(ctx context.Context) (int, error) {
+				return pushendpointcleanup.SweepOrphaned(ctx, firestoreClient)
+			})
+			if err != nil {
+				return nil, err
+			}
+			periodicTimers = append(periodicTimers, orphanEndpointTimer)
+		}
 		if currentMeetCacheService != nil {
 			midnightTimer, err := registerCurrentMeetProjectionMidnightRetirement(cellarRuntime, currentMeetCacheService, cfg.Logger)
 			if err != nil {
@@ -630,7 +648,8 @@ func New(cfg Config) (application *App, err error) {
 			component:                   cfg.Component,
 		}
 		historyClient := &landlordinternal.EmailHistoryClient{BaseURL: cfg.LandlordInternalURL, Token: cfg.InternalAPIToken}
-		if err := configurePublicHTTP(application, cfg, historyClient); err != nil {
+		diagnosticClient := &landlordinternal.PushDiagnosticClient{BaseURL: cfg.LandlordInternalURL, Token: cfg.InternalAPIToken}
+		if err := configurePublicHTTP(application, cfg, historyClient, diagnosticClient); err != nil {
 			application = nil
 			return nil, err
 		}
@@ -865,6 +884,7 @@ func New(cfg Config) (application *App, err error) {
 			VoteCleaner:          voteCleaner,
 			AttendanceCleaner:    attendanceCleaner,
 			Logger:               cfg.Logger,
+			Now:                  cfg.Clock.Now,
 		})
 		if err != nil {
 			return nil, err
@@ -963,6 +983,7 @@ func New(cfg Config) (application *App, err error) {
 			Repository: adminDeleteRepository,
 			Logger:     cfg.Logger,
 			DryRun:     cfg.AdminDeleteDryRun,
+			Now:        cfg.Clock.Now,
 		}); err != nil {
 			return nil, fmt.Errorf("register admin-delete handlers: %w", err)
 		}
@@ -1226,7 +1247,9 @@ func New(cfg Config) (application *App, err error) {
 		chatStreamReady:             chatStreamReady,
 		firestoreClient:             firestoreClient,
 		cellarRuntime:               cellarRuntime,
+		testEmailTokens:             testEmailTokens,
 		emailPlugin:                 emailPlugin,
+		pushPlugin:                  pushPlugin,
 		diagnosticsConfiguration:    diagnosticsConfiguration,
 		autoCompleteListener:        autoCompleteListener,
 		autoCompleteTimerConfig:     autoCompleteTimerConfig,
@@ -1260,13 +1283,17 @@ func New(cfg Config) (application *App, err error) {
 		}
 		internalMux := http.NewServeMux()
 		internalMux.Handle("POST "+landlordinternal.EmailHistoryPath, landlordinternal.EmailHistoryHandler{Store: emailPlugin, Token: cfg.InternalAPIToken})
+		internalMux.Handle("POST "+landlordinternal.PushDiagnosticPath, landlordinternal.PushDiagnosticHandler{
+			Sender: pushdiagnosticendpoint.Service{Profiles: application.notificationProfileService, Provider: application.pushPlugin},
+			Token:  cfg.InternalAPIToken,
+		})
 		internalMux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			_, _ = w.Write([]byte("ok"))
 		})
 		application.internalHTTPListener = internalListener
-		application.internalHTTPServer = &http.Server{Handler: internalMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 * 1024}
+		application.internalHTTPServer = &http.Server{Handler: internalMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 70 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 * 1024}
 		cleanup.Add(internalListener.Close)
 	}
 
@@ -1279,7 +1306,8 @@ func New(cfg Config) (application *App, err error) {
 			landlordURL = "http://" + application.internalHTTPListener.Addr().String()
 		}
 		historyClient := &landlordinternal.EmailHistoryClient{BaseURL: landlordURL, Token: cfg.InternalAPIToken}
-		if err := configurePublicHTTP(application, cfg, historyClient); err != nil {
+		diagnosticClient := &landlordinternal.PushDiagnosticClient{BaseURL: landlordURL, Token: cfg.InternalAPIToken}
+		if err := configurePublicHTTP(application, cfg, historyClient, diagnosticClient); err != nil {
 			return nil, err
 		}
 	}
@@ -1288,7 +1316,7 @@ func New(cfg Config) (application *App, err error) {
 	return application, nil
 }
 
-func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpoint.ProgressReader) error {
+func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpoint.ProgressReader, diagnostic pushdiagnosticendpoint.DiagnosticSender) error {
 	if cfg.HTTPAddr == "" {
 		return nil
 	}
@@ -1315,10 +1343,45 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	authenticated := func(handler http.Handler) http.Handler { return firebaseauth.Middleware(cfg.AuthVerifier, handler) }
 	apiMux.Handle("POST /api/ping", authenticated(&pingendpoint.Endpoint{Logger: cfg.Logger}))
 	apiMux.Handle("POST /api/email-history", authenticated(&emailhistoryendpoint.Endpoint{Store: history, Logger: cfg.Logger}))
+	if application.emailPlugin != nil && application.notificationProfileService != nil {
+		(&testemailendpoint.Endpoint{Service: &testemailendpoint.ServiceImpl{
+			Runtime:  application.cellarRuntime,
+			Profiles: application.notificationProfileService,
+			Store:    application.emailPlugin,
+			Tokens:   application.testEmailTokens,
+		}}).Register(apiMux, cfg.AuthVerifier)
+	}
+	(&pushdiagnosticendpoint.Endpoint{
+		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Sender: diagnostic,
+	}).Register(apiMux, cfg.AuthVerifier)
+	var diagnosticsConfigStore diagnosticsconfigendpoint.Store
+	if application.firestoreClient != nil {
+		diagnosticsConfigStore, err = diagnosticsconfig.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init diagnostics configuration store: %w", err)
+		}
+	}
+	(&diagnosticsconfigendpoint.Endpoint{
+		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Store:  diagnosticsConfigStore,
+	}).Register(apiMux, cfg.AuthVerifier)
+	(&meetauditendpoint.Endpoint{
+		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Store:  meetauditendpoint.FirestoreStore{Client: application.firestoreClient},
+	}).Register(apiMux, cfg.AuthVerifier)
 	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
 	groupEndpoint.Register(apiMux)
 	if application.firestoreClient != nil {
+		roleStore, err := permissionsendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init role permissions store: %w", err)
+		}
+		(&permissionsendpoint.Endpoint{
+			Store: roleStore, Grants: roleStore,
+			Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		}).Register(apiMux, cfg.AuthVerifier)
 		chatAuthorizer, err := chatendpoint.NewFirestoreAuthorizer(application.firestoreClient)
 		if err != nil {
 			return err
@@ -1348,6 +1411,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: pageReader, OlderReader: chatHistory, StreamAdmissions: streamAdmissions, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
 
 		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
+		deletionStore, err := deletionrequestsendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return err
+		}
+		(&deletionrequestsendpoint.Endpoint{Store: deletionStore, Auth: cfg.AuthVerifier}).Register(apiMux)
 		voteCleaner, err := votecleanup.NewFirestoreCleaner(application.firestoreClient)
 		if err != nil {
 			return err
@@ -1540,6 +1608,36 @@ func registerOnDemandProjectionHousekeeping(runtime *cellar.Cellar, clock cellar
 		Mode:     cellar.TimerFixedRate,
 	}, func(ctx context.Context) error {
 		sweepOnDemandProjections(ctx, clock.Now(), logger, sweeps)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := timer.Register(runtime); err != nil {
+		return nil, err
+	}
+	if _, err := timer.Schedule(runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
+		return nil, err
+	}
+	return timer, nil
+}
+
+func registerOrphanPushEndpointHousekeeping(runtime *cellar.Cellar, logger *slog.Logger, sweep func(context.Context) (int, error)) (*cellar.Timer, error) {
+	if sweep == nil {
+		return nil, fmt.Errorf("orphan push endpoint sweep is required")
+	}
+	timer, err := cellar.NewTimer("push-endpoint.orphan-housekeeping", cellar.TimerConfig{
+		Interval: 7 * 24 * time.Hour,
+		Mode:     cellar.TimerFixedRate,
+	}, func(ctx context.Context) error {
+		removed, err := sweep(ctx)
+		if err != nil {
+			logger.Error("orphan push endpoint housekeeping failed", "err", err)
+			return nil
+		}
+		if removed > 0 {
+			logger.Info("orphan push endpoints removed", "count", removed)
+		}
 		return nil
 	})
 	if err != nil {

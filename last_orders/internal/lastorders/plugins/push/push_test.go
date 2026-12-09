@@ -78,6 +78,22 @@ func (s *fakeSender) Send(context.Context, Subscription, []byte, time.Duration, 
 	return s.status, s.err
 }
 
+type diagnosticResponse struct {
+	status int
+	err    error
+}
+
+type diagnosticSequenceSender struct {
+	responses []diagnosticResponse
+	sent      int
+}
+
+func (s *diagnosticSequenceSender) Send(context.Context, Subscription, []byte, time.Duration, string) (int, error) {
+	response := s.responses[min(s.sent, len(s.responses)-1)]
+	s.sent++
+	return response.status, response.err
+}
+
 type fakeInvalidator struct {
 	invalidated []string
 	err         error
@@ -176,6 +192,90 @@ func TestPopulateWithoutEndpointsRunsFollowUpDirectly(t *testing.T) {
 	}
 	if len(result.NewCells) != 1 || result.NewCells[0].Steps[0].HandlerName != "test.after" {
 		t.Fatalf("new cells = %+v, want only the follow-up", result.NewCells)
+	}
+}
+
+func TestSendDiagnosticDistinguishesNoEndpointsAndSuppression(t *testing.T) {
+	sender := &fakeSender{status: http.StatusCreated}
+	plugin := newTestPlugin(t, sender, &fakeInvalidator{})
+	plugin.notificationSettings = func() (diagnosticsconfig.Settings, bool) {
+		return diagnosticsconfig.Settings{SilenceNotifications: true}, true
+	}
+
+	outcome, err := plugin.SendDiagnostic(context.Background(), "alice", "request-id", nil)
+	if err != nil || outcome != DiagnosticNoEndpoints {
+		t.Fatalf("no-endpoint outcome = %q, %v; want %q", outcome, err, DiagnosticNoEndpoints)
+	}
+	outcome, err = plugin.SendDiagnostic(context.Background(), "alice", "request-id", testEndpoints[:1])
+	if err != nil || outcome != DiagnosticSuppressed {
+		t.Fatalf("suppressed outcome = %q, %v; want %q", outcome, err, DiagnosticSuppressed)
+	}
+	if sender.sent != 0 {
+		t.Fatalf("provider sends = %d, want 0", sender.sent)
+	}
+}
+
+func TestSendDiagnosticRetriesTransientFailureThenReportsAcceptance(t *testing.T) {
+	sender := &diagnosticSequenceSender{responses: []diagnosticResponse{
+		{status: http.StatusServiceUnavailable},
+		{status: http.StatusCreated},
+	}}
+	plugin := newTestPlugin(t, sender, &fakeInvalidator{})
+	plugin.diagnosticRetryDelay = time.Millisecond
+	plugin.notificationSettings = func() (diagnosticsconfig.Settings, bool) { return diagnosticsconfig.Settings{}, true }
+
+	outcome, err := plugin.SendDiagnostic(context.Background(), "alice", "request-id", testEndpoints[:1])
+	if err != nil || outcome != DiagnosticAccepted {
+		t.Fatalf("outcome = %q, %v; want %q", outcome, err, DiagnosticAccepted)
+	}
+	if sender.sent != 2 {
+		t.Fatalf("provider sends = %d, want one retry after transient failure", sender.sent)
+	}
+}
+
+func TestSendDiagnosticExhaustsTransientRetriesAsFailure(t *testing.T) {
+	sender := &diagnosticSequenceSender{responses: []diagnosticResponse{
+		{status: http.StatusServiceUnavailable},
+		{status: http.StatusServiceUnavailable},
+	}}
+	plugin := newTestPlugin(t, sender, &fakeInvalidator{})
+	plugin.diagnosticRetryDelay = time.Millisecond
+	plugin.notificationSettings = func() (diagnosticsconfig.Settings, bool) { return diagnosticsconfig.Settings{}, true }
+
+	outcome, err := plugin.SendDiagnostic(context.Background(), "alice", "request-id", testEndpoints[:1])
+	if err == nil || outcome != "" {
+		t.Fatalf("outcome = %q, err = %v; want a failed outcome", outcome, err)
+	}
+	if sender.sent != diagnosticRetryLimit {
+		t.Fatalf("provider sends = %d, want %d attempts", sender.sent, diagnosticRetryLimit)
+	}
+}
+
+type diagnosticBlockingSender struct {
+	started chan struct{}
+}
+
+func (sender diagnosticBlockingSender) Send(ctx context.Context, _ Subscription, _ []byte, _ time.Duration, _ string) (int, error) {
+	close(sender.started)
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+func TestSendDiagnosticReturnsWhenProviderContextTimesOut(t *testing.T) {
+	sender := diagnosticBlockingSender{started: make(chan struct{})}
+	plugin := newTestPlugin(t, sender, &fakeInvalidator{})
+	plugin.notificationSettings = func() (diagnosticsconfig.Settings, bool) { return diagnosticsconfig.Settings{}, true }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() {
+		_, err := plugin.SendDiagnostic(ctx, "alice", "request-id", testEndpoints[:1])
+		result <- err
+	}()
+	<-sender.started
+	cancel()
+	if err := <-result; !errors.Is(err, context.Canceled) {
+		t.Fatalf("diagnostic error = %v, want context cancellation", err)
 	}
 }
 

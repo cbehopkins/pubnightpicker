@@ -1,15 +1,14 @@
-import { useEffect, useRef } from "react";
-import { doc as firestoreDoc, getDoc } from "firebase/firestore";
+import { useEffect } from "react";
 import {
-    deactivateCurrentWebPushEndpoint,
     enableWebPush,
     hasCurrentWebPushSubscription,
     registerPushServiceWorker,
+    releasePushSignOut,
     touchCurrentWebPushEndpoint,
     webPushStatus,
 } from "../push/webPush";
-import { db } from "../firebase";
 import { notifyInfo } from "../utils/notify";
+import { requestLastOrders } from "../utils/lastOrdersApi";
 
 function showForegroundBrowserNotification(notificationPayload) {
     if (typeof Notification === "undefined" || Notification.permission !== "granted") {
@@ -33,12 +32,13 @@ function showForegroundBrowserNotification(notificationPayload) {
 }
 
 export default function useWebPushLifecycle(uid) {
-    const previousUidRef = useRef(uid || null);
-
     useEffect(() => {
         const status = webPushStatus();
         if (!status.featureEnabled || !status.supported) {
             return;
+        }
+        if (uid) {
+            releasePushSignOut(uid);
         }
 
         let cancelled = false;
@@ -63,11 +63,11 @@ export default function useWebPushLifecycle(uid) {
                     return;
                 }
 
-                const userDoc = await getDoc(firestoreDoc(db, "users", uid));
-                if (!userDoc.exists()) {
-                    return;
-                }
-                if (userDoc.data()?.webPushEnabled !== true) {
+                const privateProfile = await requestLastOrders(
+                    `/api/users/${encodeURIComponent(uid)}/private-profile`,
+                    { method: "GET" },
+                );
+                if (privateProfile?.webPushEnabled !== true) {
                     return;
                 }
 
@@ -122,13 +122,5 @@ export default function useWebPushLifecycle(uid) {
             cancelled = true;
             navigator.serviceWorker.removeEventListener("message", handleServiceWorkerMessage);
         };
-    }, [uid]);
-
-    useEffect(() => {
-        const previousUid = previousUidRef.current;
-        if (previousUid && !uid) {
-            void deactivateCurrentWebPushEndpoint(previousUid, { unsubscribe: true });
-        }
-        previousUidRef.current = uid || null;
     }, [uid]);
 }

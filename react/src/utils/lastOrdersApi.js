@@ -2,6 +2,7 @@ import { fetchEventSource } from "@microsoft/fetch-event-source";
 import { auth } from "../firebase";
 import { LastOrdersApiError, lastOrdersApiURL } from "./lastOrdersApiURL";
 import { forgetGroupMembership, rememberGroupMembership } from "./defaultGroupMembershipCache";
+import { startLastOrdersRequest } from "./lastOrdersConnection";
 
 export { LastOrdersApiError, lastOrdersApiURL } from "./lastOrdersApiURL";
 
@@ -177,6 +178,7 @@ export async function requestLastOrders(path, {
         }
     };
 
+    const finishRequest = startLastOrdersRequest(method);
     try {
         return await withAbort(execute());
     } catch (error) {
@@ -189,6 +191,8 @@ export async function requestLastOrders(path, {
         }));
         ensureCurrentSession();
         rememberGroupMembership(user.uid, groupId);
-        return withAbort(execute());
+        return await withAbort(execute());
+    } finally {
+        finishRequest();
     }
 }

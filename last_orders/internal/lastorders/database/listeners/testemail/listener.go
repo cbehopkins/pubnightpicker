@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"cellar/pkg/cellar"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseidempotency"
 	"last_orders/internal/lastorders/database/listeners/lifecycle"
 	"last_orders/internal/lastorders/truths"
@@ -162,8 +163,25 @@ func (s *FirestoreSource) Watch(ctx context.Context) (ChangeStream, error) {
 }
 
 func (s *FirestoreSource) AckTestEmail(ctx context.Context, userID, requestID string) error {
-	_, err := s.client.Collection(usersCollection).Doc(userID).Set(ctx, map[string]any{AckField: requestID}, firestore.MergeAll)
-	return err
+	userRef := s.client.Collection(usersCollection).Doc(userID)
+	return s.client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+		user, err := transaction.Get(userRef)
+		if status.Code(err) == codes.NotFound {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := deletionguard.Check(ctx, transaction, s.client, userID, time.Now().UTC()); errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if user.Data()[RequestField] != requestID {
+			return nil
+		}
+		return transaction.Update(userRef, []firestore.Update{{Path: AckField, Value: requestID}})
+	})
 }
 
 type firestoreStream struct {

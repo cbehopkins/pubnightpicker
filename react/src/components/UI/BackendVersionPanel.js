@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import { doc, getDocFromServer } from "firebase/firestore";
-import { db } from "../../firebase";
 import { lastOrdersApiURL } from "../../utils/lastOrdersApi";
 
 const releaseTag = /^(release-|last_orders-)?v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
@@ -18,15 +16,6 @@ function identityFrom(value) {
         build: value?.build === "development" || value?.build === "release" ? value.build : "",
         modified: typeof value?.modified === "boolean" ? value.modified : null,
     };
-}
-
-async function getExpectedVersion() {
-    const snapshot = await getDocFromServer(doc(db, "config", "deployment"));
-    if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {
-        throw new Error("Expected backend version is unavailable or invalid.");
-    }
-    if (!snapshot.exists()) return null;
-    return identityFrom(snapshot.data());
 }
 
 async function getActualVersion(signal) {
@@ -65,12 +54,12 @@ function Identity({ title, identity, detail }) {
 
 export default function BackendVersionPanel({ timeoutMs = 10000 }) {
     const [refresh, setRefresh] = useState(0);
-    const [result, setResult] = useState({ checking: true, expected: null, actual: null, errors: [] });
+    const [result, setResult] = useState({ checking: true, actual: null, errors: [] });
 
     useEffect(() => {
         let active = true;
         const controller = new AbortController();
-        setResult({ checking: true, expected: null, actual: null, errors: [] });
+        setResult({ checking: true, actual: null, errors: [] });
         let timer;
         const timeout = new Promise((_, reject) => {
             timer = setTimeout(() => {
@@ -78,22 +67,17 @@ export default function BackendVersionPanel({ timeoutMs = 10000 }) {
                 reject(new Error("Backend version check timed out."));
             }, timeoutMs);
         });
-        Promise.allSettled([
-            Promise.race([getExpectedVersion(), timeout]),
-            Promise.race([getActualVersion(controller.signal), timeout]),
-        ]).then(([expected, actual]) => {
+        Promise.race([getActualVersion(controller.signal), timeout]).then((actual) => {
             if (!active) return;
             setResult({
                 checking: false,
-                expected: expected.status === "fulfilled" ? expected.value : null,
-                actual: actual.status === "fulfilled" ? actual.value : null,
-                errors: [
-                    ...(expected.status === "rejected" ? ["Unable to read the expected backend version."]
-                        : expected.value && !validIdentity(expected.value) ? ["Expected backend version is incomplete or invalid."] : []),
-                    ...(actual.status === "rejected" ? [actual.reason?.message || "Unable to read the running backend version."]
-                        : actual.value.build !== "development" && !validIdentity(actual.value) ? ["Running backend version is incomplete or invalid."] : []),
-                ],
+                actual,
+                errors: actual.build !== "development" && !validIdentity(actual)
+                    ? ["Running backend version is incomplete or invalid."] : [],
             });
+        }).catch((error) => {
+            if (!active) return;
+            setResult({ checking: false, actual: null, errors: [error?.message || "Unable to read the running backend version."] });
         }).finally(() => clearTimeout(timer));
         return () => {
             active = false;
@@ -102,10 +86,9 @@ export default function BackendVersionPanel({ timeoutMs = 10000 }) {
         };
     }, [refresh, timeoutMs]);
 
-    const { expected, actual, checking, errors } = result;
-    const status = checking ? "Checking" : !validIdentity(expected) || !validIdentity(actual) || actual.build === "development" ? "Unknown"
-        : expected.tag === actual.tag && expected.commit === actual.commit ? "Match" : "Mismatch";
-    const badge = status === "Match" ? "bg-success" : status === "Mismatch" ? "bg-danger" : "bg-secondary";
+    const { actual, checking, errors } = result;
+    const status = checking ? "Checking" : actual && (actual.build === "development" || validIdentity(actual)) ? "Connected" : "Unknown";
+    const badge = status === "Connected" ? "bg-success" : "bg-secondary";
     const frontendModified = import.meta.env.DEV && ["true", "false"].includes(import.meta.env.VITE_LOCAL_MODIFIED)
         ? import.meta.env.VITE_LOCAL_MODIFIED === "true" : null;
     const backendDetail = actual ? `Connected (${actual.build === "development" ? "development build" : actual.build === "release" ? "release build" : "build type unknown"})` : null;
@@ -118,7 +101,6 @@ export default function BackendVersionPanel({ timeoutMs = 10000 }) {
                 <span className={`badge ${badge}`} role="status">{status}</span>
             </div>
             <Identity title="Frontend" identity={{ tag: import.meta.env.VITE_BUILD_TAG, commit: import.meta.env.VITE_BUILD_COMMIT || (import.meta.env.DEV ? import.meta.env.VITE_LOCAL_COMMIT : ""), modified: frontendModified }} detail={import.meta.env.DEV ? "Development server (working tree at server start)" : null} />
-            <Identity title="Expected backend" identity={expected} detail={!checking && !expected && !errors.includes("Unable to read the expected backend version.") ? "Not configured" : null} />
             <Identity title="Running backend" identity={actual} detail={backendDetail} />
             {errors.map((error) => <p className="small text-danger mb-1" key={error}>{error}</p>)}
         </section>

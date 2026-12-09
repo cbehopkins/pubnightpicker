@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
+
 	"cloud.google.com/go/firestore"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -176,6 +178,27 @@ func TestFirestoreSelfJoin(t *testing.T) {
 		}
 		if _, err := reference.Get(ctx); status.Code(err) != codes.NotFound || invalidations.Load() != before {
 			t.Fatal("refused joins must not create Groups or report success")
+		}
+	})
+	t.Run("deletion request prevents membership recreation", func(t *testing.T) {
+		if _, err := reference.Set(ctx, map[string]any{"visibility": "public"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Collection("admin_delete_requests").Doc("delete-guarded-member").Set(ctx, map[string]any{
+			"targetUid": "guarded-member", "status": "pending",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.EnsureMember(ctx, reference.ID, "guarded-member"); !errors.Is(err, deletionguard.ErrDeletionInProgress) {
+			t.Fatalf("guarded join error=%v", err)
+		}
+		document, err := reference.Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, _ := document.Data()["members"].(map[string]any)
+		if members["guarded-member"] == true {
+			t.Fatal("deletion guard allowed membership recreation")
 		}
 	})
 }

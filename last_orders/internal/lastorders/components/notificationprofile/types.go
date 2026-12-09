@@ -62,6 +62,7 @@ type EmailRecipient struct {
 // UserPreferences is the projected notification preference state for one user.
 type UserPreferences struct {
 	UserID                string
+	Email                 string
 	WebPushEnabled        bool
 	PollOpens             bool
 	PollCompletes         bool
@@ -112,6 +113,7 @@ func (user PrivateUserContribution) Equal(other PrivateUserContribution) bool {
 func (user PrivateUserContribution) Preferences() UserPreferences {
 	return UserPreferences{
 		UserID:                   user.UserID,
+		Email:                    valueOr(user.Email, ""),
 		WebPushEnabled:           valueOr(user.WebPushEnabled, defaultWebPushEnabled),
 		PollOpens:                valueOr(user.PollOpens, defaultPollOpens),
 		PollCompletes:            valueOr(user.PollCompletes, defaultPollCompletes),

@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
-import { db } from "../firebase";
+import { requestLastOrders } from "../utils/lastOrdersApi";
 
-export const TEST_EMAIL_REQ_FIELD = "testEmailReq";
-export const TEST_EMAIL_ACK_FIELD = "testEmailAck";
-
-export function resolveTestEmailAddress(userData) {
-    for (const field of ["notificationEmail", "email"]) {
-        const value = userData?.[field];
-        if (typeof value === "string" && value.trim()) {
-            return value.trim();
-        }
-    }
-    return null;
+export function testEmailStorageKey(uid) {
+    return `pubnightpicker:test-email-request:${uid}`;
 }
+
+const TERMINAL_STATUSES = new Set([
+    "accepted",
+    "suppressed",
+    "missing_address",
+    "rate_limited",
+    "refused",
+    "failed",
+    "unknown",
+]);
 
 /**
  * @param {string | null | undefined} uid
@@ -22,64 +22,97 @@ export function resolveTestEmailAddress(userData) {
 export default function useTestEmailRequest(uid, timeoutMs = 60000) {
     const [status, setStatus] = useState("idle");
     const [address, setAddress] = useState(null);
-    // Only a request made in this session counts, so a stale req==ack does not show "sent".
-    const pendingRequestRef = useRef(null);
+    const requestIdRef = useRef(null);
     const timeoutRef = useRef(null);
 
-    const clearPendingTimeout = useCallback(() => {
+    const clearTimeoutRef = useCallback(() => {
         if (timeoutRef.current !== null) {
             clearTimeout(timeoutRef.current);
             timeoutRef.current = null;
         }
     }, []);
 
-    useEffect(() => {
+    const lookup = useCallback(async (requestId) => {
         if (!uid) {
+            return;
+        }
+        try {
+            const data = await requestLastOrders(`api/diagnostics/email/${requestId}`, { method: "GET" });
+            const nextStatus = typeof data?.status === "string" ? data.status : "unknown";
+            setStatus(nextStatus);
+            if (TERMINAL_STATUSES.has(nextStatus)) {
+                clearTimeoutRef();
+                requestIdRef.current = null;
+                if (typeof window !== "undefined") {
+                    window.sessionStorage.removeItem(testEmailStorageKey(uid));
+                }
+            }
+        } catch (error) {
+            if (error?.code === "connection_error" || error?.status === 503) {
+                setStatus("unavailable");
+                clearTimeoutRef();
+            } else {
+                setStatus("error");
+                clearTimeoutRef();
+            }
+        }
+    }, [uid, clearTimeoutRef]);
+
+    useEffect(() => {
+        if (!uid || typeof window === "undefined") {
             return undefined;
         }
-        return onSnapshot(
-            doc(db, "users", uid),
-            (snapshot) => {
-                const data = snapshot.data();
-                setAddress(resolveTestEmailAddress(data));
-                const pending = pendingRequestRef.current;
-                if (pending !== null && data?.[TEST_EMAIL_ACK_FIELD] === pending) {
-                    pendingRequestRef.current = null;
-                    clearPendingTimeout();
-                    setStatus("sent");
-                }
-            },
-            (error) => {
-                console.error(error);
-                setStatus("error");
-            },
-        );
-    }, [uid, clearPendingTimeout]);
+        const recovered = window.sessionStorage.getItem(testEmailStorageKey(uid));
+        if (recovered) {
+            requestIdRef.current = recovered;
+            setStatus("pending");
+            void lookup(recovered);
+        }
+        return undefined;
+    }, [uid, lookup]);
 
-    useEffect(() => clearPendingTimeout, [clearPendingTimeout]);
+    useEffect(() => clearTimeoutRef, [clearTimeoutRef]);
 
     const sendTestEmail = useCallback(async () => {
-        if (!uid || pendingRequestRef.current !== null) {
+        if (!uid || requestIdRef.current !== null) {
             return;
         }
         const requestId = crypto.randomUUID();
-        pendingRequestRef.current = requestId;
+        requestIdRef.current = requestId;
         setStatus("sending");
+        if (typeof window !== "undefined") {
+            window.sessionStorage.setItem(testEmailStorageKey(uid), requestId);
+        }
         timeoutRef.current = setTimeout(() => {
             timeoutRef.current = null;
-            pendingRequestRef.current = null;
             setStatus("timeout");
         }, timeoutMs);
 
         try {
-            await setDoc(doc(db, "users", uid), { [TEST_EMAIL_REQ_FIELD]: requestId }, { merge: true });
+            const data = await requestLastOrders("api/diagnostics/email", {
+                body: { request_id: requestId },
+            });
+            if (TERMINAL_STATUSES.has(data?.status)) {
+                setStatus(data.status);
+                clearTimeoutRef();
+                requestIdRef.current = null;
+                if (typeof window !== "undefined") {
+                    window.sessionStorage.removeItem(testEmailStorageKey(uid));
+                }
+                return;
+            }
+            setStatus(data?.status === "pending" ? "pending" : "unknown");
+            await lookup(requestId);
         } catch (error) {
-            console.error(error);
-            clearPendingTimeout();
-            pendingRequestRef.current = null;
-            setStatus("error");
+            clearTimeoutRef();
+            if (error?.code === "connection_error" || error?.status === 503) {
+                setStatus("unavailable");
+            } else {
+                setStatus("error");
+            }
+            requestIdRef.current = null;
         }
-    }, [uid, timeoutMs, clearPendingTimeout]);
+    }, [uid, timeoutMs, clearTimeoutRef, lookup]);
 
     return { status, address, sendTestEmail };
 }

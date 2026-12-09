@@ -18,8 +18,10 @@ vi.mock("firebase/auth", () => ({
 }));
 
 import BackendPingPanel from "./BackendPingPanel";
+import LastOrdersConnectionWarning from "./LastOrdersConnectionWarning";
 import EmailHistoryPanel from "./EmailHistoryPanel";
 import { lastOrdersApiURL, requestLastOrders } from "../../utils/lastOrdersApi";
+import { startLastOrdersRequest } from "../../utils/lastOrdersConnection";
 
 const requestID = "bca1207e-0519-4512-b9b5-c1b8a1d6fd00";
 const fetchMock = vi.fn();
@@ -153,6 +155,21 @@ describe("Last Orders API URL", () => {
 });
 
 describe("BackendPingPanel", () => {
+    it("shows the last observed API protocol", () => {
+        render(<BackendPingPanel />);
+        expect(screen.getByText(/Last observed API protocol:/)).toBeInTheDocument();
+    });
+
+    it("warns about a slow write until it finishes", async () => {
+        vi.useFakeTimers();
+        render(<LastOrdersConnectionWarning />);
+        const finish = startLastOrdersRequest("PATCH");
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+        expect(screen.getByRole("status")).toHaveTextContent("Any changes may still be saving");
+        act(() => finish());
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
     it("pings only on demand with a Firebase bearer token and displays verified identity", async () => {
         render(<BackendPingPanel />);
         expect(fetchMock).not.toHaveBeenCalled();

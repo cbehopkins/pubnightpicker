@@ -11,11 +11,9 @@ import useRole from "../../hooks/useRole";
 import useOnlineStatus from "../../hooks/useOnlineStatus";
 import useAutopopulateAction from "../../hooks/useAutopopulateAction";
 import { addVenueToMeet, deleteMeet } from "../../dbtools/polls";
-import { NOTIFICATION_PING_TIMEOUT_MS } from "../../constants/notificationPing";
 import { DEFAULT_VENUE_TYPE, VENUE_TYPE_OPTIONS, getVenueTypeLabel } from "../../constants/venueTypes";
 import { getUserFacingErrorMessage } from "../../permissions";
 import { notifyError } from "../../utils/notify";
-import NotificationPingStatus from "./NotificationPingStatus";
 import MeetChatModal from "../pages/MeetChatModal";
 
 /** @typedef {"all" | "pub" | "restaurant" | "event"} VenueType */
@@ -255,13 +253,6 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                                 onAutopopulate={handleAutopopulate}
                             />
                         </>
-                    )}
-                    {canDeletePoll && (
-                        <NotificationPingStatus
-                            documentId={poll_id}
-                            eventKey="create"
-                            timeoutMs={NOTIFICATION_PING_TIMEOUT_MS}
-                        />
                     )}
                 </div>
                 <PollVote

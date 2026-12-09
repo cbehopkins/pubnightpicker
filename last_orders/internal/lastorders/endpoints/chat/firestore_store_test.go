@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"last_orders/internal/lastorders/components/deletionguard"
+	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
+
 	"cloud.google.com/go/firestore"
 	"github.com/google/uuid"
-	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
 )
 
 func TestFirestoreStoreOlderPagesPreserveTiesAndScope(t *testing.T) {
@@ -153,5 +155,39 @@ func TestFirestoreStoreDeletionAndAdminInheritance(t *testing.T) {
 		if err != nil || !allowed {
 			t.Fatalf("global admin %s=(%t,%v), want (true,nil)", permission, allowed, err)
 		}
+	}
+}
+
+func TestFirestoreWriterRefusesCreationDuringDeletion(t *testing.T) {
+	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if host == "" {
+		t.Skip("Firestore emulator is not configured")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	client, err := firestore.NewClient(ctx, "demo-chat-deletion-guard-"+uuid.NewString()[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Collection("admin_delete_requests").Doc("delete-author").Set(ctx, map[string]any{
+		"targetUid": "author", "status": "pending",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := NewFirestoreWriter(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = writer.Create(ctx, CreateInput{AuthorUserID: "author", Text: "hello", ScopeType: "global", ScopeID: "main"})
+	if !errors.Is(err, deletionguard.ErrDeletionInProgress) {
+		t.Fatalf("guarded chat create error=%v", err)
+	}
+	documents, err := client.Collection("messages").Where("uid", "==", "author").Documents(ctx).GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(documents) != 0 {
+		t.Fatalf("guarded chat create wrote %d messages", len(documents))
 	}
 }

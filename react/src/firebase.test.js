@@ -6,7 +6,9 @@ const {
     authState,
     verifyBeforeUpdateEmailMock,
     reauthenticateWithCredentialMock,
+    reauthenticateWithPopupMock,
     credentialMock,
+    requestLastOrdersMock,
 } = vi.hoisted(() => {
     return {
         authState: {
@@ -14,7 +16,9 @@ const {
         },
         verifyBeforeUpdateEmailMock: vi.fn(async () => undefined),
         reauthenticateWithCredentialMock: vi.fn(async () => undefined),
+        reauthenticateWithPopupMock: vi.fn(async () => undefined),
         credentialMock: vi.fn((email, password) => ({ email, password })),
+        requestLastOrdersMock: vi.fn(async () => undefined),
     };
 });
 
@@ -39,6 +43,7 @@ vi.mock("firebase/auth", () => {
         fetchSignInMethodsForEmail: vi.fn(),
         createUserWithEmailAndPassword: vi.fn(),
         reauthenticateWithCredential: reauthenticateWithCredentialMock,
+        reauthenticateWithPopup: reauthenticateWithPopupMock,
         sendPasswordResetEmail: vi.fn(),
         signOut: vi.fn(),
         verifyBeforeUpdateEmail: verifyBeforeUpdateEmailMock,
@@ -68,6 +73,8 @@ vi.mock("react-router-dom", () => {
     };
 });
 
+vi.mock("./utils/lastOrdersApi", () => ({ requestLastOrders: requestLastOrdersMock }));
+
 vi.mock("./utils/notify", () => {
     return {
         notifyError: vi.fn(),
@@ -75,62 +82,67 @@ vi.mock("./utils/notify", () => {
     };
 });
 
-import { reauthenticatePasswordUser, requestLoginEmailChange } from "./firebase";
-import { db, logInWithEmailAndPassword, signInWithGoogle } from "./firebase";
-import { signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
-import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
+import { reauthenticateGoogleUser, reauthenticatePasswordUser, requestLoginEmailChange } from "./firebase";
+import { logInWithEmailAndPassword, registerWithEmailAndPassword, signInWithGoogle } from "./firebase";
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signInWithPopup } from "firebase/auth";
+import { requestLastOrders } from "./utils/lastOrdersApi";
 import { notifyError } from "./utils/notify";
 
 describe("login profile initialization", () => {
-    const user = { uid: "new-user", displayName: "New User", email: "new@example.com" };
+    const user = { uid: "new-user", displayName: "New User", email: "new@example.com", photoURL: "https://example.test/photo" };
     beforeEach(() => {
         vi.clearAllMocks();
+        authState.currentUser = user;
         vi.mocked(signInWithPopup).mockResolvedValue({ user });
         vi.mocked(signInWithEmailAndPassword).mockResolvedValue({ user });
-        vi.mocked(doc).mockImplementation((_db, collectionName, uid) => ({ path: `${collectionName}/${uid}` }));
-        vi.mocked(setDoc).mockResolvedValue(undefined);
+        vi.mocked(createUserWithEmailAndPassword).mockResolvedValue({ user });
+        vi.mocked(requestLastOrders).mockResolvedValue(undefined);
     });
 
     for (const provider of ["google", "local"]) {
         const login = () => provider === "google" ? signInWithGoogle() : logInWithEmailAndPassword(user.email, "password");
 
-        it(`initializes missing profiles on ${provider} login using a direct UID document read`, async () => {
-            vi.mocked(getDoc).mockResolvedValue({ exists: () => false });
+        it(`requests idempotent profile initialisation on ${provider} login`, async () => {
             await login();
-            expect(doc).toHaveBeenCalledWith(db, "users", user.uid);
-            expect(getDoc).toHaveBeenCalledWith({ path: "users/new-user" });
-            expect(getDocs).not.toHaveBeenCalled();
-            expect(setDoc).toHaveBeenCalledWith({ path: "users/new-user" }, {
-                email: user.email, authProvider: provider,
-            }, { merge: true });
-            expect(setDoc).toHaveBeenCalledWith({ path: "user-public/new-user" }, {
-                name: user.displayName, photoUrl: null,
-                customPhotoUrl: "", votesVisible: true,
-            }, { merge: true });
-            expect(notifyError).not.toHaveBeenCalled();
-        });
-
-        it(`preserves existing profiles on ${provider} login`, async () => {
-            vi.mocked(getDoc).mockResolvedValue({ exists: () => true });
-            await login();
-            expect(getDoc).toHaveBeenCalledWith({ path: "users/new-user" });
-            expect(getDocs).not.toHaveBeenCalled();
-            expect(setDoc).not.toHaveBeenCalled();
+            expect(requestLastOrders).toHaveBeenCalledWith("/api/users/new-user/profile", {
+                method: "POST",
+                body: { name: user.displayName, email: user.email, authProvider: provider, photoUrl: user.photoURL },
+            });
             expect(notifyError).not.toHaveBeenCalled();
         });
     }
 
-    it("reports a Google profile read failure without attempting writes", async () => {
-        const error = new Error("Profile read denied");
-        vi.mocked(getDoc).mockRejectedValue(error);
+    it("reports a Google profile initialisation failure", async () => {
+        const error = new Error("Profile initialisation refused");
+        vi.mocked(requestLastOrders).mockRejectedValue(error);
         const consoleError = vi.spyOn(console, "error").mockImplementation(() => { });
         try {
             await signInWithGoogle();
             expect(notifyError).toHaveBeenCalledWith(error.message);
-            expect(setDoc).not.toHaveBeenCalled();
         } finally {
             consoleError.mockRestore();
         }
+    });
+
+    it("keeps email sign-in successful when profile initialisation needs retry", async () => {
+        const error = new Error("Backend unavailable");
+        vi.mocked(requestLastOrders).mockRejectedValue(error);
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => { });
+        try {
+            await logInWithEmailAndPassword(user.email, "password");
+            expect(requestLastOrders).toHaveBeenCalled();
+            expect(notifyError).not.toHaveBeenCalled();
+        } finally {
+            consoleError.mockRestore();
+        }
+    });
+
+    it("initialises profiles after registration through Last Orders", async () => {
+        await registerWithEmailAndPassword(user.displayName, user.email, "password");
+        expect(requestLastOrders).toHaveBeenCalledWith("/api/users/new-user/profile", {
+            method: "POST",
+            body: { name: user.displayName, email: user.email, authProvider: "local", photoUrl: user.photoURL },
+        });
     });
 });
 
@@ -227,5 +239,14 @@ describe("firebase auth helpers", () => {
 
         expect(result.ok).toBe(false);
         expect(result.message).toBe("Incorrect password");
+    });
+
+    it("reauthenticates a Google account with its linked provider", async () => {
+        authState.currentUser = { uid: "user-1", providerData: [{ providerId: "google.com" }] };
+
+        const result = await reauthenticateGoogleUser();
+
+        expect(reauthenticateWithPopupMock).toHaveBeenCalledWith(authState.currentUser, expect.any(Object));
+        expect(result).toEqual({ ok: true });
     });
 });

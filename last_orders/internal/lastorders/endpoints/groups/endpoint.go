@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/groupcache"
 )
@@ -57,6 +58,8 @@ func (e *Endpoint) join(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusNotFound, "not_found", "Group not found.")
 	case errors.Is(err, errPrivateGroup):
 		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "You do not have permission to join this Group.")
+	case errors.Is(err, deletionguard.ErrDeletionInProgress):
+		firebaseauth.WriteError(w, http.StatusConflict, "account_deletion_in_progress", "Group membership is unavailable while account deletion is in progress.")
 	case err != nil:
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "membership_unavailable", "Group membership is temporarily unavailable.")
 	default:

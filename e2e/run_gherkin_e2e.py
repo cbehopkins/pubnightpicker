@@ -522,7 +522,7 @@ def _run_group(
     scenario: str | None = None,
     application_time: bool = False,
 ) -> int:
-    backend_ports = (8081, 8082) if application_time else (8081,)
+    backend_ports = (8081, 8083, 8084, *((8082,) if application_time else ()))
     ports = (*EMULATOR_PORTS, 3000, *(backend_ports if group in BACKEND_GROUPS else ()))
     _require_free_ports(ports)
     _remove_stale_hub_locator()
@@ -617,6 +617,13 @@ def _run_group(
                 "[Journey] Verified demo emulator and dummy delivery selection",
                 flush=True,
             )
+            services["Stream port forwarders"] = ProcessTree(
+                [_tool("node"), str(E2E_DIR / "stream-port-proxy.js")],
+                cwd=E2E_DIR,
+                env=env,
+            )
+            for port in (8083, 8084):
+                _wait_for_url(f"http://127.0.0.1:{port}/healthz", services)
         services["Vite"] = ProcessTree(
             [
                 _tool("node"),

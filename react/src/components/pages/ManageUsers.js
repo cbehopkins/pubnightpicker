@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { NavLink, useNavigate, useParams } from "react-router-dom";
+import { NavLink, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { Alert, Form, Table } from "react-bootstrap";
 import { useAllRoles } from "../../hooks/useRoles";
 import { useIsMobileView } from "../../hooks/useIsMobileView";
 import ProtectedRoute from "../ProtectedRoute";
-import { db } from "../../firebase";
-import { doc, deleteField, updateDoc, setDoc } from "firebase/firestore";
 import { requestLastOrders } from "../../utils/lastOrdersApi";
 import Modal from "../UI/Modal";
 import Button from "../UI/Button";
@@ -15,19 +13,70 @@ import TextModal from "../UI/TextModal";
 import {
     CONSOLIDATED_PERMISSION_COLUMNS,
 } from "../../permissions";
-import { enqueueAdminAuthDeleteRequest } from "../../dbtools/adminDeleteRequests";
 import { notifyError, notifyInfo } from "../../utils/notify";
 
 const MANAGE_USERS_NARROW_BREAKPOINT = 1200;
+const deletionStatusPollIntervalMs = 3000;
+const adminDeletionRequestStorageKey = "pubnightpicker.adminDeletionRequestId";
 
-async function setAdmin(uid) {
-    const adminRef = doc(db, "roles", "admin");
-    await updateDoc(adminRef, { [uid]: true });
+function savedAdminDeletionRequestID(requesterUID, targetUID) {
+    if (!requesterUID || !targetUID) {
+        return "";
+    }
+    try {
+        return globalThis.sessionStorage?.getItem(
+            `${adminDeletionRequestStorageKey}:${encodeURIComponent(requesterUID)}:${encodeURIComponent(targetUID)}`
+        ) || "";
+    } catch {
+        return "";
+    }
 }
 
-async function clearAdmin(uid) {
-    const adminRef = doc(db, "roles", "admin");
-    await updateDoc(adminRef, { [uid]: deleteField() });
+function saveAdminDeletionRequestID(requesterUID, targetUID, requestID) {
+    if (!requesterUID || !targetUID || !requestID) {
+        return;
+    }
+    try {
+        globalThis.sessionStorage?.setItem(
+            `${adminDeletionRequestStorageKey}:${encodeURIComponent(requesterUID)}:${encodeURIComponent(targetUID)}`,
+            requestID
+        );
+    } catch {
+        // The in-memory request ID still supports this page if storage is unavailable.
+    }
+}
+
+function isDeletionRequestPending(status) {
+    return status === "pending" || status === "dry_run_validated";
+}
+
+function deletionStatusMessage(status) {
+    if (status === "pending") {
+        return "Deletion is pending (queued or being processed). Deletion is not confirmed complete.";
+    }
+    if (status === "dry_run_validated") {
+        return "Dry run validated; deletion was not performed. The request remains pending.";
+    }
+    if (status === "auth_deleted") {
+        return "Deletion completed.";
+    }
+    return `Deletion failed with status ${status || "unknown"}. Deletion was not confirmed.`;
+}
+
+function DeletionRequestStatusAlert({ requestID, status, statusError }) {
+    if (!requestID) {
+        return null;
+    }
+    const pending = isDeletionRequestPending(status);
+    const complete = status === "auth_deleted";
+
+    return (
+        <Alert variant={complete ? "success" : pending ? "warning" : "danger"} className="mb-3 py-2">
+            <div>{deletionStatusMessage(status)}</div>
+            <div className="small">Request ID: {requestID}</div>
+            {statusError && <div className="small">{statusError}</div>}
+        </Alert>
+    );
 }
 
 function userHasRole(roles, roleName, uid) {
@@ -35,17 +84,7 @@ function userHasRole(roles, roleName, uid) {
         return false;
     }
     const roleDict = roles[roleName];
-    return Boolean(roleDict && uid in roleDict && roleDict[uid]);
-}
-
-async function setRole(roleName, uid) {
-    const roleRef = doc(db, "roles", roleName);
-    await setDoc(roleRef, { [uid]: true }, { merge: true });
-}
-
-async function clearRole(roleName, uid) {
-    const roleRef = doc(db, "roles", roleName);
-    await setDoc(roleRef, { [uid]: deleteField() }, { merge: true });
+    return roleDict?.[uid] === true;
 }
 
 function UIDModal({ uid, onClose }) {
@@ -110,7 +149,13 @@ function useManageUsersState() {
         });
     }, [mergedUsers]);
 
-    const roles = useAllRoles();
+    const {
+        roles,
+        loading: roleGrantsLoading,
+        errorMessage: roleGrantsError,
+        retry: retryRoleGrants,
+        setRoleGrant,
+    } = useAllRoles();
 
     const isAdmin = useCallback((uid) => userHasRole(roles, "admin", uid), [roles]);
     const hasRole = useCallback((uid, roleName) => userHasRole(roles, roleName, uid), [roles]);
@@ -120,25 +165,24 @@ function useManageUsersState() {
         if (currentlyAdmin === value) {
             return;
         }
-        if (currentlyAdmin && !value) {
-            await clearAdmin(uid);
+        try {
+            await setRoleGrant("admin", uid, value);
+        } catch (error) {
+            notifyError(error?.message || "Unable to update administrator grant.");
         }
-        if (!currentlyAdmin && value) {
-            await setAdmin(uid);
-        }
-    }, [isAdmin]);
+    }, [isAdmin, setRoleGrant]);
 
     const handleRoleClick = useCallback(async (uid, roleName, value) => {
         const currentlyHasRole = hasRole(uid, roleName);
         if (currentlyHasRole === value) {
             return;
         }
-        if (value) {
-            await setRole(roleName, uid);
-            return;
+        try {
+            await setRoleGrant(roleName, uid, value);
+        } catch (error) {
+            notifyError(error?.message || "Unable to update role grant.");
         }
-        await clearRole(roleName, uid);
-    }, [hasRole]);
+    }, [hasRole, setRoleGrant]);
 
     return {
         users: mergedUsers,
@@ -147,6 +191,9 @@ function useManageUsersState() {
         hasRole,
         handleAdminClick,
         handleRoleClick,
+        roleGrantsLoading,
+        roleGrantsError,
+        retryRoleGrants,
     };
 }
 
@@ -156,6 +203,7 @@ function UserPermissionsChecklist({
     hasRole,
     handleAdminClick,
     handleRoleClick,
+    disabled,
 }) {
     const userIsAdmin = isAdmin(uid);
 
@@ -167,6 +215,7 @@ function UserPermissionsChecklist({
                 name="admin"
                 label="Admin"
                 checked={userIsAdmin}
+                disabled={disabled}
                 onChange={(event) => {
                     handleAdminClick(uid, event.target.checked);
                 }}
@@ -179,6 +228,7 @@ function UserPermissionsChecklist({
                     name={column.key}
                     label={column.label}
                     checked={hasRole(uid, column.key)}
+                    disabled={disabled}
                     onChange={(event) => {
                         handleRoleClick(uid, column.key, event.target.checked);
                     }}
@@ -217,6 +267,7 @@ function ManageUsersTable({
     handleAdminClick,
     handleRoleClick,
     onViewUid,
+    disabled,
 }) {
     const [editingUser, setEditingUser] = useState(null);
     return (
@@ -265,6 +316,7 @@ function ManageUsersTable({
                                             type="checkbox"
                                             name="admin"
                                             checked={isAdmin(key)}
+                                            disabled={disabled}
                                             onChange={(event) => {
                                                 handleAdminClick(key, event.target.checked);
                                             }}
@@ -276,6 +328,7 @@ function ManageUsersTable({
                                                 type="checkbox"
                                                 name={column.key}
                                                 checked={userPermissions[column.key]}
+                                                disabled={disabled}
                                                 onChange={(event) => {
                                                     handleRoleClick(key, column.key, event.target.checked);
                                                 }}
@@ -324,11 +377,24 @@ function ManageUsers() {
         hasRole,
         handleAdminClick,
         handleRoleClick,
+        roleGrantsLoading,
+        roleGrantsError,
+        retryRoleGrants,
     } = useManageUsersState();
 
     return (
         <div className="py-3 text-body">
             <h1 className="h3 mb-4">Manage Users</h1>
+
+            <p className="small text-body-secondary">
+                These are explicit global grants. Global administrators inherit all permissions; inherited permissions are not shown as grants.
+            </p>
+            {roleGrantsLoading && <p role="status">Loading explicit role grants...</p>}
+            {roleGrantsError && (
+                <Alert variant="danger" role="alert">
+                    {roleGrantsError} <Button type="button" variant="secondary" size="sm" onClick={retryRoleGrants}>Retry</Button>
+                </Alert>
+            )}
 
             {sortedUsers.length === 0 ? (
                 <p className="text-muted">No users to display.</p>
@@ -342,6 +408,7 @@ function ManageUsers() {
                     handleAdminClick={handleAdminClick}
                     handleRoleClick={handleRoleClick}
                     onViewUid={setSelectedUID}
+                    disabled={roleGrantsLoading || Boolean(roleGrantsError)}
                 />
             )}
 
@@ -355,28 +422,76 @@ function ManageUsers() {
 }
 
 function ManageUserDetailPage() {
+    const { userId } = useParams();
+    const currentUid = useSelector((state) => state.auth.uid);
     const [selectedUID, setSelectedUID] = useState(null);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [showDeleteTypedConfirm, setShowDeleteTypedConfirm] = useState(false);
     const [isDeletingUser, setIsDeletingUser] = useState(false);
     const [deleteError, setDeleteError] = useState("");
     const [deleteProgress, setDeleteProgress] = useState("");
+    const [deletionRequestID, setDeletionRequestID] = useState(() => savedAdminDeletionRequestID(currentUid, userId));
+    const [deletionRequestStatus, setDeletionRequestStatus] = useState(null);
+    const [deletionStatusError, setDeletionStatusError] = useState("");
     const [editingPrefs, setEditingPrefs] = useState(false);
-    const { userId } = useParams();
-    const navigate = useNavigate();
-    const currentUid = useSelector((state) => state.auth.uid);
-    const currentEmail = useSelector((state) => state.auth.email);
     const {
         users,
         handleAdminClick,
         handleRoleClick,
         isAdmin,
         hasRole,
+        roleGrantsLoading,
+        roleGrantsError,
+        retryRoleGrants,
     } = useManageUsersState();
 
     const user = users[userId];
     const hasLoadedUsers = Object.keys(users).length > 0;
     const deletingSelf = Boolean(userId && currentUid && userId === currentUid);
+    const deletionStatus = deletionRequestStatus?.status;
+    const deletionPending = isDeletionRequestPending(deletionStatus);
+    const deletionComplete = deletionStatus === "auth_deleted";
+
+    useEffect(() => {
+        if (!deletionRequestID) {
+            return undefined;
+        }
+
+        const controller = new AbortController();
+        let retryTimeout;
+        const readStatus = async () => {
+            try {
+                const status = await requestLastOrders(
+                    `/api/deletion-requests/${encodeURIComponent(deletionRequestID)}`,
+                    { method: "GET", signal: controller.signal }
+                );
+                if (controller.signal.aborted) {
+                    return;
+                }
+                setDeletionRequestStatus(status);
+                setDeletionStatusError("");
+                if (isDeletionRequestPending(status?.status)) {
+                    retryTimeout = setTimeout(readStatus, deletionStatusPollIntervalMs);
+                }
+            } catch (error) {
+                if (controller.signal.aborted) {
+                    return;
+                }
+                if (error?.status >= 500 || ["connection_error", "backend_error"].includes(error?.code)) {
+                    setDeletionStatusError("Status is temporarily unavailable; retrying...");
+                    retryTimeout = setTimeout(readStatus, deletionStatusPollIntervalMs);
+                    return;
+                }
+                setDeletionStatusError("Unable to read the deletion request status.");
+            }
+        };
+
+        void readStatus();
+        return () => {
+            controller.abort();
+            clearTimeout(retryTimeout);
+        };
+    }, [deletionRequestID]);
 
     if (!user && !hasLoadedUsers) {
         return (
@@ -392,6 +507,11 @@ function ManageUserDetailPage() {
             <div className="py-3 text-body">
                 <h1 className="h3 mb-4">Manage User</h1>
                 <p className="mb-3">User not found.</p>
+                <DeletionRequestStatusAlert
+                    requestID={deletionRequestID}
+                    status={deletionStatus}
+                    statusError={deletionStatusError}
+                />
                 <NavLink to="/admin/users" className="btn btn-secondary">Back to Manage Users</NavLink>
             </div>
         );
@@ -412,10 +532,16 @@ function ManageUserDetailPage() {
                 <Button
                     type="button"
                     variant="danger"
-                    disabled={deletingSelf || isDeletingUser}
+                    disabled={deletingSelf || isDeletingUser || deletionPending || deletionComplete}
                     onClick={() => setShowDeleteConfirm(true)}
                 >
-                    {isDeletingUser ? "Deleting user..." : "Delete User"}
+                    {isDeletingUser
+                        ? "Submitting deletion request..."
+                        : deletionPending
+                            ? "Deletion pending"
+                            : deletionComplete
+                                ? "Deletion confirmed"
+                                : "Delete User"}
                 </Button>
             </div>
 
@@ -431,9 +557,25 @@ function ManageUserDetailPage() {
                 </Alert>
             )}
 
+            <DeletionRequestStatusAlert
+                requestID={deletionRequestID}
+                status={deletionStatus}
+                statusError={deletionStatusError}
+            />
+
             <h1 className="h3 mb-1">Manage User</h1>
             <h2 className="h4 mb-1">{user?.name || user?.email || userId}</h2>
             <p className="text-body-secondary mb-3 text-break">{user?.email || "No email"}</p>
+
+            <p className="small text-body-secondary">
+                These are explicit global grants. Global administrators inherit all permissions; inherited permissions are not shown as grants.
+            </p>
+            {roleGrantsLoading && <p role="status">Loading explicit role grants...</p>}
+            {roleGrantsError && (
+                <Alert variant="danger" role="alert">
+                    {roleGrantsError} <Button type="button" variant="secondary" size="sm" onClick={retryRoleGrants}>Retry</Button>
+                </Alert>
+            )}
 
             <UserPermissionsChecklist
                 uid={userId}
@@ -441,6 +583,7 @@ function ManageUserDetailPage() {
                 hasRole={hasRole}
                 handleAdminClick={handleAdminClick}
                 handleRoleClick={handleRoleClick}
+                disabled={roleGrantsLoading || Boolean(roleGrantsError)}
             />
 
             {selectedUID && (
@@ -492,23 +635,31 @@ function ManageUserDetailPage() {
                             setDeleteError(`Type ${user?.email || userId} exactly to continue.`);
                             return;
                         }
+                        if (currentUid === userId) {
+                            notifyError("You cannot delete your own account from Manage Users.");
+                            return;
+                        }
 
                         setShowDeleteTypedConfirm(false);
                         setIsDeletingUser(true);
                         setDeleteProgress("Queueing deletion request...");
                         try {
-                            await enqueueAdminAuthDeleteRequest({
-                                targetUid: userId,
-                                targetEmail: user?.email || null,
-                                requestedByUid: currentUid,
-                                requestedByEmail: currentEmail || null,
+                            const response = await requestLastOrders("/api/deletion-requests", {
+                                method: "POST",
+                                body: { target_uid: userId },
                             });
-                            setDeleteProgress("Deletion request queued");
-                            notifyInfo("User deletion request queued for backend processing.");
-                            navigate("/admin/users");
+                            if (!response?.request_id || response.status !== "pending") {
+                                throw new Error("Last Orders returned an invalid deletion request response.");
+                            }
+                            saveAdminDeletionRequestID(currentUid, userId, response.request_id);
+                            setDeletionRequestID(response.request_id);
+                            setDeletionRequestStatus({ status: "pending" });
+                            notifyInfo(`Deletion request accepted (pending). Request ID: ${response.request_id}`);
                         } catch (error) {
                             console.error(error);
-                            notifyError(error?.message || "Unable to delete this user.");
+                            notifyError(error?.code === "connection_error"
+                                ? "The deletion request could not be confirmed. Retrying may create a duplicate; contact an administrator to check its status."
+                                : error?.message || "Unable to delete this user.");
                         } finally {
                             setIsDeletingUser(false);
                             setDeleteProgress("");

@@ -1,11 +1,7 @@
 import { useNavigate, useRouteLoaderData } from "react-router-dom";
-import { useEffect, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useSelector } from "react-redux";
-import {
-  doc,
-  updateDoc,
-} from "firebase/firestore";
-import { db } from "../../firebase";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 import { notifyError } from "../../utils/notify";
 
 export async function loader({ params }) {
@@ -20,32 +16,47 @@ function NotificationUnsub() {
   const loggedIn = useSelector((state) => state.auth.loggedIn);
   const { user_id } = useRouteLoaderData("user_id");
   const navigate = useNavigate();
-  const unsubUser = useCallback(async () => {
-    try {
-      await updateDoc(doc(db, "users", uid), { notificationEmailEnabled: false });
-    } catch (err) {
-      console.error(err);
-      notifyError(err.message);
-    }
-  }, [uid]);
+  const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
-    if (user_id === uid) {
-      console.log("Sucessful uid match, we will unsubscribe you!");
-      unsubUser();
-      navigate("/");
-    }
-    if (loggedIn) {
-      console.log("Your user id is actually:", uid);
-    }
-  }, [user_id, uid, loggedIn, unsubUser, navigate]);
+    if (!loggedIn || !uid || user_id !== uid) return;
+
+    let active = true;
+    const unsubscribe = async () => {
+      try {
+        await requestLastOrders(`/api/users/${encodeURIComponent(uid)}/private-profile`, {
+          method: "PATCH",
+          body: { notificationEmailEnabled: false },
+        });
+        if (active) navigate("/");
+      } catch (err) {
+        if (!active) return;
+        console.error(err);
+        notifyError(err?.message || "Unable to update your email preferences.");
+        setErrorMessage("Unable to unsubscribe. Please try again.");
+      }
+    };
+
+    void unsubscribe();
+    return () => {
+      active = false;
+    };
+  }, [user_id, uid, loggedIn, navigate]);
+
+  const canUnsubscribe = loggedIn && uid && user_id === uid;
   return (
     <>
       <h1>Email Unsubscription</h1>
-      <p>
-        You attempted to unsubscribe a user that you are not logged in as.
-        Please log in and retry
-      </p>
+      {errorMessage ? (
+        <p role="alert">{errorMessage}</p>
+      ) : canUnsubscribe ? (
+        <p role="status">Unsubscribing from notification emails...</p>
+      ) : (
+        <p>
+          You attempted to unsubscribe a user that you are not logged in as.
+          Please log in and retry
+        </p>
+      )}
     </>
   );
 }

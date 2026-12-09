@@ -329,7 +329,7 @@ function CurrentMeet({
   const canReadProtectedMeetData = Boolean(normalizedUserId);
   const [isChatOpen, setIsChatOpen] = useState(false);
   const { isOnline } = useOnlineStatus();
-  const { optionsById: votes, voterProfiles } = useVotes(meetId, normalizedUserId, canReadProtectedMeetData);
+  const { optionsById: votes, voterProfiles } = useVotes(meetId, normalizedUserId, canReadProtectedMeetData && showVoters);
   const {
     attendance,
     setAttendanceStatus,

@@ -231,6 +231,22 @@ describe("CurrentMeets", () => {
     cleanup();
   });
 
+  it.each([false, true])("subscribes to votes only when voter lists are visible (%s)", (showVoters) => {
+    useCurrentMeetsMock.mockReturnValue(createFuturePollData({
+      selectedVenueId: "venue-main",
+      date: "2026-03-30",
+    }));
+    useVenuesMock.mockReturnValue({
+      "venue-main": { name: "The Maypole", venueType: "pub" },
+    });
+    useRoleMock.mockImplementation((role) => role === "canShowVoters" && showVoters);
+
+    render(<CurrentMeets />);
+
+    expect(useVotesMock).toHaveBeenCalledWith("poll-1", "user-1", showVoters);
+    expect(useAttendanceMock).toHaveBeenCalledWith("poll-1", true);
+  });
+
   it("offers Meet Chat for a current Meet when chat is permitted", () => {
     useCurrentMeetsMock.mockReturnValue(createFuturePollData({
       selectedVenueId: "venue-main",

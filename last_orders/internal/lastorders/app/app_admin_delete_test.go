@@ -86,6 +86,10 @@ func (r adminDeleteTestRepository) PersistOutcome(ctx context.Context, payload a
 	return r.source.PersistOutcome(ctx, payload)
 }
 
+func (adminDeleteTestRepository) ExpireGuard(context.Context, string, time.Time) (time.Duration, error) {
+	return 0, nil
+}
+
 func (s *adminDeleteTestSource) ApplicationDataExists(context.Context, string) (bool, bool, error) {
 	return false, false, nil
 }

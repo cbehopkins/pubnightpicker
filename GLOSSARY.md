@@ -38,3 +38,12 @@ A named area that groups Venues for discovery and selection, such as Cambridge, 
 
 **Event venue**:
 A Venue representing an event, distinct from the Meet that may take place there.
+
+**Account deletion**:
+The irreversible removal of an account and the application data attributable to it.
+
+**Deletion request**:
+An accepted instruction from an account holder or administrator to delete a particular account. Acceptance begins processing but does not mean deletion is complete.
+
+**Deletion request ID**:
+The identity of one deletion request, distinct from the identity of the account it targets.

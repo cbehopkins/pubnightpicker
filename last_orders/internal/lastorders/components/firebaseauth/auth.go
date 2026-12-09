@@ -12,7 +12,8 @@ import (
 var ErrUnauthenticated = errors.New("unauthenticated")
 
 type Principal struct {
-	UID string
+	UID      string
+	AuthTime time.Time
 }
 
 type Verifier interface {

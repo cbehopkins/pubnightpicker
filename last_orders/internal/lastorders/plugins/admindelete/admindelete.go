@@ -24,5 +24,12 @@ func RegisterHandlers(runtime *cellar.Cellar, evaluator *admindelete.Evaluator, 
 	if err := runtime.Register(admindelete.HandlerPreviewRequest, admindelete.PreviewHandler{Evaluator: evaluator}); err != nil {
 		return err
 	}
-	return runtime.Register(admindelete.HandlerPersistOutcome, persistence)
+	if err := runtime.Register(admindelete.HandlerPersistOutcome, persistence); err != nil {
+		return err
+	}
+	return runtime.Register(admindelete.HandlerExpireGuard, admindelete.GuardExpiryHandler{
+		Repository: persistence.Repository,
+		Logger:     persistence.Logger,
+		Now:        persistence.Now,
+	})
 }

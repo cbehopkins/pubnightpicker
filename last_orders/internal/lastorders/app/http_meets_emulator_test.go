@@ -1,8 +1,10 @@
 package app_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -402,6 +404,141 @@ func TestMeetCreateHTTPAgainstFirestoreEmulator(t *testing.T) {
 	}
 	if len(secondAudits) != 2 {
 		t.Fatalf("second Meet audits=%d, want create and delete", len(secondAudits))
+	}
+}
+
+func TestMeetActionAuditStreamOrdersLimitsAndFiltersAgainstFirestoreEmulator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Firestore emulator integration test")
+	}
+	if strings.TrimSpace(os.Getenv("FIRESTORE_EMULATOR_HOST")) == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	projectID := "demo-meet-audit-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+
+	firestoreClient, err := firestore.NewClient(ctx, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = firestoreClient.Close() })
+	if _, err := firestoreClient.Collection("roles").Doc("admin").Set(ctx, map[string]any{"verified-user": true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	writeEntry := func(id string, at time.Time) {
+		t.Helper()
+		_, err := firestoreClient.Collection("poll_action_audit").Doc(id).Set(ctx, map[string]any{
+			"at": at, "actionType": "create", "pollId": "meet-1", "actorUid": "verified-user", "pollDate": "2026-12-10",
+			"privateEmail": "must-not-be-exposed@example.invalid",
+		})
+		if err != nil {
+			t.Fatalf("write audit entry %q: %v", id, err)
+		}
+	}
+	for index := range 12 {
+		writeEntry(fmt.Sprintf("recent-%02d", index), now.Add(-time.Duration(index)*time.Minute))
+	}
+	writeEntry("boundary-in", now.Add(-7*24*time.Hour+time.Second))
+	writeEntry("boundary-out", now.Add(-7*24*time.Hour-time.Second))
+
+	config := testConfig(t, t.TempDir()+"/meet-audit.db", firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
+	config.EnableFirestore = true
+	config.FirestoreProjectID = projectID
+	config.Component = "handpump"
+	config.LandlordInternalURL = "http://127.0.0.1:8082"
+	config.InternalAPIToken = "test-only-internal-token-0123456789"
+	config.HTTPAddr = "127.0.0.1:0"
+	config.AllowAuthEmulator = true
+	config.VenueSource = nil
+	config.GroupSource = nil
+	application, err := app.New(config)
+	if err != nil {
+		t.Fatalf("new HandPump: %v", err)
+	}
+	t.Cleanup(func() { _ = application.Close() })
+
+	runCtx, stop := context.WithCancel(ctx)
+	runDone := make(chan error, 1)
+	go func() { runDone <- application.Run(runCtx) }()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case err := <-runDone:
+			if err != nil {
+				t.Errorf("stop app: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("app did not stop")
+		}
+	})
+
+	client := &http.Client{Timeout: 8 * time.Second}
+	baseURL := "http://" + application.HTTPAddr()
+	waitForVenueHTTP(t, ctx, client, baseURL)
+	readEntries := func(window string) []struct {
+		ID string `json:"id"`
+	} {
+		t.Helper()
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/admin/meet-action-audit/stream?window="+window, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer valid-token")
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(response.Body)
+			t.Fatalf("audit stream status=%d body=%s, want HTTP 200", response.StatusCode, body)
+		}
+		var data string
+		scanner := bufio.NewScanner(response.Body)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "data: ") {
+				data = strings.TrimPrefix(line, "data: ")
+				break
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+		var snapshot struct {
+			Entries []struct {
+				ID string `json:"id"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal([]byte(data), &snapshot); err != nil {
+			t.Fatalf("decode audit snapshot: %v", err)
+		}
+		if strings.Contains(data, "privateEmail") {
+			t.Fatal("audit snapshot exposed an unrelated private field")
+		}
+		return snapshot.Entries
+	}
+
+	countEntries := readEntries("entries:10")
+	if len(countEntries) != 10 {
+		t.Fatalf("entry-count window returned %d records, want 10", len(countEntries))
+	}
+	for index, entry := range countEntries {
+		wantID := fmt.Sprintf("recent-%02d", index)
+		if entry.ID != wantID {
+			t.Fatalf("entry %d ID=%q, want newest-first ID %q", index, entry.ID, wantID)
+		}
+	}
+
+	timeEntries := readEntries("days:7")
+	seen := make(map[string]bool, len(timeEntries))
+	for _, entry := range timeEntries {
+		seen[entry.ID] = true
+	}
+	if !seen["boundary-in"] || seen["boundary-out"] {
+		t.Fatalf("time window boundary results include-in=%t include-out=%t; want true/false", seen["boundary-in"], seen["boundary-out"])
 	}
 }
 

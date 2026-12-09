@@ -107,13 +107,7 @@ When("{word} manually completes the notification journey poll at {string}", asyn
     const page = this.actors.get(actor);
     await pollPanel(this, actor).getByRole("button", { name: this.journeyVenues.get(venue), exact: true }).click();
     await page.getByRole("heading", { name: "Complete Poll", exact: true }).waitFor();
-    await withEmulatorAdmin((db) => waitForValue(async () => {
-        const [request, ack] = await Promise.all([
-            getDocFromServer(doc(db, "notification_req", this.notificationPoll.id)),
-            getDocFromServer(doc(db, "notification_ack", this.notificationPoll.id)),
-        ]);
-        return request.data()?.complete !== undefined && request.data().complete === ack.data()?.complete;
-    }, Boolean, "successful completion notification handshake"));
+    await page.getByRole("status").filter({ hasText: "Last Orders API: Connected" }).waitFor();
     const unexpectedDialogs = [];
     const rejectDialog = async (dialog) => {
         unexpectedDialogs.push(dialog.message());
@@ -121,14 +115,8 @@ When("{word} manually completes the notification journey poll at {string}", asyn
     };
     page.on("dialog", rejectDialog);
     try {
-        await waitForValue(async () => {
-            unexpectedDialogs.length = 0;
-            await page.getByRole("button", { name: "Confirm", exact: true }).click();
-            for (const warning of unexpectedDialogs) {
-                assert.match(warning, /^Notification tool has not acknowledged the completion handshake yet\./);
-            }
-            return unexpectedDialogs.length === 0;
-        }, Boolean, "browser completion handshake ready without accepting a warning");
+        await page.getByRole("button", { name: "Confirm", exact: true }).click();
+        assert.deepEqual(unexpectedDialogs, [], "Completion must not require accepting a warning");
         await page.getByRole("heading", { name: "Complete Poll", exact: true }).waitFor({ state: "hidden" });
     } finally {
         page.off("dialog", rejectDialog);

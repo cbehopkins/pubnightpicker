@@ -1,7 +1,10 @@
 import useBackendPing from "../../hooks/useBackendPing";
+import { useSyncExternalStore } from "react";
+import { getLastOrdersConnection, subscribeLastOrdersConnection } from "../../utils/lastOrdersConnection";
 
 export default function BackendPingPanel({ timeoutMs = 10000 }) {
     const { status, uid, message, runPing } = useBackendPing(timeoutMs);
+    const { protocol } = useSyncExternalStore(subscribeLastOrdersConnection, getLastOrdersConnection);
     const badgeClass = status === "ok" ? "bg-success"
         : status === "checking" ? "bg-warning text-dark"
             : status === "idle" ? "bg-secondary" : "bg-danger";
@@ -27,6 +30,7 @@ export default function BackendPingPanel({ timeoutMs = 10000 }) {
                     )}
                 </div>
             </div>
+            <p className="small text-body-secondary mt-2 mb-0">Last observed API protocol: {protocol}</p>
         </section>
     );
 }

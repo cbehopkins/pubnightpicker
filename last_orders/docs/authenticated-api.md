@@ -10,6 +10,13 @@ implementation. Existing database listeners continue independently.
 durable application event. It creates no Cellar work or database records. Future
 business operations must retain their normal durable acceptance semantics.
 
+The diagnostics page separately reads the public `GET /api/version` endpoint to
+display the running source build. The former expected-identity comparison with
+Firestore `config/deployment` is retired. Version reporting is informational: it
+does not validate a deployment target, image digest, service health or rollout
+instances. It remains separate from the authenticated ping, which verifies the
+signed-in caller's identity.
+
 ## Trust Boundary
 
 The frontend obtains an ID token from the existing Firebase user with
@@ -25,6 +32,46 @@ endpoints must authorise their operations explicitly. For email status, filter
 ownership using the verified UID, never a caller-supplied UID or email address.
 Durable operations must copy the trusted identity into their typed payload;
 request contexts do not survive a Cellar hand-off.
+
+The push diagnostic requires global-administrator authority on the backend and
+always targets the verified caller's own eligible endpoints. It never accepts a
+target UID. The UI restriction is supplementary, not the authorization boundary.
+
+## Push Preferences and Browser Endpoints
+
+`GET` and `PATCH /api/users/{uid}/private-profile` expose allowlisted private
+settings to the owner or a verified global administrator. This includes
+`webPushEnabled` and global/per-type push preferences. `PUT` and `DELETE
+/api/users/{uid}/push-preferences/muted-meets/{meet_id}` add or remove a muted
+Meet atomically, so concurrent updates for different Meets compose.
+
+Browser endpoint management is owner-only, even for global administrators:
+`PUT /api/users/{uid}/push-endpoints` registers or refreshes the current
+subscription and returns only its stable `endpoint_id`; `DELETE
+/api/users/{uid}/push-endpoints/{endpoint_id}` deactivates that browser. These
+operations are idempotent and do not change the account-wide push preference
+or affect other devices. Registration requires the private profile to exist but
+does not check the deletion guard. If registration races the deletion worker's
+endpoint cleanup, it may leave an orphan endpoint; the weekly HandPump sweep
+removes endpoints whose private profile is absent. Orphan endpoints are
+ineligible for push delivery. Endpoint deactivation remains guarded.
+Subscription endpoint URLs and keys are never returned by profile APIs or
+written to logs. Direct browser Firestore access is not part of this contract.
+
+## Account Deletion
+
+`POST /api/deletion-requests` accepts only `target_uid`. The verified token UID
+is the requester; self-deletion requires `auth_time` within five minutes, while
+deleting another account requires a current global-administrator grant. The
+transaction rejects deletion of the last global administrator and creates the
+existing `admin_delete_requests` document. HTTP `202` means queued, not complete.
+
+`GET /api/deletion-requests/{request_id}` is available to the requester, target,
+or a global administrator. Owners see status but not internal error text;
+global administrators can inspect terminal failure detail. After confirmed Auth
+deletion the guard remains for 65 minutes, then Cellar removes the request
+document while retaining its audit record. Firestore rules are unchanged, so
+direct writes from old clients remain outside the API guard guarantee.
 
 Standard `VerifyIDToken` is used, without immediate revocation or disabled-user
 checks. Previously issued valid tokens can remain accepted until expiry.
@@ -94,6 +141,89 @@ poll-completion sends are created. Mailing-list sends and historical records
 without ownership are excluded. Changing an address does not change ownership
 of previous sends; setting somebody else's address cannot reveal their history.
 
+## Push Diagnostic
+
+`POST /api/diagnostics/push` uses the authenticated Firebase ID token and a
+strict JSON body containing only a canonical lowercase `request_id` UUID. The
+UUID correlates this request; it is not an idempotency key. The server verifies
+global-administrator authority and derives the target UID from the verified
+principal. No target UID or endpoint subscription data is accepted from or
+returned to the caller.
+
+HTTP `200` with `Cache-Control: no-store` reports one of these outcomes:
+
+| `status` | Meaning |
+| --- | --- |
+| `accepted` | At least one push service accepted an endpoint request. This does not confirm browser display. |
+| `suppressed` | Notification settings deliberately prevented the push request. |
+| `no_endpoints` | The caller has no eligible push endpoints. |
+
+Authentication failures return 401, non-admin callers return 403, malformed
+requests return 400, and unavailable authorization or delivery returns 503.
+The diagnostics UI waits five seconds before sending, displays pending state,
+and times out after 60 seconds. A timeout or 503 may leave delivery uncertain;
+retrying can send another test notification. The response never claims that a
+notification was displayed.
+
+## Diagnostics Configuration
+
+`GET` and `PATCH /api/admin/diagnostics-config`, plus
+`GET /api/admin/diagnostics-config/stream`, require a verified Firebase ID token
+and global-administrator authority. The backend checks that authority for every
+request; hiding the controls in the diagnostics page is not an authorization
+boundary. Responses use `Cache-Control: no-store`.
+
+GET returns the full configuration with boolean fields
+`silence_notifications`, `notify_poll_actor_when_silenced`,
+`keep_chat_notifications_when_silenced` and `admin_delete_paused`. PATCH accepts
+one or more of those fields in an `application/json` object, changes only the
+supplied fields and returns `204 No Content`. Unknown fields, invalid JSON,
+non-boolean values, an empty object or a non-JSON content type return `400`.
+
+The stream sends an initial snapshot and subsequent full snapshots as
+`diagnostics-config` server-sent events with JSON data. Authentication failures
+return `401`, non-admin callers return `403`, and unavailable authorization or
+configuration returns `503`.
+
+## Permissions and Global Role Grants
+
+`GET /api/permissions/stream` requires a verified Firebase ID token and streams
+complete effective-permission snapshots for the verified caller only. It sends
+an initial `permissions` event and full snapshots after role changes. Reconnecting
+starts with a fresh complete snapshot; intermediate updates are not replayed. A
+stored role grants access only when its value is the boolean `true`. A global
+administrator inherits every application permission, including Group-scoped
+permissions. The frontend treats permissions as unknown while loading, stale or
+disconnected, but the backend remains authoritative for protected operations.
+
+`GET /api/admin/roles` and `PUT` or `DELETE
+/api/admin/roles/{role}/members/{user_id}` require verified global-administrator
+authority. The GET response contains explicit true grants only; inherited
+permissions are not represented as grants. Mutations recheck the caller inside
+the Firestore transaction, and revoking the last global administrator returns
+`409`. Grant changes for a target with an active account-deletion request also
+return `409` and share the deletion transaction guard. Direct role writes by
+older clients remain outside this API guarantee until a separately authorised
+Firestore rules cutover.
+
+## Meet Action Audit
+
+`GET /api/admin/meet-action-audit/stream` requires a verified Firebase ID token
+and global-administrator authority. It replaces the diagnostics page's direct
+Firestore audit listener; frontend visibility is not the authorization boundary.
+The optional `window` query defaults to `days:7` and accepts `days:1`, `days:7`,
+`days:30`, `days:90`, `entries:10`, `entries:50` or `entries:100`. Time windows
+include the cutoff instant and return at most 50 records. Entry windows return at
+most the selected count. All results are ordered newest first.
+
+The server sends `meet_action_audit` server-sent events containing a complete
+`entries` snapshot. Updates replace the previous snapshot, and reconnecting sends
+the latest snapshot rather than replaying intermediate changes. Records expose
+only the audit ID, timestamp, action, Meet ID/date, actor UID, and optional
+selected Venue/restaurant details. Responses are not cached. Authentication
+failures return `401`, non-admin callers return `403`, invalid windows return
+`400`, and unavailable authorization, storage or streaming returns `503`.
+
 ## Account Attendance Cleanup
 
 `POST /api/account/attendance/cleanup` synchronously removes the verified
@@ -112,6 +242,45 @@ UID or grant direct message-collection access. The response is
 can follow partial changes; retries are idempotent and do not claim an incomplete
 scan succeeded. The operation is compatible with administrator account deletion,
 which applies the same anonymised message fields.
+
+## Private Profile Preferences
+
+`GET` and `PATCH /api/users/{uid}/private-profile` require a Firebase ID token
+and allow the profile owner or a verified global administrator. Group-scoped
+administrator authority does not grant access to another user's private data.
+The private profile contains `notificationEmail`, `notificationEmailEnabled`
+and `openPollEmailEnabled`; the notification address is a string and both
+preference flags are booleans. PATCH is partial, rejects unsupported fields or
+invalid value types with `400`, and returns `404` when the private profile is
+missing. The React email-preferences form and signed-in unsubscribe flow use
+these endpoints. `defaultArrivalTime` remains available on the same profile for
+ETA defaults.
+
+## Public Profile Directory and Initialisation
+
+`GET /api/users/public-profiles/stream` requires a Firebase ID token. Every
+connection starts with a complete `snapshot` event containing `users`; each
+entry contains its document ID as `uid` and only `name`, `photoUrl`,
+`customPhotoUrl` and `votesVisible`. `upsert` events carry one allowlisted public
+profile, and `remove` events carry only its `uid`. Reconnecting starts with a
+fresh complete snapshot, so clients replace their local directory before
+applying later events. Private settings and push subscription credentials are
+never included.
+
+`POST /api/users/{uid}/profile` initialises missing profiles for the verified
+owner. It accepts `name`, nullable `email`, `authProvider` (`local` or `google`)
+and nullable `photoUrl`. The backend creates only absent documents in one
+Firestore transaction; an existing private or public profile is left intact.
+Repeating the request is safe, including when only one profile existed. The
+same transaction checks for an existing account-deletion request and returns
+`409` when one is observed. Test setup completes profile bootstrap before
+creating permissions or starting user journeys; deletion-guard checks run after
+that bootstrap phase. Firebase Authentication provider links are not modified
+by profile initialisation.
+
+The React directory, private-profile hook, push preference bootstrap and
+sign-in/registration hydration use these Last Orders routes rather than reading
+profile documents from Firestore directly.
 
 ## Venue and Any-Venue Attendance Responses
 

@@ -539,6 +539,67 @@ class JourneyRunnerTests(unittest.TestCase):
                     real_delete_enabled,
                 )
 
+    def test_stream_forwarders_are_started_checked_and_stopped(self) -> None:
+        owners = [Mock(), Mock(), Mock(), Mock()]
+        with ExitStack() as stack:
+            ports = stack.enter_context(patch.object(runner, "_require_free_ports"))
+            stack.enter_context(patch.object(runner, "_remove_stale_hub_locator"))
+            stack.enter_context(
+                patch.object(runner, "_find_firebase", return_value=["firebase"])
+            )
+            stack.enter_context(
+                patch.object(runner, "_tool", side_effect=lambda name: name)
+            )
+            stack.enter_context(patch.object(runner, "_wait_for_emulators"))
+            stack.enter_context(patch.object(runner, "_run_command", return_value=0))
+            stack.enter_context(patch.object(runner, "_verify_backend_startup"))
+            processes = stack.enter_context(
+                patch.object(runner, "ProcessTree", side_effect=owners)
+            )
+            readiness = stack.enter_context(patch.object(runner, "_wait_for_url"))
+            self.assertEqual(
+                runner._run_group("last-orders", self.root / "backend", self.root, self.root),
+                0,
+            )
+        self.assertIn(8083, ports.call_args_list[0].args[0])
+        self.assertIn(8084, ports.call_args_list[0].args[0])
+        self.assertEqual(
+            processes.call_args_list[2].args[0],
+            ["node", str(runner.E2E_DIR / "stream-port-proxy.js")],
+        )
+        checked = [call.args[0] for call in readiness.call_args_list]
+        self.assertIn("http://127.0.0.1:8083/healthz", checked)
+        self.assertIn("http://127.0.0.1:8084/healthz", checked)
+        for owner in owners:
+            owner.stop.assert_called_once()
+
+    def test_stream_forwarder_readiness_failure_cleans_started_services(self) -> None:
+        owners = [Mock(), Mock(), Mock()]
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(runner, "_require_free_ports"))
+            stack.enter_context(patch.object(runner, "_remove_stale_hub_locator"))
+            stack.enter_context(
+                patch.object(runner, "_find_firebase", return_value=["firebase"])
+            )
+            stack.enter_context(
+                patch.object(runner, "_tool", side_effect=lambda name: name)
+            )
+            stack.enter_context(patch.object(runner, "_wait_for_emulators"))
+            stack.enter_context(patch.object(runner, "_run_command", return_value=0))
+            stack.enter_context(patch.object(runner, "_verify_backend_startup"))
+            stack.enter_context(
+                patch.object(runner, "ProcessTree", side_effect=owners)
+            )
+            stack.enter_context(
+                patch.object(
+                    runner, "_wait_for_url", side_effect=[None, TimeoutError("synthetic")]
+                )
+            )
+            with self.assertRaises(TimeoutError):
+                runner._run_group("last-orders", self.root / "backend", self.root, self.root)
+        for owner in owners:
+            owner.stop.assert_called_once()
+
     def test_interruption_during_bootstrap_cleans_emulators(self) -> None:
         owner = Mock()
         with ExitStack() as stack:

@@ -36,10 +36,394 @@ tags:
   - name: Attendance
   - name: Chat
     description: Chat API operations implemented by Last Orders.
+  - name: Diagnostics
+    description: Authenticated operational diagnostics.
   - name: Account
+  - name: Permissions
+    description: Caller-effective permissions and administrator-managed explicit global grants.
 security:
   - bearerAuth: []
 paths:
+  /diagnostics/push:
+    post:
+      tags: [Diagnostics]
+      operationId: sendPushDiagnostic
+      summary: Send a push diagnostic to the authenticated administrator
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The target is always derived from the verified caller; no target UID is
+        accepted. The diagnostic uses only that user's eligible push endpoints.
+
+        `request_id` is a canonical lowercase UUID for correlation, not an
+        idempotency key. A timeout or service failure can leave the outcome
+        uncertain, so retrying may send another test push. `accepted` means a
+        push service accepted at least one endpoint request. It does not confirm
+        that any browser displayed a notification. Suppression and absence of
+        eligible endpoints are reported as distinct successful outcomes.
+        Responses use `Cache-Control: no-store`; subscription credentials are
+        never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id]
+              properties:
+                request_id:
+                  type: string
+                  format: uuid
+                  description: Canonical lowercase correlation UUID; not an idempotency key.
+      responses:
+        '200':
+          description: The push service outcome for the caller's eligible endpoints.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushDiagnosticResult'
+              examples:
+                accepted:
+                  value: { status: accepted }
+                suppressed:
+                  value: { status: suppressed }
+                noEligibleEndpoints:
+                  value: { status: no_endpoints }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Request body exceeds 1 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: Request Content-Type must be application/json.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Administrator authorization or push delivery service is unavailable or has no confirmed outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /diagnostics/email:
+    post:
+      tags: [Diagnostics]
+      operationId: requestTestEmail
+      summary: Request a test email for the authenticated caller
+      description: |
+        The caller UID and original recipient are derived from the authenticated
+        account and server-side notification profile. `request_id` is a
+        stable, canonical lowercase UUID supplied by the client and retained
+        across retries and reload recovery.
+
+        Repeating the same request ID is an idempotent admission. The accepted
+        response means the durable intent was admitted, not that the provider
+        accepted or delivered the email. `missing_address` and `rate_limited`
+        are reported as durable outcomes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id]
+              properties:
+                request_id:
+                  type: string
+                  format: uuid
+      responses:
+        '202':
+          description: The test-email intent was admitted or returned a durable pre-send outcome.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestEmailResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413':
+          description: Request body exceeds 1 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: Request Content-Type must be application/json.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Test-email service is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /diagnostics/email/{request_id}:
+    get:
+      tags: [Diagnostics]
+      operationId: getTestEmailStatus
+      summary: Look up a test-email request for the authenticated caller
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Owner-scoped test-email status.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestEmailResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Test-email status service is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/diagnostics-config:
+    get:
+      tags: [Diagnostics]
+      operationId: getDiagnosticsConfiguration
+      summary: Read administrator diagnostics configuration
+      description: Requires a verified Firebase ID token and global-administrator authority. Responses are not cached.
+      responses:
+        '200':
+          description: Current notification and administrator-delete settings.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosticsConfiguration' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or configuration is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    patch:
+      tags: [Diagnostics]
+      operationId: updateDiagnosticsConfiguration
+      summary: Update administrator diagnostics configuration
+      description: Requires a verified Firebase ID token and global-administrator authority. Only supplied fields change; responses are not cached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiagnosticsConfigurationPatch' }
+      responses:
+        '204':
+          description: Configuration updated.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or configuration is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /permissions/stream:
+    get:
+      tags: [Permissions]
+      operationId: streamEffectivePermissions
+      summary: Stream the authenticated caller's effective permissions
+      description: |
+        Requires a verified Firebase ID token. The caller UID is derived only
+        from that token. Each `permissions` event contains a complete current
+        snapshot; only strict boolean `true` grants a permission. A global
+        administrator inherits every application permission, including
+        Group-scoped permissions. Reconnecting starts with a complete current
+        snapshot; intermediate updates are not replayed. Clients must treat
+        permissions as unknown while the stream is loading, disconnected or
+        stale, and Last Orders remains authoritative for protected operations.
+      responses:
+        '200':
+          description: Complete caller permission snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named permissions events with JSON CallerPermissions data.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Permission state or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/roles:
+    get:
+      tags: [Permissions]
+      operationId: listExplicitGlobalRoleGrants
+      summary: List explicit global role grants
+      description: |
+        Requires a verified global administrator. Returns only explicit grants
+        whose stored values are boolean `true`; inherited permissions are not
+        included. Responses use `Cache-Control: no-store`.
+      responses:
+        '200':
+          description: Explicit role-to-user assignments.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExplicitRoleGrants' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization or role grants are unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/roles/{role}/members/{user_id}:
+    parameters:
+      - name: role
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: user_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Permissions]
+      operationId: grantGlobalRole
+      summary: Grant a global role to a user
+      description: Requires a verified global administrator. The backend rechecks the caller's authority in the grant transaction and rejects targets with an active account-deletion request.
+      responses:
+        '204': { description: The explicit grant is present. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503':
+          description: Role grants are unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    delete:
+      tags: [Permissions]
+      operationId: revokeGlobalRole
+      summary: Revoke a global role from a user
+      description: |
+        Requires a verified global administrator. The backend rechecks the
+        caller's authority in the transaction and prevents removing the last
+        global administrator. Changes for a target with an active account-
+        deletion request are rejected. Direct Firestore role writes by old
+        clients remain outside this API guarantee until a separately authorised
+        rules cutover.
+      responses:
+        '204': { description: The explicit grant is absent. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503':
+          description: Role grants are unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/diagnostics-config/stream:
+    get:
+      tags: [Diagnostics]
+      operationId: streamDiagnosticsConfiguration
+      summary: Stream administrator diagnostics configuration
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The server sends an initial snapshot and subsequent updates as
+        `diagnostics-config` server-sent events. Each event's data is a complete
+        DiagnosticsConfiguration object.
+      responses:
+        '200':
+          description: Live configuration snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named diagnostics-config events with JSON DiagnosticsConfiguration data.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization, configuration or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/meet-action-audit/stream:
+    get:
+      tags: [Diagnostics]
+      operationId: streamMeetActionAudit
+      summary: Stream Meet action audit snapshots
+      description: |
+        Requires a verified Firebase ID token and global-administrator authority.
+        The `window` filter defaults to `days:7`. Time windows include records at
+        or after the cutoff and return at most 50 records; entry windows return
+        at most the selected count. Snapshots are ordered newest first. The server
+        sends a complete `meet_action_audit` snapshot initially and after updates.
+        Reconnecting returns the current snapshot; intermediate updates are not
+        replayed. Only the listed audit fields are exposed.
+      parameters:
+        - name: window
+          in: query
+          required: false
+          description: Time range or maximum entry count.
+          schema:
+            type: string
+            enum: [days:1, days:7, days:30, days:90, entries:10, entries:50, entries:100]
+            default: days:7
+      responses:
+        '200':
+          description: Live Meet action audit snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named meet_action_audit events with JSON snapshot data.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization, audit storage or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /chat/{scope_type}/{scope_id}/messages:
     parameters:
       - $ref: '#/components/parameters/ChatScopeType'
@@ -109,6 +493,7 @@ paths:
 
         This operation has no idempotency contract. A request whose result is
         uncertain may have succeeded; clients must not automatically retry it.
+        A user with an admitted account-deletion request cannot create more chat.
         All chat responses, including errors, use `Cache-Control: no-store`.
       requestBody:
         required: true
@@ -131,6 +516,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ChatUnavailable' }
   /chat/{scope_type}/{scope_id}/messages/{message_id}:
@@ -223,6 +609,102 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ChatUnavailable' }
+  /deletion-requests:
+    post:
+      tags: [Account]
+      operationId: createDeletionRequest
+      summary: Request deletion of an account
+      description: |
+        The target UID is the authenticated caller for self-service requests;
+        otherwise the caller must be a global administrator. Self-service
+        admission requires verified Firebase `auth_time` within five minutes.
+        The last global administrator cannot be deleted. A successful response
+        means only that the existing durable deletion request was created; it
+        does not mean cleanup or Auth deletion completed. Retrying after an
+        ambiguous transport failure may create a second request.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [target_uid]
+              properties:
+                target_uid: { type: string, minLength: 1 }
+      responses:
+        '202':
+          description: Request accepted for durable processing; deletion is not yet confirmed.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, status]
+                properties:
+                  request_id: { type: string }
+                  status: { type: string, const: pending }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Recent authentication is required for self-deletion, or the caller is not a global administrator for another target.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: The target is the last global administrator.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /deletion-requests/{request_id}:
+    parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    get:
+      tags: [Account]
+      operationId: getDeletionRequest
+      summary: Read deletion request status
+      description: |
+        Available to the requester, target account, or a global administrator.
+        Raw `last_error` is returned only to global administrators. Successfully
+        deleted requests are removed after the token-retention guard expires;
+        their audit evidence remains.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current durable request state; pending is not completion.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, target_uid, status]
+                properties:
+                  request_id: { type: string }
+                  target_uid: { type: string }
+                  status:
+                    type: string
+                    enum: [pending, invalid_request, failed_precondition, auth_delete_blocked, dry_run_validated, auth_deleted, auth_delete_failed]
+                  created_at: { type: string, format: date-time }
+                  updated_at: { type: string, format: date-time }
+                  auth_deleted_at: { type: string, format: date-time }
+                  last_error: { type: string, description: Returned only to global administrators. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
   /account/export:
     get:
       tags: [Account]
@@ -274,6 +756,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /users/public-profiles/stream:
+    get:
+      tags: [Account]
+      operationId: streamPublicProfiles
+      summary: Stream the authenticated public profile directory
+      description: Each connection begins with a complete replacement snapshot. Named upsert and remove events follow; reconnecting starts with a new complete snapshot, so no event cursor is required. Only public display fields are included.
+      responses:
+        '200':
+          description: Server-sent events for the public profile directory.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              examples:
+                snapshot:
+                  value: "event: snapshot\ndata: {\"users\":[{\"uid\":\"user-1\",\"name\":\"Alex\",\"photoUrl\":null,\"customPhotoUrl\":\"\",\"votesVisible\":true}]}\n\n"
+                upsert:
+                  value: "event: upsert\ndata: {\"uid\":\"user-1\",\"name\":\"Alex\",\"votesVisible\":true}\n\n"
+                remove:
+                  value: "event: remove\ndata: {\"uid\":\"user-1\"}\n\n"
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/profile:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Account]
+      operationId: ensureUserProfiles
+      summary: Initialise missing owner profiles
+      description: Creates the private and public profile documents only when each is absent and preserves existing documents. The operation is idempotent and transactionally refused when an account-deletion request already exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, authProvider, photoUrl]
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                email: { type: [string, 'null'] }
+                authProvider: { type: string, enum: [local, google] }
+                photoUrl: { type: [string, 'null'] }
+      responses:
+        '204': { description: Both profiles are present after the operation. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
   /users/{uid}/public-profile:
     parameters:
       - name: uid
@@ -294,7 +828,7 @@ paths:
                 type: object
                 properties:
                   name: { type: string }
-                  photoUrl: { type: string }
+                  photoUrl: { type: [string, 'null'] }
                   customPhotoUrl: { type: string }
                   votesVisible: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -313,7 +847,7 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                photoUrl: { type: string }
+                photoUrl: { type: [string, 'null'] }
                 customPhotoUrl: { type: string }
                 votesVisible: { type: boolean }
       responses:
@@ -327,6 +861,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/AccountUnavailable' }
   /users/{uid}/private-profile:
     parameters:
@@ -347,6 +882,22 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+                properties:
+                  notificationEmail: { type: string }
+                  notificationEmailEnabled: { type: boolean }
+                  openPollEmailEnabled: { type: boolean }
+                  webPushEnabled: { type: boolean }
+                  defaultArrivalTime: { type: string, nullable: true }
+                  pushPreferences:
+                    type: object
+                    properties:
+                      pollOpens: { type: boolean }
+                      pollCompletes: { type: boolean }
+                      globalChat: { type: boolean }
+                      eventChat: { type: boolean }
+                      eventChatMutedPollIds:
+                        type: array
+                        items: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -363,9 +914,9 @@ paths:
             schema:
               type: object
               properties:
-                notificationEmail: { type: string }
-                notificationEmailEnabled: { type: boolean }
-                openPollEmailEnabled: { type: boolean }
+                notificationEmail: { type: string, description: Address used for personal notification emails. }
+                notificationEmailEnabled: { type: boolean, description: Whether personal completion emails are enabled. }
+                openPollEmailEnabled: { type: boolean, description: Whether poll-open emails are enabled. }
                 webPushEnabled: { type: boolean }
                 defaultArrivalTime: { type: string, nullable: true }
                 pushPreferences:
@@ -389,6 +940,124 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-preferences/muted-meets/{meet_id}:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: meet_id
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Account]
+      operationId: muteMeetChatNotifications
+      summary: Mute chat notifications for one Meet
+      description: |
+        Allowed for the profile owner or a verified global administrator. The
+        Firestore array addition is atomic, so concurrent browser updates for
+        different Meets compose. The write participates in the durable account
+        deletion guard. This operation changes preference only; it does not
+        manage a browser subscription.
+      responses:
+        '204': { description: Meet mute applied; repeated requests are idempotent. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+    delete:
+      tags: [Account]
+      operationId: unmuteMeetChatNotifications
+      summary: Unmute chat notifications for one Meet
+      description: Allowed for the profile owner or a verified global administrator. The Firestore array removal is atomic and participates in the durable account deletion guard.
+      responses:
+        '204': { description: Meet mute removed; repeated requests are idempotent. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-endpoints:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+    put:
+      tags: [Account]
+      operationId: registerOrRefreshBrowserPushEndpoint
+      summary: Register or refresh the caller's browser push endpoint
+      description: |
+        Owner only; global administrator preference access does not grant
+        management of another user's browser subscription. The server derives
+        a stable endpoint ID and requires the private user profile to exist.
+        Registration intentionally does not participate in the account deletion
+        guard. A registration that races endpoint cleanup may leave an orphan
+        endpoint until the weekly HandPump housekeeping sweep removes it.
+        Orphan endpoints are ineligible for push delivery. Repeating the request
+        refreshes the same record. Subscription secrets are accepted only in
+        this request, are never logged, and are not returned by profile APIs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint: { type: string, format: uri, maxLength: 2048 }
+                p256dh: { type: string, description: Base64url-encoded uncompressed P-256 public key. }
+                auth: { type: string, description: Base64url-encoded Web Push authentication secret. }
+                user_agent: { type: string, maxLength: 1024 }
+                platform: { type: string, maxLength: 256 }
+                app_version: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: The stable, non-secret endpoint identifier.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [endpoint_id]
+                properties:
+                  endpoint_id: { type: string, pattern: '^ep_[a-f0-9]{1,8}$' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/AccountUnavailable' }
+  /users/{uid}/push-endpoints/{endpoint_id}:
+    parameters:
+      - name: uid
+        in: path
+        required: true
+        schema: { type: string, minLength: 1 }
+      - name: endpoint_id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^ep_[a-f0-9]{1,8}$' }
+    delete:
+      tags: [Account]
+      operationId: deactivateBrowserPushEndpoint
+      summary: Deactivate the caller's browser push endpoint
+      description: |
+        Owner only. Does not change the account-wide webPushEnabled preference
+        or another device's endpoint. The write participates in the durable
+        account deletion guard. Deleting an already missing endpoint succeeds.
+      responses:
+        '204': { description: Endpoint deactivated; repeated requests are idempotent. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/AccountUnavailable' }
   /admin/users:
     get:
@@ -612,7 +1281,9 @@ paths:
         an existing Group when its public visibility grants permission to join
         or the caller has site-administrator authority. Site-administrator
         authority requires a true boolean grant in roles/admin and is checked
-        within the membership transaction. The target user must be the verified
+        within the membership transaction. The same transaction checks for an
+        account-deletion request and rejects membership recreation while one is
+        active. The target user must be the verified
         caller; adding other users is forbidden. Joining does not grant
         additional permissions. Administrator-managed additions are
         a future extension of this route, not part of the current implementation.
@@ -1708,7 +2379,7 @@ paths:
       tags: [Voting]
       operationId: addVote
       summary: Add the caller's vote for a venue
-      description: Idempotently records that the authenticated caller votes for this venue or the special `any` option. A caller may vote for multiple options.
+      description: Idempotently records that the authenticated caller votes for this venue or the special `any` option. A caller may vote for multiple options. An admitted account-deletion request blocks new votes in the same Firestore transaction.
       security:
         - bearerAuth: []
       responses:
@@ -1876,7 +2547,7 @@ paths:
       tags: [Attendance]
       operationId: cleanupMyAttendance
       summary: Remove the caller's attendance during account deletion
-      description: Synchronously removes the verified caller's attendance and ETAs across all Meets. A failed scan can leave partial changes; retries are idempotent. Concurrent writes can reintroduce attendance.
+      description: Synchronously removes the verified caller's attendance and ETAs across all Meets. A failed scan can leave partial changes; retries are idempotent. Last Orders write APIs coordinate with deletion admission; legacy direct Firestore writes remain outside that guarantee.
       security:
         - bearerAuth: []
       responses:
@@ -2078,7 +2749,7 @@ paths:
       tags: [Attendance]
       operationId: patchMyVenueAttendance
       summary: Partially change the caller's response or ETA
-      description: Requires an authenticated true member of the Meet's Group. Status and ETA are optional and independent. An omitted ETA preserves it; null clears it. Setting a Venue ETA makes the caller able to come if necessary. Setting ETA on any is rejected. Repeating the same patch is idempotent.
+      description: Requires an authenticated true member of the Meet's Group. Status and ETA are optional and independent. An omitted ETA preserves it; null clears it. Setting a Venue ETA makes the caller able to come if necessary. Setting ETA on any is rejected. Repeating the same patch is idempotent. An admitted account-deletion request blocks new responses in the same Firestore transaction.
       security:
         - bearerAuth: []
       requestBody:
@@ -2108,7 +2779,7 @@ paths:
       tags: [Attendance]
       operationId: setMyVenueAttendance
       summary: Set the caller's response for a Venue or Any-Venue
-      description: Requires an authenticated true member of the Meet's Group. Voting permission is not required. The server uses the verified UID and does not accept a caller-supplied identity. A Venue must belong to the Meet; completed Meets accept their selected Venue and restaurant. The literal any sets an independent standing response without copying or overwriting Venue entries. It is the fallback for main Venue candidates, never restaurants; explicit Venue responses take precedence. Changing any also atomically clears ETAs without effective can-come attendance while preserving ETAs for explicit can-come responses. Repeating the same status is idempotent.
+      description: Requires an authenticated true member of the Meet's Group. Voting permission is not required. The server uses the verified UID and does not accept a caller-supplied identity. A Venue must belong to the Meet; completed Meets accept their selected Venue and restaurant. The literal any sets an independent standing response without copying or overwriting Venue entries. It is the fallback for main Venue candidates, never restaurants; explicit Venue responses take precedence. Changing any also atomically clears ETAs without effective can-come attendance while preserving ETAs for explicit can-come responses. Repeating the same status is idempotent. An admitted account-deletion request blocks new responses in the same Firestore transaction.
       security:
         - bearerAuth: []
       requestBody:
@@ -2393,6 +3064,80 @@ components:
               code: internal_error
               message: An unexpected error occurred.
   schemas:
+    CallerPermissions:
+      type: object
+      additionalProperties: false
+      required: [permissions]
+      properties:
+        permissions:
+          type: object
+          description: Effective permissions for the verified caller; global administrators inherit every application permission.
+          additionalProperties: { type: boolean }
+    ExplicitRoleGrants:
+      type: object
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants:
+          type: object
+          description: Explicit global grants only; each listed UID has a strict boolean true grant.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: boolean, const: true }
+    DiagnosticsConfiguration:
+      type: object
+      additionalProperties: false
+      required: [silence_notifications, notify_poll_actor_when_silenced, keep_chat_notifications_when_silenced, admin_delete_paused]
+      properties:
+        silence_notifications: { type: boolean }
+        notify_poll_actor_when_silenced: { type: boolean }
+        keep_chat_notifications_when_silenced: { type: boolean }
+        admin_delete_paused: { type: boolean }
+    DiagnosticsConfigurationPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        silence_notifications: { type: boolean }
+        notify_poll_actor_when_silenced: { type: boolean }
+        keep_chat_notifications_when_silenced: { type: boolean }
+        admin_delete_paused: { type: boolean }
+    TestEmailResult:
+      type: object
+      additionalProperties: false
+      required: [status, request_id]
+      properties:
+        status:
+          type: string
+          enum:
+            - pending
+            - accepted
+            - suppressed
+            - missing_address
+            - rate_limited
+            - refused
+            - failed
+            - unknown
+          description: |
+            `pending` has not yet established provider acceptance. `accepted`
+            means a real provider accepted the submission, not inbox delivery.
+            `suppressed` includes dummy/sandbox/dry-run handling and notification
+            policy suppression. `unknown` means provider evidence was inconclusive.
+        request_id:
+          type: string
+          format: uuid
+    PushDiagnosticResult:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [accepted, suppressed, no_endpoints]
+          description: |
+            `accepted` means at least one push service accepted the request,
+            not that a browser displayed it. `suppressed` means policy prevented
+            delivery. `no_endpoints` means the caller has no eligible endpoints.
     ChatMessage:
       type: object
       additionalProperties: false

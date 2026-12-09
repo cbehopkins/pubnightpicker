@@ -64,7 +64,7 @@ export function hasPermissionInRoles(roles, roleName, uid) {
     }
 
     if (roleValue && typeof roleValue === "object") {
-        return Boolean(roleValue[uid]);
+        return roleValue[uid] === true;
     }
 
     return false;
@@ -72,7 +72,10 @@ export function hasPermissionInRoles(roles, roleName, uid) {
 
 export function hasCurrentUserPermission(roleName) {
     const state = store.getState();
-    const typedState = /** @type {{ auth?: { roles?: RolesMap, uid?: string | null } }} */ (state);
+    const typedState = /** @type {{ auth?: { roles?: RolesMap, rolesStatus?: string, uid?: string | null } }} */ (state);
+    if (typedState.auth?.rolesStatus !== "ready") {
+        return false;
+    }
     return hasPermissionInRoles(typedState.auth?.roles, roleName, typedState.auth?.uid);
 }
 

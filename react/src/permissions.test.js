@@ -28,6 +28,9 @@ describe("permissions helpers", () => {
         expect(
             hasPermissionInRoles({ canChat: { "user-2": true } }, "canChat", "user-1"),
         ).toBe(false);
+        expect(
+            hasPermissionInRoles({ canChat: { "user-1": "true" } }, "canChat", "user-1"),
+        ).toBe(false);
     });
 
     it("inherits all application permissions for a global administrator", () => {
@@ -39,6 +42,9 @@ describe("permissions helpers", () => {
         ).toBe(true);
         expect(
             hasPermissionInRoles({ admin: { "admin-1": true } }, "canDeleteAnyMessage", "admin-1"),
+        ).toBe(true);
+        expect(
+            hasPermissionInRoles({ admin: true }, "futureGroupScopedPermission", "any-admin"),
         ).toBe(true);
     });
 

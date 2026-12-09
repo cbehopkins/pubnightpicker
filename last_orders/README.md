@@ -42,6 +42,11 @@ See `docs/adr/` for architecture decisions and `docs/cdd/` for component design
 documents. See [docs/meet-completion-model.md](docs/meet-completion-model.md)
 for the Meet completion invariant and rollout requirements.
 
+The accepted [multiplexed live-subscription design](docs/cdd/0026-multiplexed-live-subscriptions.md)
+and [transport decision](docs/adr/0016-multiplexed-live-subscriptions.md) specify
+the planned replacement of independent browser SSE connections. Implementation
+is pending; these documents do not change the current runtime or setup commands.
+
 ## Group Membership Requests
 
 `PUT /api/groups/{group_id}/members/{user_id}` requests membership of an

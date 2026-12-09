@@ -44,6 +44,7 @@ func Wrap(origins []string, next http.Handler, previewSites ...string) (http.Han
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Timing-Allow-Origin", origin)
 		if r.Method == http.MethodOptions {
 			w.Header().Add("Vary", "Access-Control-Request-Method")
 			w.Header().Add("Vary", "Access-Control-Request-Headers")

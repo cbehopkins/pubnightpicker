@@ -5,50 +5,35 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import useWebPushLifecycle from "./useWebPushLifecycle";
 
 const {
-    deactivateCurrentWebPushEndpointMock,
     enableWebPushMock,
-    getDocMock,
     hasCurrentWebPushSubscriptionMock,
-    firestoreDocMock,
     registerPushServiceWorkerMock,
+    releasePushSignOutMock,
     touchCurrentWebPushEndpointMock,
     webPushStatusMock,
     notifyInfoMock,
+    requestLastOrdersMock,
 } = vi.hoisted(() => {
     return {
-        deactivateCurrentWebPushEndpointMock: vi.fn(),
         enableWebPushMock: vi.fn(),
-        getDocMock: vi.fn(),
         hasCurrentWebPushSubscriptionMock: vi.fn(),
-        firestoreDocMock: vi.fn((...args) => ({ path: args.join("/") })),
         registerPushServiceWorkerMock: vi.fn(),
+        releasePushSignOutMock: vi.fn(),
         touchCurrentWebPushEndpointMock: vi.fn(),
         webPushStatusMock: vi.fn(),
         notifyInfoMock: vi.fn(),
+        requestLastOrdersMock: vi.fn(),
     };
 });
 
 vi.mock("../push/webPush", () => {
     return {
-        deactivateCurrentWebPushEndpoint: deactivateCurrentWebPushEndpointMock,
         enableWebPush: enableWebPushMock,
         hasCurrentWebPushSubscription: hasCurrentWebPushSubscriptionMock,
         registerPushServiceWorker: registerPushServiceWorkerMock,
+        releasePushSignOut: releasePushSignOutMock,
         touchCurrentWebPushEndpoint: touchCurrentWebPushEndpointMock,
         webPushStatus: webPushStatusMock,
-    };
-});
-
-vi.mock("../firebase", () => {
-    return {
-        db: { __mocked: true },
-    };
-});
-
-vi.mock("firebase/firestore", () => {
-    return {
-        doc: firestoreDocMock,
-        getDoc: getDocMock,
     };
 });
 
@@ -58,26 +43,23 @@ vi.mock("../utils/notify", () => {
     };
 });
 
+vi.mock("../utils/lastOrdersApi", () => ({ requestLastOrders: requestLastOrdersMock }));
+
 describe("useWebPushLifecycle", () => {
     beforeEach(() => {
-        deactivateCurrentWebPushEndpointMock.mockReset();
         enableWebPushMock.mockReset();
-        getDocMock.mockReset();
         hasCurrentWebPushSubscriptionMock.mockReset();
-        firestoreDocMock.mockClear();
         registerPushServiceWorkerMock.mockReset();
+        releasePushSignOutMock.mockReset();
         touchCurrentWebPushEndpointMock.mockReset();
         webPushStatusMock.mockReset();
         notifyInfoMock.mockReset();
+        requestLastOrdersMock.mockReset();
         webPushStatusMock.mockReturnValue({ featureEnabled: true, supported: true, permission: "default" });
         registerPushServiceWorkerMock.mockResolvedValue(null);
         touchCurrentWebPushEndpointMock.mockResolvedValue(true);
         hasCurrentWebPushSubscriptionMock.mockResolvedValue(true);
-        getDocMock.mockResolvedValue({
-            exists: () => true,
-            data: () => ({ webPushEnabled: false }),
-        });
-        deactivateCurrentWebPushEndpointMock.mockResolvedValue({ endpointId: "ep_1" });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: false });
         enableWebPushMock.mockResolvedValue({ endpointId: "ep_new" });
 
         const listeners = new Map();
@@ -114,10 +96,7 @@ describe("useWebPushLifecycle", () => {
 
     it("auto-enables push on a new device when account preference is already enabled", async () => {
         hasCurrentWebPushSubscriptionMock.mockResolvedValue(false);
-        getDocMock.mockResolvedValue({
-            exists: () => true,
-            data: () => ({ webPushEnabled: true }),
-        });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: true });
 
         renderHook(() => useWebPushLifecycle("user-1"));
 
@@ -126,17 +105,14 @@ describe("useWebPushLifecycle", () => {
             await Promise.resolve();
         });
 
-        expect(getDocMock).toHaveBeenCalledTimes(1);
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/users/user-1/private-profile", { method: "GET" });
         expect(enableWebPushMock).toHaveBeenCalledWith("user-1");
     });
 
     it("re-subscribes when permission is granted but the current endpoint is missing", async () => {
         hasCurrentWebPushSubscriptionMock.mockResolvedValue(false);
         webPushStatusMock.mockReturnValue({ featureEnabled: true, supported: true, permission: "granted" });
-        getDocMock.mockResolvedValue({
-            exists: () => true,
-            data: () => ({ webPushEnabled: true }),
-        });
+        requestLastOrdersMock.mockResolvedValue({ webPushEnabled: true });
 
         renderHook(() => useWebPushLifecycle("user-1"));
 
@@ -148,7 +124,7 @@ describe("useWebPushLifecycle", () => {
         expect(enableWebPushMock).toHaveBeenCalledWith("user-1");
     });
 
-    it("deactivates the previous endpoint on logout", async () => {
+    it("does not attempt authenticated cleanup after logout removes credentials", async () => {
         const { rerender } = renderHook(({ uid }) => useWebPushLifecycle(uid), {
             initialProps: { uid: "user-1" },
         });
@@ -163,7 +139,8 @@ describe("useWebPushLifecycle", () => {
             await Promise.resolve();
         });
 
-        expect(deactivateCurrentWebPushEndpointMock).toHaveBeenCalledWith("user-1", { unsubscribe: true });
+        expect(releasePushSignOutMock).toHaveBeenCalledWith("user-1");
+        expect(requestLastOrdersMock).not.toHaveBeenCalled();
     });
 
     it("shows a foreground info notification on push-received messages", async () => {

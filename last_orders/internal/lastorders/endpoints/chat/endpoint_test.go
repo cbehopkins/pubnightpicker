@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/components/chatcache"
+	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/sse"
 )
@@ -45,9 +46,13 @@ func (p testProfiles) PublicName(context.Context, string) (string, bool, error) 
 type testWriter struct {
 	input   CreateInput
 	message Message
+	err     error
 }
 
 func (w *testWriter) Create(_ context.Context, input CreateInput) (Message, error) {
+	if w.err != nil {
+		return Message{}, w.err
+	}
 	w.input = input
 	w.message = Message{
 		ID:           "message-1",
@@ -57,6 +62,25 @@ func (w *testWriter) Create(_ context.Context, input CreateInput) (Message, erro
 		CreatedAt:    time.Date(2026, time.December, 1, 12, 30, 0, 0, time.UTC),
 	}
 	return w.message, nil
+}
+
+func TestPostReportsDeletionGuardConflict(t *testing.T) {
+	writer := &testWriter{err: deletionguard.ErrDeletionInProgress}
+	endpoint := &Endpoint{
+		Auth:       testVerifier{},
+		Authorizer: testAuthorizer{allowed: true},
+		Profiles:   testProfiles{name: "Caller Name", found: true},
+		Writer:     writer,
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+	request := httptest.NewRequest(http.MethodPost, "/api/chat/global/main/messages", strings.NewReader(`{"text":"hello"}`))
+	request.Header.Set("Authorization", "Bearer valid")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), `"account_deletion_in_progress"`) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
 }
 
 type newestPageReaderStub struct{}

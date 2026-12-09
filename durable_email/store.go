@@ -20,6 +20,9 @@ const (
 	StateAccepted        = "Accepted"
 	StateRecovery        = "Recovery"
 	StateRecoveryWaiting = "RecoveryWaiting"
+	StateUnknown         = "Unknown"
+	StateMissingAddress  = "MissingAddress"
+	StateRateLimited     = "RateLimited"
 	StateRefused         = "Refused"
 	StateSent            = "Sent"
 	StateDelivered       = "Delivered"
@@ -423,6 +426,64 @@ func (s *Store) request(ctx context.Context, token string) (durableRequest, erro
 }
 
 // pendingRecipients lists the recipients still eligible for submission.
+// AdmitTestOutcome records a test-email outcome that occurs before provider submission.
+func (s *Store) AdmitTestOutcome(ctx context.Context, request SendRequest, state string) error {
+	if request.IdempotencyToken == "" || (state != StateMissingAddress && state != StateRateLimited) {
+		return fmt.Errorf("invalid test email outcome admission")
+	}
+	recipient := ""
+	if len(request.Recipients) > 0 {
+		recipient = request.Recipients[0].Email
+	}
+	userID := ""
+	if len(request.Recipients) > 0 {
+		userID = request.Recipients[0].UserID
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var existing string
+	err = tx.QueryRowContext(ctx, `SELECT subject FROM email_requests WHERE idempotency_token = ?`, request.IdempotencyToken).Scan(&existing)
+	if err == nil {
+		if existing != request.Subject {
+			return fmt.Errorf("conflicting test email request for idempotency token %q", request.IdempotencyToken)
+		}
+		return tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	messageID := request.IdempotencyToken
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO email_requests (
+			idempotency_token, message_id, sender_email, sender_name, subject,
+			template_id, text, variables, headers, metadata
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, request.IdempotencyToken, messageID, request.SenderEmail, request.SenderName, request.Subject,
+		request.TemplateID, request.Text, `{}`, `{}`, `{}`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO email_progress (
+			idempotency_token, recipient, recipient_name, state, variables
+		) VALUES (?, ?, ?, ?, ?)
+	`, request.IdempotencyToken, recipient, "", state, `{}`); err != nil {
+		return err
+	}
+	if userID != "" {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO email_ownership (user_id, idempotency_token, recipient, created_at)
+			VALUES (?, ?, ?, ?)
+		`, userID, request.IdempotencyToken, recipient, time.Now().UTC()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) pendingRecipients(ctx context.Context, token string) ([]durableRecipient, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT recipient, recipient_name, variables

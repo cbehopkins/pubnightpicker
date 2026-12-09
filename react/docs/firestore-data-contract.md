@@ -70,8 +70,7 @@ last known value and retry. Suppressed email and push notifications, including
 test notifications, are handled without live delivery or later replay. Email
 sandbox failures are logged and ignored. Push delivery skips the service call,
 quota consumption and endpoint invalidation, and commits its existing accepted
-state atomically with cell completion. Test acknowledgements confirm handling,
-not delivery; eligibility rules remain unchanged.
+state atomically with cell completion. Eligibility rules remain unchanged.
 
 The switch persists until manually cleared. The Python backend is unaffected.
 Already-selected live sends cannot be cancelled, and a GUI write
@@ -230,22 +229,20 @@ before using the control. The incorrect `system_config/admin_delete` rule has
 been removed; this control uses only `config/admin_delete`.
 
 ### notification_req and notification_ack collections
-These collections provide generic request/ack messaging between the web app and
-the notification tool.
+These collections remain part of the legacy notification workflow. React no
+longer reads or writes them for push diagnostics; the current diagnostics UI
+uses the authenticated Last Orders API. Existing Firestore rules and legacy
+notification workflows are unchanged.
 
-Document id:
-- poll id for poll-scoped checks
-- diagnostics for manual admin checks
+Document id: application-defined notification correlation key.
 
 Shape:
 - arbitrary event key to request value in notification_req
 - matching event key to mirrored request value in notification_ack
 
-Examples:
-- notification_req/diagnostics.manual: 1743600000000
-- notification_ack/diagnostics.manual: 1743600000000
-- notification_req/{pollId}.open: 1743600001234
-- notification_ack/{pollId}.open: 1743600001234
+The request/ack values are notification-tool correlation mirrors. They are not
+used by the React push diagnostic and do not indicate that a browser displayed
+a notification.
 
 ### chat_push_actions collection
 Document id: message id (same id as the corresponding `messages` doc).
@@ -377,7 +374,7 @@ At a high level:
 - polls: public read, controlled update/create/delete permissions
 - votes and attendance: authenticated read/update, controlled create/delete
 - roles and users: restricted by auth and role checks
-- notification_req and notification_ack: admin read/write from web app; notification tool uses Admin SDK
+- notification_req and notification_ack: legacy notification workflow; rules retain admin access and the notification tool uses Admin SDK
 
 ## Legacy Collection Names
 
