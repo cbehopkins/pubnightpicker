@@ -46,7 +46,7 @@ describe("useTestEmailRequest", () => {
         requestLastOrdersMock.mockResolvedValue({ status: "accepted", request_id: "uuid-old" });
 
         const { result } = renderHook(() => useTestEmailRequest("u1"));
-        await act(async () => {});
+        await act(async () => { });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("api/diagnostics/email/uuid-old", { method: "GET" });
         expect(result.current.status).toBe("accepted");
@@ -54,7 +54,7 @@ describe("useTestEmailRequest", () => {
     });
 
     it("times out without clearing the recovered request ID", () => {
-        requestLastOrdersMock.mockImplementation(() => new Promise(() => {}));
+        requestLastOrdersMock.mockImplementation(() => new Promise(() => { }));
         const { result } = renderHook(() => useTestEmailRequest("u1", 1000));
 
         act(() => {

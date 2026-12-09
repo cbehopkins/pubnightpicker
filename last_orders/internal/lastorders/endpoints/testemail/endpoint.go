@@ -13,9 +13,10 @@ import (
 	"last_orders/internal/lastorders/components/notificationprofile"
 	"last_orders/internal/lastorders/components/ratelimit"
 
-	"github.com/google/uuid"
 	"last_orders/internal/lastorders/components/apirequest"
 	"last_orders/internal/lastorders/components/firebaseauth"
+
+	"github.com/google/uuid"
 )
 
 type Outcome string
