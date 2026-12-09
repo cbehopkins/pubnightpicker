@@ -111,6 +111,89 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /diagnostics/email:
+    post:
+      tags: [Diagnostics]
+      operationId: requestTestEmail
+      summary: Request a test email for the authenticated caller
+      description: |
+        The caller UID and original recipient are derived from the authenticated
+        account and server-side notification profile. `request_id` is a
+        stable, canonical lowercase UUID supplied by the client and retained
+        across retries and reload recovery.
+
+        Repeating the same request ID is an idempotent admission. The accepted
+        response means the durable intent was admitted, not that the provider
+        accepted or delivered the email. `missing_address` and `rate_limited`
+        are reported as durable outcomes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [request_id]
+              properties:
+                request_id:
+                  type: string
+                  format: uuid
+      responses:
+        '202':
+          description: The test-email intent was admitted or returned a durable pre-send outcome.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestEmailResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413':
+          description: Request body exceeds 1 KiB.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '415':
+          description: Request Content-Type must be application/json.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '503':
+          description: Test-email service is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /diagnostics/email/{request_id}:
+    get:
+      tags: [Diagnostics]
+      operationId: getTestEmailStatus
+      summary: Look up a test-email request for the authenticated caller
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Owner-scoped test-email status.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestEmailResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: Test-email status service is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /admin/diagnostics-config:
     get:
       tags: [Diagnostics]
@@ -3019,6 +3102,30 @@ components:
         notify_poll_actor_when_silenced: { type: boolean }
         keep_chat_notifications_when_silenced: { type: boolean }
         admin_delete_paused: { type: boolean }
+    TestEmailResult:
+      type: object
+      additionalProperties: false
+      required: [status, request_id]
+      properties:
+        status:
+          type: string
+          enum:
+            - pending
+            - accepted
+            - suppressed
+            - missing_address
+            - rate_limited
+            - refused
+            - failed
+            - unknown
+          description: |
+            `pending` has not yet established provider acceptance. `accepted`
+            means a real provider accepted the submission, not inbox delivery.
+            `suppressed` includes dummy/sandbox/dry-run handling and notification
+            policy suppression. `unknown` means provider evidence was inconclusive.
+        request_id:
+          type: string
+          format: uuid
     PushDiagnosticResult:
       type: object
       additionalProperties: false

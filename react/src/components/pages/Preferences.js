@@ -35,29 +35,51 @@ const TEST_EMAIL_BUTTON_TEXT = {
 };
 
 function TestEmailPanel({ uid }) {
-  const { status, address, sendTestEmail } = useTestEmailRequest(uid, TEST_EMAIL_TIMEOUT_MS);
+  const { status, sendTestEmail } = useTestEmailRequest(uid, TEST_EMAIL_TIMEOUT_MS);
 
   return (
     <Card>
       <Card.Body>
         <h2 className="h5 mb-2">Test Email</h2>
         <p className="mb-3 text-body-secondary">
-          {address
-            ? `Send a test email to ${address}.`
-            : "No email address is set on your account."}
+          Send a test email to the address configured on your account.
         </p>
         <button
           type="button"
           className="btn btn-outline-secondary"
           onClick={sendTestEmail}
-          disabled={!address || status === "sending"}
+          disabled={status === "sending" || status === "pending"}
         >
           {TEST_EMAIL_BUTTON_TEXT[status] ?? "Send Test Email"}
         </button>
         {status === "timeout" && (
           <p className="small text-danger mt-2 mb-0">
-            {`No response from the backend after ${TEST_EMAIL_TIMEOUT_MS / 1000}s. It may be offline or rate limited.`}
+            {`No response from Last Orders after ${TEST_EMAIL_TIMEOUT_MS / 1000}s. Reload this page to recover the request.`}
           </p>
+        )}
+        {status === "unavailable" && (
+          <p className="small text-danger mt-2 mb-0">Last Orders is unavailable. Please retry.</p>
+        )}
+        {status === "accepted" && (
+          <p className="small text-success mt-2 mb-0">The provider accepted the test email submission.</p>
+        )}
+        {status === "suppressed" && (
+          <p className="small text-warning mt-2 mb-0">The test email was suppressed by notification settings or dummy handling.</p>
+        )}
+        {status === "missing_address" && (
+          <p className="small text-danger mt-2 mb-0">No email address is configured on your account.</p>
+        )}
+        {status === "rate_limited" && (
+          <p className="small text-warning mt-2 mb-0">The test-email limit is temporarily exhausted.</p>
+        )}
+        {status === "refused" && (
+          <p className="small text-danger mt-2 mb-0">The provider definitively refused the submission.</p>
+        )}
+        {status === "failed" && (
+          <p className="small text-danger mt-2 mb-0">The test email failed delivery definitively.</p>
+        )}
+        {status === "unknown" && (
+          <p className="small text-warning mt-2 mb-0">The provider outcome could not be confirmed.</p>
         )}
         {status === "error" && (
           <p className="small text-danger mt-2 mb-0">Unable to request a test email.</p>

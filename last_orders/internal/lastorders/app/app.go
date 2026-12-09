@@ -69,6 +69,7 @@ import (
 	permissionsendpoint "last_orders/internal/lastorders/endpoints/permissions"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
 	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
+	testemailendpoint "last_orders/internal/lastorders/endpoints/testemail"
 	venuesendpoint "last_orders/internal/lastorders/endpoints/venues"
 	versionendpoint "last_orders/internal/lastorders/endpoints/version"
 	admindeleteplugin "last_orders/internal/lastorders/plugins/admindelete"
@@ -242,6 +243,7 @@ type App struct {
 	chatMessageListener         *chatmessagelistener.Listener
 	pushTestListener            *pushtestlistener.Listener
 	testEmailListener           *testemaillistener.Listener
+	testEmailTokens             ratelimit.TokenSource
 	adminDeleteListener         *admindeletelistener.Listener
 	adminDeleteEvaluateOnce     bool
 	adminDeleteDryRun           bool
@@ -1245,6 +1247,7 @@ func New(cfg Config) (application *App, err error) {
 		chatStreamReady:             chatStreamReady,
 		firestoreClient:             firestoreClient,
 		cellarRuntime:               cellarRuntime,
+		testEmailTokens:             testEmailTokens,
 		emailPlugin:                 emailPlugin,
 		pushPlugin:                  pushPlugin,
 		diagnosticsConfiguration:    diagnosticsConfiguration,
@@ -1340,6 +1343,14 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	authenticated := func(handler http.Handler) http.Handler { return firebaseauth.Middleware(cfg.AuthVerifier, handler) }
 	apiMux.Handle("POST /api/ping", authenticated(&pingendpoint.Endpoint{Logger: cfg.Logger}))
 	apiMux.Handle("POST /api/email-history", authenticated(&emailhistoryendpoint.Endpoint{Store: history, Logger: cfg.Logger}))
+	if application.emailPlugin != nil && application.notificationProfileService != nil {
+		(&testemailendpoint.Endpoint{Service: &testemailendpoint.ServiceImpl{
+			Runtime:  application.cellarRuntime,
+			Profiles: application.notificationProfileService,
+			Store:    application.emailPlugin,
+			Tokens:   application.testEmailTokens,
+		}}).Register(apiMux, cfg.AuthVerifier)
+	}
 	(&pushdiagnosticendpoint.Endpoint{
 		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
 		Sender: diagnostic,

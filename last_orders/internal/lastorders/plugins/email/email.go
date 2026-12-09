@@ -259,6 +259,10 @@ func (p *Plugin) QueryProgress(ctx context.Context, filter durableemail.Progress
 	return p.store.QueryProgress(ctx, filter)
 }
 
+func (p *Plugin) AdmitTestOutcome(ctx context.Context, request durableemail.SendRequest, state string) error {
+	return p.store.AdmitTestOutcome(ctx, request, state)
+}
+
 // RecoverSubmissions must run before Cellar starts, while no email workers exist.
 func (p *Plugin) RecoverSubmissions(ctx context.Context) error {
 	return p.store.RecoverSubmissions(ctx)

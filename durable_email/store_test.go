@@ -387,6 +387,40 @@ func TestRecoverSubmissionsOnlyMarksAttemptedPending(t *testing.T) {
 	}
 }
 
+func TestAdmitTestOutcomeIsOwnerScopedAndIdempotent(t *testing.T) {
+	db := openTestDB(t)
+	store, err := NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := SendRequest{
+		IdempotencyToken: "test-email:u1:req-1",
+		SenderEmail:      "sender@example.com",
+		Subject:          "Pub Night Picker test email",
+		Recipients:       []SendRecipient{{UserID: "u1", Email: ""}},
+	}
+	if err := store.AdmitTestOutcome(context.Background(), request, StateMissingAddress); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AdmitTestOutcome(context.Background(), request, StateMissingAddress); err != nil {
+		t.Fatalf("repeat outcome: %v", err)
+	}
+	rows, err := store.QueryProgress(context.Background(), ProgressFilter{UserID: "u1", IdempotencyToken: request.IdempotencyToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].State != StateMissingAddress || rows[0].Recipient != "" {
+		t.Fatalf("owner outcome = %+v", rows)
+	}
+	other, err := store.QueryProgress(context.Background(), ProgressFilter{UserID: "u2", IdempotencyToken: request.IdempotencyToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("other owner rows = %+v", other)
+	}
+}
+
 func applySetup(t *testing.T, cellarStore *cellarsqlite.Store, store *Store, request SendRequest) error {
 	t.Helper()
 	work, err := store.insertRequestWork(request)
