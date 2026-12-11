@@ -36,6 +36,7 @@
   "scripts": {
     "start": "vite",
     "dev": "vite",
+    "dev:streams": "vite --config vite.local-streams.config.js",
     "check:firestore-indexes": "node ./scripts/check-firestore-index-drift.mjs",
     "generate:icons": "node ./scripts/generate-pwa-icons.mjs",
     "prebuild": "npm run generate:icons",

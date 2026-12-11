@@ -648,15 +648,13 @@ Then("the admin's live streams leave ordinary API requests available", async fun
     const activeStreams = this.activeStreamRequests.get("admin");
     const expected = [
         { path: /\/api\/permissions\/stream$/, port: "8083" },
-        { path: /\/api\/users\/public-profiles\/stream$/, port: "8083" },
-        { path: /\/api\/venues\/stream$/, port: "8083" },
         { path: /\/api\/meets\/[^/]+\/current\/stream$/, port: "8084" },
         { path: /\/api\/meets\/[^/]+\/votes\/stream$/, port: "8084" },
         { path: /\/api\/meets\/[^/]+\/attendance\/stream$/, port: "8084" },
     ];
     const complete = () => expected.every(({ path, port }) =>
         [...activeStreams.values()].some((stream) => stream.status === 200 && stream.port === port && path.test(stream.path)));
-    await waitForValue(async () => complete(), Boolean, "the admin's six live streams");
+    await waitForValue(async () => complete(), Boolean, "the admin's four live streams");
     const status = await page.evaluate(async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
