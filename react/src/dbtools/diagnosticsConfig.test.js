@@ -95,6 +95,41 @@ it("keeps the watcher active after a transient stream failure and accepts the re
     stop();
 });
 
+it("shares one stream between consumers and stops it after the last consumer", () => {
+    let options;
+    streamMock.mockImplementation((_path, streamOptions) => {
+        options = streamOptions;
+        return new Promise(() => {});
+    });
+    const onNotifications = vi.fn();
+    const onDelete = vi.fn();
+
+    const stopNotifications = watchNotificationSettings(onNotifications, vi.fn());
+    const stopDelete = watchAdminDeletePaused(onDelete, vi.fn());
+
+    expect(streamMock).toHaveBeenCalledTimes(1);
+    options.onmessage({
+        event: "diagnostics-config",
+        data: JSON.stringify({
+            silence_notifications: true,
+            notify_poll_actor_when_silenced: false,
+            keep_chat_notifications_when_silenced: true,
+            admin_delete_paused: true,
+        }),
+    });
+    expect(onNotifications).toHaveBeenCalledWith({
+        ...DEFAULT_NOTIFICATION_SETTINGS,
+        SilenceNotifications: true,
+        KeepChatNotificationsWhenSilenced: true,
+    });
+    expect(onDelete).toHaveBeenCalledWith(true);
+
+    stopNotifications();
+    expect(options.signal.aborted).toBe(false);
+    stopDelete();
+    expect(options.signal.aborted).toBe(true);
+});
+
 it("delivers pause updates and writes both pause directions through the API", async () => {
     let options;
     streamMock.mockImplementation((_path, streamOptions) => {

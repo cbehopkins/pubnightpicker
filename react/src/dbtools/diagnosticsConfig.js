@@ -41,18 +41,29 @@ function decodeConfiguration(message) {
     return { settings, adminDeletePaused: data.admin_delete_paused };
 }
 
-function watchConfiguration(onValue, onError) {
+const configurationSubscribers = new Set();
+let configurationController = null;
+
+function startConfigurationStream() {
+    if (configurationController) return;
     const controller = new AbortController();
+    configurationController = controller;
     const reportError = (error) => {
-        if (!controller.signal.aborted) onError(error);
+        if (configurationController !== controller || controller.signal.aborted) return;
+        for (const subscriber of configurationSubscribers) {
+            subscriber.onError(error);
+        }
     };
     try {
         void streamLastOrders(CONFIG_STREAM_PATH, {
             signal: controller.signal,
             onmessage(message) {
-                if (message.event !== CONFIG_EVENT) return;
+                if (configurationController !== controller || controller.signal.aborted || message.event !== CONFIG_EVENT) return;
                 try {
-                    onValue(decodeConfiguration(message));
+                    const configuration = decodeConfiguration(message);
+                    for (const subscriber of configurationSubscribers) {
+                        subscriber.onValue(configuration);
+                    }
                 } catch (error) {
                     reportError(error);
                 }
@@ -62,7 +73,22 @@ function watchConfiguration(onValue, onError) {
     } catch (error) {
         reportError(error);
     }
-    return () => controller.abort();
+}
+
+function watchConfiguration(onValue, onError) {
+    const subscriber = { onValue, onError };
+    configurationSubscribers.add(subscriber);
+    startConfigurationStream();
+    let stopped = false;
+    return () => {
+        if (stopped) return;
+        stopped = true;
+        configurationSubscribers.delete(subscriber);
+        if (configurationSubscribers.size === 0 && configurationController) {
+            configurationController.abort();
+            configurationController = null;
+        }
+    };
 }
 
 export function watchNotificationSettings(onValue, onError) {
