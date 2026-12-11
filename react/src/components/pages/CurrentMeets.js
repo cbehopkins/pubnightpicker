@@ -5,7 +5,7 @@ import { useSelector } from "react-redux";
 import { NavLink } from "react-router-dom";
 import { useCurrentMeets } from "../../hooks/useMeets";
 import { usePastMeetNavigation } from "../../hooks/usePastMeetNavigation";
-import useVenues from "../../hooks/useVenues";
+import { useVenueReads } from "../../hooks/useVenueReads";
 import useVotes from "../../hooks/useVotes";
 import useAttendance from "../../hooks/useAttendance";
 import useRole from "../../hooks/useRole";
@@ -614,12 +614,13 @@ function CurrentMeets() {
   const currentMeetsState = useCurrentMeets(groupId, currUserId);
   const meetData = currentMeetsState.meetData ?? currentMeetsState;
   const currentMeetEntries = [...meetData.sortedByDate()];
-  const venues = useVenues();
+  const venueReads = useVenueReads();
+  const venues = venueReads.venues;
   const canReschedule = useRole("canCompletePoll");
   const canDeleteMeet = useRole("canCreatePoll");
   const canShowVoters = useRole("canShowVoters");
   const canChat = useRole("canChat");
-  const rescheduleState = useRescheduleMeet(venues, canReschedule);
+  const rescheduleState = useRescheduleMeet(venues, canReschedule, venueReads.refresh);
 
   return (
     <section className="py-4 py-md-5">
@@ -638,6 +639,14 @@ function CurrentMeets() {
             <button type="button" className="btn btn-outline-secondary btn-sm" onClick={currentMeetsState.retry}>
               Retry
             </button>
+          </div>
+        )}
+        {venueReads.isLoading && <p role="status">Loading Venues...</p>}
+        {venueReads.errorMessage && (
+          <div className="alert alert-warning" role="alert">
+            <p className="mb-2">{venueReads.errorMessage}</p>
+            {venueReads.isStale && <p className="mb-2">Showing the last received snapshot.</p>}
+            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={venueReads.retry}>Retry</button>
           </div>
         )}
         {!currentMeetsState.isLoading && !currentMeetsState.errorMessage && currentMeetEntries.length === 0 && (

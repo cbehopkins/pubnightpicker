@@ -20,7 +20,7 @@ function createReschedulingMeetState(meetId, currentVenueId, restaurantId, resta
   };
 }
 
-export function useRescheduleMeet(venues, canReschedule) {
+export function useRescheduleMeet(venues, canReschedule, refreshVenues = async () => {}) {
   const [reschedulingMeet, setReschedulingMeet] = useState(null);
 
   const openRescheduleModal = useCallback((meetId, currentVenueId, restaurantId, restaurantTime) => {
@@ -91,10 +91,11 @@ export function useRescheduleMeet(venues, canReschedule) {
         reschedulingMeet.restaurantId ? reschedulingMeet.restaurantTime : undefined,
       );
       setReschedulingMeet(null);
+      await refreshVenues();
     } catch (error) {
       notifyError(getUserFacingErrorMessage(error, "Unable to reschedule this meet."));
     }
-  }, [canReschedule, reschedulingMeet]);
+  }, [canReschedule, reschedulingMeet, refreshVenues]);
 
   const selectedVenueId = reschedulingMeet?.selectedVenueId || "";
   const selectedVenueHasFood = Boolean(selectedVenueId && venues?.[selectedVenueId]?.food);
