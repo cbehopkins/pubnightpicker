@@ -2,7 +2,6 @@
 
 import Modal from "./Modal";
 import Button from "./Button";
-import useUsers from "../../hooks/useUsers";
 import styles from "./PollVote.module.css";
 import { useMemo } from "react";
 
@@ -89,7 +88,6 @@ function AttendanceTable({ votersSet, canComeSet, cannotComeSet, etaMap, sortedU
  * @param {ShowAttendanceProps} params
  */
 function ShowAttendanceContent(params) {
-    const users = /** @type {Record<string, UserEntry | undefined>} */ (useUsers());
     const voters = (params.showVoters === false ? [] : params.voters || []).map(normalizeUserId).filter(Boolean);
     const canCome = (params.canCome || []).map(normalizeUserId).filter(Boolean);
     const cannotCome = (params.cannotCome || []).map(normalizeUserId).filter(Boolean);
@@ -97,28 +95,8 @@ function ShowAttendanceContent(params) {
     const voterProfiles = params.voterProfiles;
     const attendanceProfiles = params.attendanceProfiles || {};
 
-    const usersByUid = useMemo(() => {
-        /** @type {Record<string, UserEntry>} */
-        const map = {};
-        Object.entries(users).forEach(([key, userEntry]) => {
-            if (!userEntry) {
-                return;
-            }
-            const keyUid = normalizeUserId(key);
-            const entryUid = normalizeUserId(userEntry.uid);
-            if (keyUid) {
-                map[keyUid] = userEntry;
-            }
-            if (entryUid) {
-                map[entryUid] = userEntry;
-            }
-        });
-        return map;
-    }, [users]);
-
-    const visibleVoters = voters.filter((id) => voterProfiles
-        ? Boolean(voterProfiles[id]) && voterProfiles[id]?.votesVisible !== false
-        : usersByUid[id]?.votesVisible !== false);
+    const visibleVoters = voters.filter((id) => Boolean(voterProfiles?.[id])
+        && voterProfiles[id]?.votesVisible !== false);
     const votersSet = useMemo(() => new Set(visibleVoters), [visibleVoters]);
     const canComeSet = useMemo(() => new Set(canCome), [canCome]);
     const cannotComeSet = useMemo(() => new Set(cannotCome), [cannotCome]);
@@ -129,7 +107,6 @@ function ShowAttendanceContent(params) {
             id,
             name: (votersSet.has(id) ? voterProfiles?.[id]?.name : undefined)
                 || attendanceProfiles[id]?.name
-                || usersByUid[id]?.name
                 || "No Name Recorded",
         }))
         .sort((a, b) => a.name.localeCompare(b.name));

@@ -10,6 +10,7 @@ const {
   useOpenMeetsMock,
   useSelectorMock,
   useVenuesMock,
+  useVenueReadsMock,
   useRoleMock,
   activePollPropsMock,
 } = vi.hoisted(() => {
@@ -19,6 +20,7 @@ const {
     useOpenMeetsMock: vi.fn(),
     useSelectorMock: vi.fn(),
     useVenuesMock: vi.fn(),
+    useVenueReadsMock: vi.fn(),
     useRoleMock: vi.fn(),
     activePollPropsMock: vi.fn(),
   };
@@ -46,6 +48,10 @@ vi.mock("../../hooks/useVenues", () => {
     default: useVenuesMock,
   };
 });
+
+vi.mock("../../hooks/useVenueReads", () => ({
+  useVenueReads: useVenueReadsMock,
+}));
 
 vi.mock("../../hooks/useRole", () => {
   return {
@@ -113,6 +119,15 @@ describe("ActivePolls", () => {
     useOpenMeetsMock.mockReset();
     useSelectorMock.mockReset();
     useVenuesMock.mockReset();
+    useVenueReadsMock.mockReset();
+    useVenueReadsMock.mockImplementation(() => ({
+      venues: useVenuesMock(),
+      isLoading: false,
+      isStale: false,
+      errorMessage: null,
+      retry: vi.fn(),
+      refresh: vi.fn(async () => undefined),
+    }));
     useRoleMock.mockReset();
     activePollPropsMock.mockReset();
     useRoleMock.mockImplementation((roleName) => {
@@ -147,6 +162,26 @@ describe("ActivePolls", () => {
     expect(screen.getByRole("heading", { name: "Active Polls" })).toBeTruthy();
     expect(screen.getByText("2020-01-01")).toBeTruthy();
     expect(useOpenMeetsMock).toHaveBeenCalledWith("group-a", "user-1");
+  });
+
+  it("shows Venue API loading and retryable failure independently of Open Meets", () => {
+    const retry = vi.fn();
+    useActiveMeetsMock.mockReturnValue(createPollData({}));
+    useVenuesMock.mockReturnValue({});
+    useVenueReadsMock.mockReturnValue({
+      venues: {},
+      isLoading: false,
+      isStale: true,
+      errorMessage: "Unable to load Venues.",
+      retry,
+      refresh: vi.fn(),
+    });
+
+    render(<ActivePolls />);
+
+    expect(screen.getByText("Unable to load Venues.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("shows a retryable open-Meets stream error without hiding Meet creation", () => {
@@ -205,6 +240,15 @@ describe("ActivePolls", () => {
     useVenuesMock.mockReturnValue({
       "selected-venue": { name: "The Maypole", venueType: "pub" },
     });
+    const refresh = vi.fn(async () => undefined);
+    useVenueReadsMock.mockReturnValue({
+      venues: { "selected-venue": { name: "The Maypole", venueType: "pub" } },
+      isLoading: false,
+      isStale: false,
+      errorMessage: null,
+      retry: vi.fn(),
+      refresh,
+    });
 
     render(<ActivePolls />);
 
@@ -213,6 +257,7 @@ describe("ActivePolls", () => {
 
     await waitFor(() => {
       expect(completePollMock).toHaveBeenCalledWith("selected-venue", "poll-1", "2026-03-30", undefined, undefined);
+      expect(refresh).toHaveBeenCalledOnce();
     });
   });
 

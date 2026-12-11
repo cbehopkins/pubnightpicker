@@ -133,7 +133,9 @@ The E2E-only Vite configuration sends application-wide streams through port
 Both loopback forwarders connect to the same Last Orders process and are owned
 and stopped by the runner. This avoids the browser's HTTP/1.1 connection limit
 in common journeys; it does not simulate HTTP/2 or guarantee unlimited tabs.
-The ordinary development and production frontend configurations are unchanged.
+The opt-in local development command `npm run dev:streams` also reserves ports
+8083 and 8084, so it cannot run alongside the E2E runner. Ordinary `npm run dev`
+and production frontend configurations are unchanged.
 
 Time-controlled backend scenarios are separately tagged `@application_time`.
 Run them with `--group last-orders --application-time`; this selects only those

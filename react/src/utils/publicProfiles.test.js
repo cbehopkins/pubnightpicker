@@ -14,6 +14,7 @@ import {
     clearPublicProfileCache,
     fetchPublicProfile,
     getCachedPublicProfile,
+    refreshPublicProfile,
     selectPublicProfilePhotoUrl,
 } from "./publicProfiles";
 
@@ -23,16 +24,16 @@ describe("publicProfiles", () => {
         requestLastOrdersMock.mockReset();
     });
 
-    it("fetches a UID once and caches the public profile in memory", async () => {
-        requestLastOrdersMock.mockResolvedValue({ name: "Alex", customPhotoUrl: "https://example.test/alex.png" });
+    it("revalidates a UID instead of serving an indefinite cached profile", async () => {
+        requestLastOrdersMock
+            .mockResolvedValueOnce({ name: "Old Name", photoUrl: "https://example.test/old.png" })
+            .mockResolvedValueOnce({ name: "New Name", customPhotoUrl: "https://example.test/new.png" });
 
-        const first = await fetchPublicProfile("user-a");
-        const second = await fetchPublicProfile("user-a");
+        expect(await fetchPublicProfile("user-a")).toEqual({ name: "Old Name", photoUrl: "https://example.test/old.png" });
+        expect(await fetchPublicProfile("user-a")).toEqual({ name: "New Name", customPhotoUrl: "https://example.test/new.png" });
 
-        expect(first).toEqual({ name: "Alex", customPhotoUrl: "https://example.test/alex.png" });
-        expect(second).toBe(first);
-        expect(getCachedPublicProfile("user-a")).toBe(first);
-        expect(requestLastOrdersMock).toHaveBeenCalledTimes(1);
+        expect(getCachedPublicProfile("user-a")).toEqual({ name: "New Name", customPhotoUrl: "https://example.test/new.png" });
+        expect(requestLastOrdersMock).toHaveBeenCalledTimes(2);
         expect(requestLastOrdersMock).toHaveBeenCalledWith("/api/users/user-a/public-profile", { method: "GET" });
     });
 
@@ -57,5 +58,33 @@ describe("publicProfiles", () => {
         clearPublicProfileCache();
 
         expect(getCachedPublicProfile("user-a")).toBeUndefined();
+    });
+
+    it("does not restore an in-flight profile after the cache is cleared", async () => {
+        let resolveProfile;
+        requestLastOrdersMock.mockImplementation(() => new Promise((resolve) => {
+            resolveProfile = resolve;
+        }));
+
+        const pending = fetchPublicProfile("user-a");
+        clearPublicProfileCache();
+        resolveProfile({ name: "Alex", photoUrl: "https://example.test/alex.png" });
+
+        await pending;
+        expect(getCachedPublicProfile("user-a")).toBeUndefined();
+    });
+
+    it("force-refreshes changed or removed profiles instead of reusing stale cache", async () => {
+        requestLastOrdersMock
+            .mockResolvedValueOnce({ name: "Old Name", photoUrl: "https://example.test/old.png" })
+            .mockResolvedValueOnce({ name: "New Name", customPhotoUrl: "https://example.test/new.png" })
+            .mockResolvedValueOnce({});
+
+        expect(await fetchPublicProfile("user-a")).toEqual({ name: "Old Name", photoUrl: "https://example.test/old.png" });
+        expect(await refreshPublicProfile("user-a")).toEqual({ name: "New Name", customPhotoUrl: "https://example.test/new.png" });
+        expect(await refreshPublicProfile("user-a")).toEqual({});
+
+        expect(getCachedPublicProfile("user-a")).toEqual({});
+        expect(requestLastOrdersMock).toHaveBeenCalledTimes(3);
     });
 });

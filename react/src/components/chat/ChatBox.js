@@ -62,7 +62,6 @@ const ChatBox = ({ scope }) => {
         if (uids.length === 0) return;
 
         let active = true;
-        const missing = uids.filter((uid) => !getCachedPublicProfile(uid));
         const cached = uids.reduce((profiles, uid) => {
             const profile = getCachedPublicProfile(uid);
             if (profile) profiles[uid] = profile;
@@ -72,7 +71,7 @@ const ChatBox = ({ scope }) => {
             setProfileUsers((current) => ({ ...current, ...cached }));
         }
 
-        void Promise.all(missing.map(async (uid) => {
+        void Promise.all(uids.map(async (uid) => {
             try {
                 const profile = await fetchPublicProfile(uid);
                 return [uid, profile];
@@ -366,6 +365,8 @@ const ChatBox = ({ scope }) => {
                 onmessage: (event) => {
                     if (!active || connection.signal.aborted) return;
                     if (event.event === "view_reset") {
+                        clearPublicProfileCache();
+                        setProfileUsers({});
                         streamController = null;
                         connection.abort();
                         streamCursor = null;
@@ -389,6 +390,8 @@ const ChatBox = ({ scope }) => {
                         return;
                     }
                     if (event.event !== "chat_messages") return;
+                    clearPublicProfileCache();
+                    setProfileUsers({});
                     try {
                         applySnapshot(JSON.parse(event.data), true, event);
                     } catch {

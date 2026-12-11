@@ -40,10 +40,30 @@ npm run dev
 
 (`npm start` is still an alias, but `npm run dev` is the standard Vite command.)
 
+For local Last Orders development over HTTP/1.1, an opt-in command separates
+long-lived SSE streams from ordinary API requests:
+
+```
+npm run dev:streams
+```
+
+This command runs Vite and two loopback-only forwarders together. Permissions,
+public profiles and Venue streams use port 8083; other streams use port 8084.
+Ordinary API requests still use `VITE_LAST_ORDERS_API_BASE_URL`, which must be a
+loopback HTTP URL in this mode and defaults to `http://localhost:8081`.
+Start Last Orders and the emulators separately as usual. Ports 8083 and 8084
+must be free; the E2E runner also reserves them and cannot run alongside this
+mode. Stopping Vite stops the forwarders. Normal `npm run dev` and production
+builds are unchanged. The split supports common single-tab journeys, not an
+unlimited number of tabs or streams.
+
 In another terminal, start the Firebase emulators:
 ```
 npx firebase-tools emulators:start --import=./db_dir
 ```
+
+See [the SSE subscription audit](docs/sse-subscription-audit.md) for current
+stream lifetimes and possible longer-term reductions.
 
 or to create from fresh:
 ```

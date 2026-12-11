@@ -16,7 +16,6 @@ vi.mock("../../utils/lastOrdersApi", () => ({
     requestLastOrders: requestMock,
     streamLastOrders: (path, options) => { streamOptions.push({ path, options }); return streamMock(path, options); },
 }));
-vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
 vi.mock("../../hooks/useRole", () => ({ default: () => canChat.value }));
 vi.mock("./SendMessage", () => ({ default: ({ onSent }) => <button onClick={onSent}>Send message</button> }));
 vi.mock("./Message", () => ({

@@ -78,7 +78,7 @@ In another terminal:
 
 ```powershell
 cd react
-npm run dev
+npm run dev:streams
 ```
 
 Open `http://localhost:3000`. Sign in using an account in the imported emulator data, or create an account in the Auth emulator. Some admin screens require the local account to have the appropriate role in emulator Firestore.
