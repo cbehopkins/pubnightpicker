@@ -226,7 +226,7 @@ function AutopopulateCandidateListsContent() {
                 </p>
             )}
             {!isLoading && !errorMessage && activeMeets.length === 0 && (
-                <p className="small text-body-secondary mb-0">No active polls found.</p>
+                <p className="small text-body-secondary mb-0">No active Meets found.</p>
             )}
             {!errorMessage && activeMeets.map(([meetId, meet]) => (
                 <AutopopulateCandidateMeetCard

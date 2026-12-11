@@ -351,6 +351,16 @@ describe("AutopopulateCandidateListsPanel", () => {
         expect(screen.getByRole("button", { name: "Load Candidate Lists" })).toBeTruthy();
     });
 
+    it("uses Meet terminology when no active Meets are found", async () => {
+        fetchOpenMeetsMock.mockResolvedValue([]);
+
+        render(<AutopopulateCandidateListsPanel />);
+        fireEvent.click(screen.getByRole("button", { name: "Load Candidate Lists" }));
+
+        expect(await screen.findByText("No active Meets found.")).toBeTruthy();
+        expect(screen.queryByText("No active polls found.")).toBeNull();
+    });
+
     it("ignores stale refresh responses and shows retryable failures", async () => {
         let resolveFirst;
         let resolveSecond;

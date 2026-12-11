@@ -366,6 +366,8 @@ const ChatBox = ({ scope }) => {
                 onmessage: (event) => {
                     if (!active || connection.signal.aborted) return;
                     if (event.event === "view_reset") {
+                        clearPublicProfileCache();
+                        setProfileUsers({});
                         streamController = null;
                         connection.abort();
                         streamCursor = null;
@@ -389,6 +391,8 @@ const ChatBox = ({ scope }) => {
                         return;
                     }
                     if (event.event !== "chat_messages") return;
+                    clearPublicProfileCache();
+                    setProfileUsers({});
                     try {
                         applySnapshot(JSON.parse(event.data), true, event);
                     } catch {
