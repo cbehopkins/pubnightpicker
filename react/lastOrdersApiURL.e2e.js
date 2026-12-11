@@ -8,7 +8,7 @@ export function lastOrdersApiURL(path, query = null) {
     if (url.origin !== "http://127.0.0.1:8081") {
         throw new Error("E2E stream routing requires the local Last Orders backend.");
     }
-    const applicationStreams = ["/api/permissions/stream", "/api/users/public-profiles/stream", "/api/venues/stream"];
+    const applicationStreams = ["/api/permissions/stream", "/api/venues/stream"];
     url.port = applicationStreams.includes(url.pathname) ? "8083" : "8084";
     return url.toString();
 }

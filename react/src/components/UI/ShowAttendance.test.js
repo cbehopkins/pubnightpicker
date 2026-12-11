@@ -12,21 +12,17 @@ vi.mock("./Modal", () => {
     };
 });
 
-vi.mock("../../hooks/useUsers", () => {
-    return {
-        default: () => ({
-            "user-1": { name: "Alex", votesVisible: true },
-            "user-2": { name: "Sam", votesVisible: false },
-            "user-3": { name: "Jamie" },
-        }),
-    };
-});
-
 describe("ShowAttendance", () => {
     it("renders combined table with only columns that have data", () => {
         render(
             <ShowAttendance
                 voters={["user-1"]}
+                voterProfiles={{
+                    "user-1": { uid: "user-1", name: "Alex", votesVisible: true },
+                }}
+                attendanceProfiles={{
+                    "user-2": { uid: "user-2", name: "Sam" },
+                }}
                 canCome={["user-2"]}
                 cannotCome={[]}
             />,
@@ -43,6 +39,9 @@ describe("ShowAttendance", () => {
         render(
             <ShowAttendance
                 voters={[]}
+                attendanceProfiles={{
+                    "user-3": { uid: "user-3", name: "Jamie" },
+                }}
                 canCome={[]}
                 cannotCome={["user-3"]}
             />,
@@ -58,6 +57,9 @@ describe("ShowAttendance", () => {
         render(
             <ShowAttendance
                 voters={["user-1"]}
+                voterProfiles={{
+                    "user-1": { uid: "user-1", name: "Alex", votesVisible: true },
+                }}
                 canCome={["user-1"]}
                 cannotCome={[]}
             />,
@@ -73,6 +75,9 @@ describe("ShowAttendance", () => {
         render(
             <ShowAttendance
                 voters={["user-2"]}
+                voterProfiles={{
+                    "user-2": { uid: "user-2", name: "Sam", votesVisible: false },
+                }}
                 canCome={[]}
                 cannotCome={[]}
             />,
@@ -86,6 +91,9 @@ describe("ShowAttendance", () => {
         render(
             <ShowAttendance
                 voters={["user-3"]}
+                voterProfiles={{
+                    "user-3": { uid: "user-3", name: "Jamie" },
+                }}
                 canCome={[]}
                 cannotCome={[]}
             />,
@@ -93,5 +101,18 @@ describe("ShowAttendance", () => {
 
         expect(screen.getByText("Jamie")).toBeTruthy();
         expect(screen.getByText("Voted")).toBeTruthy();
+    });
+
+    it("does not use the old global profile directory when a live voter summary is missing", () => {
+        render(
+            <ShowAttendance
+                voters={["user-1"]}
+                canCome={[]}
+                cannotCome={[]}
+            />,
+        );
+
+        expect(screen.queryByText("Alex")).toBeNull();
+        expect(screen.queryByText("Voted")).toBeNull();
     });
 });

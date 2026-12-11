@@ -21,7 +21,6 @@ import Preferences, {
 import NotificationUnsub, {
   loader as notificationLoader,
 } from "./components/pages/NotificationUnsub";
-import { useUsersSource } from "./hooks/useUsers";
 import Homepage from "./components/pages/Homepage";
 import HelpPage from "./components/pages/HelpPage";
 import useSelf from "./hooks/useSelf";
@@ -206,9 +205,6 @@ function ResolvedApplication({ groupId }) {
     dispatch(setRoles(roleState.roles))
     dispatch(setRolesStatus({ status: roleState.status, error: roleState.errorMessage }))
   }, [roleState, dispatch, loading, uid, authUid])
-
-  // Get the subscriptions up and running
-  useUsersSource()
 
   const router = createBrowserRouter([
     {

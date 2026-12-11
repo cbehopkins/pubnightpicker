@@ -18,7 +18,6 @@ vi.mock("../../utils/lastOrdersApi", () => ({
     },
 }));
 vi.mock("../../hooks/useOnlineStatus", () => ({ default: useOnlineStatusMock }));
-vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
 vi.mock("react-redux", () => ({ useSelector: vi.fn((selector) => selector({ auth: { name: "Chris", uid: "user-1" } })) }));
 
 import SendMessage from "./SendMessage";

@@ -15,7 +15,6 @@ vi.mock("../../utils/lastOrdersApi", () => ({
     requestLastOrders: requestMock,
     streamLastOrders: (path, options) => { streamOptions.push({ path, options }); return Promise.resolve(); },
 }));
-vi.mock("../../hooks/useUsers", () => ({ default: () => ({}) }));
 vi.mock("../../hooks/useRole", () => ({ default: () => true }));
 vi.mock("./SendMessage", () => ({ default: () => null }));
 vi.mock("./Message", () => ({

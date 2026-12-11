@@ -10,7 +10,6 @@ import { useVotableRow } from "../../hooks/useVotableRow";
 import { usePollRows } from "../../hooks/usePollRows";
 import { useBallotActions } from "../../hooks/useBallotActions";
 import useUserPrivateData from "../../hooks/useUserPrivateData";
-import useUsers from "../../hooks/useUsers";
 import ShowAttendance from "./ShowAttendance";
 import AttendanceActions from "./AttendanceActions";
 import ETAInput from "./ETAInput";
@@ -610,7 +609,6 @@ function PollVote(props) {
     canReadProtectedPollData
   );
   const attendanceProfiles = attendanceProfilesResult || EMPTY_ATTENDANCE_PROFILES;
-  const users = /** @type {Record<string, UserEntry | undefined>} */ (useUsers());
   const mobile = Boolean(props.mobile);
   const tableWrapRef = useRef(null);
   const [isTableOverflowing, setIsTableOverflowing] = useState(false);
@@ -636,24 +634,14 @@ function PollVote(props) {
   const usersByUid = useMemo(() => {
     /** @type {Record<string, UserEntry>} */
     const map = {};
-    Object.entries(users).forEach(([key, userEntry]) => {
-      if (!userEntry) {
-        return;
-      }
-      const keyUid = normalizeUserId(key);
-      const entryUid = normalizeUserId(userEntry.uid);
-      if (keyUid) {
-        map[keyUid] = userEntry;
-      }
-      if (entryUid) {
-        map[entryUid] = userEntry;
-      }
-    });
+    for (const [uid, profile] of Object.entries(voterProfiles)) {
+      map[uid] = { uid, name: profile.name };
+    }
     for (const [uid, profile] of Object.entries(attendanceProfiles)) {
       map[uid] = { uid, name: profile.name };
     }
     return map;
-  }, [attendanceProfiles, users]);
+  }, [attendanceProfiles, voterProfiles]);
 
   useLayoutEffect(() => {
     const wrap = tableWrapRef.current;

@@ -13,7 +13,7 @@ const {
   useSelectorMock,
   useAuthStateMock,
   useRolesMock,
-  useUsersSourceMock,
+  streamLastOrdersMock,
   useSelfMock,
   useWebPushLifecycleMock,
 } = vi.hoisted(() => {
@@ -23,7 +23,7 @@ const {
     useSelectorMock: vi.fn(),
     useAuthStateMock: vi.fn(),
     useRolesMock: vi.fn(),
-    useUsersSourceMock: vi.fn(),
+    streamLastOrdersMock: vi.fn(),
     useSelfMock: vi.fn(),
     useWebPushLifecycleMock: vi.fn(),
   };
@@ -53,6 +53,12 @@ vi.mock("react-firebase-hooks/auth", () => {
   };
 });
 
+vi.mock("./utils/lastOrdersApi", () => ({
+  streamLastOrders: streamLastOrdersMock,
+  requestLastOrders: vi.fn(),
+  LastOrdersApiError: class LastOrdersApiError extends Error {},
+}));
+
 vi.mock("./firebase", () => {
   return {
     auth: {},
@@ -62,12 +68,6 @@ vi.mock("./firebase", () => {
 vi.mock("./hooks/useRoles", () => {
   return {
     default: useRolesMock,
-  };
-});
-
-vi.mock("./hooks/useUsers", () => {
-  return {
-    useUsersSource: useUsersSourceMock,
   };
 });
 
@@ -131,7 +131,7 @@ describe("App routes", () => {
     useSelectorMock.mockReset();
     useAuthStateMock.mockReset();
     useRolesMock.mockReset();
-    useUsersSourceMock.mockReset();
+    streamLastOrdersMock.mockReset();
     useSelfMock.mockReset();
     useWebPushLifecycleMock.mockReset();
 
@@ -166,6 +166,13 @@ describe("App routes", () => {
     rerender(<App />);
 
     expect(state.auth.roles).toEqual(roles);
+  });
+
+  it("does not start the app-wide public-profile source", async () => {
+    render(<App />);
+    await waitForApplication();
+
+    expect(streamLastOrdersMock.mock.calls.map(([url]) => url)).not.toContain("/api/users/public-profiles/stream");
   });
 
   it("blocks the application while the default Group is being resolved", () => {

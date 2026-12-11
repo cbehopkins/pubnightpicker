@@ -6,13 +6,12 @@ import PollVote from "./PollVote";
 import ActivePoll from "./ActivePoll";
 import { removeVenueFromMeet } from "../../dbtools/polls";
 
-const { showAttendanceMock, useSelectorMock, useAttendanceMock, useRoleMock, useUserPrivateDataMock, useUsersMock, useVotesMock, changeVoteMock, retryVoteMock, onSnapshotMock, updateDocMock, setGlobalAttendanceMock, runTransactionMock } = vi.hoisted(() => ({
+const { showAttendanceMock, useSelectorMock, useAttendanceMock, useRoleMock, useUserPrivateDataMock, useVotesMock, changeVoteMock, retryVoteMock, onSnapshotMock, updateDocMock, setGlobalAttendanceMock, runTransactionMock } = vi.hoisted(() => ({
     showAttendanceMock: vi.fn(() => <div data-testid="show-attendance" />),
     useSelectorMock: vi.fn(),
     useAttendanceMock: vi.fn(),
     useRoleMock: vi.fn(),
     useUserPrivateDataMock: vi.fn(),
-    useUsersMock: vi.fn(),
     useVotesMock: vi.fn(),
     changeVoteMock: vi.fn(async () => true),
     retryVoteMock: vi.fn(async () => true),
@@ -54,10 +53,6 @@ vi.mock("../../hooks/useRole", () => ({
 
 vi.mock("../../hooks/useUserPrivateData", () => ({
     default: useUserPrivateDataMock,
-}));
-
-vi.mock("../../hooks/useUsers", () => ({
-    default: useUsersMock,
 }));
 
 vi.mock("../../dbtools/polls", () => ({
@@ -164,10 +159,6 @@ describe("PollVote attendance display mode", () => {
         });
         useRoleMock.mockImplementation((roleName) => roleName === "canShowVoters" || roleName === "canVote");
         useUserPrivateDataMock.mockReturnValue(null);
-        useUsersMock.mockReturnValue({
-            "user-1": { uid: "user-1", name: "Alice", votesVisible: true },
-            "user-2": { uid: "user-2", name: "Bob", votesVisible: true },
-        });
     });
 
     afterEach(() => {

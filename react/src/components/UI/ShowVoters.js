@@ -1,11 +1,10 @@
 import Modal from "./Modal";
 import Button from "./Button";
-import useUsers from "../../hooks/useUsers";
 import styles from "./PollVote.module.css";
 
 export default function ShowVoters(params) {
-    const users = useUsers();
     const voterList = params.votes || [];
+    const voterProfiles = params.voterProfiles || {};
 
     return <Modal>
         <div className={styles.show_votes}>
@@ -13,7 +12,10 @@ export default function ShowVoters(params) {
             <table >
                 <tbody>
                     {voterList.map((voter) => {
-                        const voterName = (voter in users && users[voter].name) || "No Name Recorded";
+                        const profile = voterProfiles[voter];
+                        const voterName = profile?.votesVisible === false
+                            ? "No Name Recorded"
+                            : profile?.name || "No Name Recorded";
                         return <tr key={voter}>
                             <td>{voterName}</td>
                         </tr>
