@@ -26,7 +26,7 @@ beforeEach(() => {
 
 it("updates only the selected notification preference through Last Orders", async () => {
     await setNotificationSetting("NotifyPollActorWhenSilenced", true);
-    expect(requestMock).toHaveBeenCalledWith("/admin/diagnostics-config", {
+    expect(requestMock).toHaveBeenCalledWith("api/admin/diagnostics-config", {
         method: "PATCH",
         body: { notify_poll_actor_when_silenced: true },
     });
@@ -44,7 +44,7 @@ it("maps live notification configuration and reports malformed stream data", () 
     const onError = vi.fn();
     const stop = watchNotificationSettings(onValue, onError);
 
-    expect(streamMock).toHaveBeenCalledWith("/admin/diagnostics-config/stream", expect.any(Object));
+    expect(streamMock).toHaveBeenCalledWith("api/admin/diagnostics-config/stream", expect.any(Object));
     options.onmessage({
         event: "diagnostics-config",
         data: JSON.stringify({
@@ -151,7 +151,7 @@ it("delivers pause updates and writes both pause directions through the API", as
     expect(onValue).toHaveBeenCalledWith(true);
 
     await setAdminDeletePaused(false);
-    expect(requestMock).toHaveBeenCalledWith("/admin/diagnostics-config", {
+    expect(requestMock).toHaveBeenCalledWith("api/admin/diagnostics-config", {
         method: "PATCH",
         body: { admin_delete_paused: false },
     });

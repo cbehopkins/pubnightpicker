@@ -2,7 +2,7 @@ import { requestLastOrders, streamLastOrders } from "../utils/lastOrdersApi";
 
 export const DIAGNOSTICS_CONFIG_COLLECTION = "config";
 export const DIAGNOSTICS_CONFIG_DOCUMENT = "diagnostics";
-const CONFIG_PATH = "/admin/diagnostics-config";
+const CONFIG_PATH = "api/admin/diagnostics-config";
 const CONFIG_STREAM_PATH = `${CONFIG_PATH}/stream`;
 const CONFIG_EVENT = "diagnostics-config";
 export const DEFAULT_NOTIFICATION_SETTINGS = {
