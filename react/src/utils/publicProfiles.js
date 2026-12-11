@@ -41,11 +41,6 @@ export function fetchPublicProfile(uid) {
         return Promise.reject(new Error("Missing user UID."));
     }
 
-    const cached = publicProfileCache.get(uid);
-    if (cached) {
-        return Promise.resolve(cached);
-    }
-
     const pending = publicProfileRequests.get(uid);
     if (pending) {
         return pending;

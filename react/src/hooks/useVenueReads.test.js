@@ -72,6 +72,33 @@ describe("useVenueReads", () => {
     expect(requestLastOrdersMock).toHaveBeenCalledTimes(2);
   });
 
+  it("replaces stale Venue entries after a mutation-equivalent refresh", async () => {
+    requestLastOrdersMock
+      .mockResolvedValueOnce({
+        venues: [
+          { id: "venue-a", name: "The Old Name", venue_type: "pub" },
+          { id: "venue-b", name: "Deleted later", venue_type: "pub" },
+        ],
+        next_cursor: null,
+      })
+      .mockResolvedValueOnce({
+        venues: [{ id: "venue-a", name: "The New Name", venue_type: "restaurant" }],
+        next_cursor: null,
+      });
+
+    const { result } = renderHook(() => useVenueReads());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.venues).toEqual({
+      "venue-a": { name: "The New Name", venueType: "restaurant" },
+    });
+    expect(result.current.venues).not.toHaveProperty("venue-b");
+  });
+
   it("keeps a prior snapshot stale and retries a failed read", async () => {
     requestLastOrdersMock
       .mockResolvedValueOnce({
