@@ -11,6 +11,7 @@ const {
   useCurrentMeetsMock,
   usePastMeetNavigationMock,
   useVenuesMock,
+  useVenueReadsMock,
   useVotesMock,
   useAttendanceMock,
   useRoleMock,
@@ -28,6 +29,7 @@ const {
     useCurrentMeetsMock: vi.fn(),
     usePastMeetNavigationMock: vi.fn(),
     useVenuesMock: vi.fn(),
+    useVenueReadsMock: vi.fn(),
     useVotesMock: vi.fn(),
     useAttendanceMock: vi.fn(),
     useRoleMock: vi.fn(),
@@ -71,6 +73,10 @@ vi.mock("../../hooks/useVenues", () => {
     default: useVenuesMock,
   };
 });
+
+vi.mock("../../hooks/useVenueReads", () => ({
+  useVenueReads: useVenueReadsMock,
+}));
 
 vi.mock("../../hooks/useVotes", () => {
   return {
@@ -181,6 +187,15 @@ describe("CurrentMeets", () => {
     useCurrentMeetsMock.mockReset();
     usePastMeetNavigationMock.mockReset();
     useVenuesMock.mockReset();
+    useVenueReadsMock.mockReset();
+    useVenueReadsMock.mockImplementation(() => ({
+      venues: useVenuesMock(),
+      isLoading: false,
+      isStale: false,
+      errorMessage: null,
+      retry: vi.fn(),
+      refresh: vi.fn(async () => undefined),
+    }));
     useVotesMock.mockReset();
     useAttendanceMock.mockReset();
     useRoleMock.mockReset();
@@ -245,6 +260,33 @@ describe("CurrentMeets", () => {
 
     expect(useVotesMock).toHaveBeenCalledWith("poll-1", "user-1", showVoters);
     expect(useAttendanceMock).toHaveBeenCalledWith("poll-1", true);
+  });
+
+  it("shows Venue API loading and retryable failure independently of Current Meets", () => {
+    const retry = vi.fn();
+    useCurrentMeetsMock.mockReturnValue(createFuturePollData({
+      selectedVenueId: "venue-main",
+      date: "2026-03-30",
+    }));
+    useVenuesMock.mockReturnValue({
+      "venue-main": { name: "The Maypole", venueType: "pub" },
+    });
+    useVenueReadsMock.mockReturnValue({
+      venues: {
+        "venue-main": { name: "The Maypole", venueType: "pub" },
+      },
+      isLoading: false,
+      isStale: true,
+      errorMessage: "Unable to load Venues.",
+      retry,
+      refresh: vi.fn(),
+    });
+
+    render(<CurrentMeets />);
+
+    expect(screen.getByText("Unable to load Venues.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
   });
 
   it("offers Meet Chat for a current Meet when chat is permitted", () => {
@@ -478,6 +520,21 @@ describe("CurrentMeets", () => {
       "venue-restaurant": { name: "Bistro 12", venueType: "restaurant" },
       "venue-restaurant-2": { name: "Pizza Town", venueType: "restaurant" },
     });
+    const refresh = vi.fn(async () => undefined);
+    useVenueReadsMock.mockReturnValue({
+      venues: {
+        "venue-main": { name: "The Maypole", venueType: "pub" },
+        "venue-alt": { name: "The Anchor", venueType: "pub" },
+        "venue-food": { name: "The Oak", venueType: "pub", food: true },
+        "venue-restaurant": { name: "Bistro 12", venueType: "restaurant" },
+        "venue-restaurant-2": { name: "Pizza Town", venueType: "restaurant" },
+      },
+      isLoading: false,
+      isStale: false,
+      errorMessage: null,
+      retry: vi.fn(),
+      refresh,
+    });
     useRoleMock.mockImplementation((roleName) => roleName === "canCompletePoll");
 
     render(<CurrentMeets />);
@@ -497,6 +554,7 @@ describe("CurrentMeets", () => {
         "venue-restaurant-2",
         "18:30",
       );
+      expect(refresh).toHaveBeenCalledOnce();
     });
   });
 

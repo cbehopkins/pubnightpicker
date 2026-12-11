@@ -13,7 +13,7 @@ import {
  * Handles: initiating completion, collecting restaurant choice, final completion
  * Returns: state for modal display and handlers for user interactions
  */
-export function useCompletePolls(meetData, venues, canCompletePoll) {
+export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenues = async () => {}) {
   const [completingPoll, setCompletingPoll] = useState(null);
 
   // Handler to initiate poll completion (triggered when user clicks a venue)
@@ -66,6 +66,7 @@ export function useCompletePolls(meetData, venues, canCompletePoll) {
           restaurantTimeToPersist
         );
         setCompletingPoll(null);
+        await refreshVenues();
       } catch (error) {
         notifyError(getUserFacingErrorMessage(error, "Unable to complete this poll."));
       }
@@ -77,6 +78,7 @@ export function useCompletePolls(meetData, venues, canCompletePoll) {
       completingPoll,
       restaurantTime,
       meetData.meets,
+      refreshVenues,
     ]
   );
 

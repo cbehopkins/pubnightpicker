@@ -3,7 +3,7 @@
 import styles from "./ActivePolls.module.css";
 import { useSelector } from "react-redux";
 import { useOpenMeets } from "../../hooks/useMeets";
-import useVenues from "../../hooks/useVenues";
+import { useVenueReads } from "../../hooks/useVenueReads";
 import ActivePoll from "../UI/ActivePoll";
 import NewPoll from "../UI/NewPoll";
 import useRole from "../../hooks/useRole";
@@ -37,11 +37,12 @@ function ActivePolls() {
   );
   const openMeetsState = useOpenMeets(groupId, userId);
   const meetData = toMeetData(openMeetsState.meetData);
-  const venues = useVenues();
+  const venueReads = useVenueReads();
+  const venues = venueReads.venues;
   const currentPollDates = meetData.dates;
 
   // Get poll completion workflow hooks
-  const completePollsState = useCompletePolls(meetData, venues, canCompletePoll);
+  const completePollsState = useCompletePolls(meetData, venues, canCompletePoll, venueReads.refresh);
 
   const styleToUse = mobile ? styles.poll_mobile : styles.poll;
 
@@ -57,6 +58,14 @@ function ActivePolls() {
           <button type="button" className="btn btn-outline-secondary btn-sm" onClick={openMeetsState.retry}>
             Retry
           </button>
+        </div>
+      )}
+      {venueReads.isLoading && <p role="status">Loading Venues...</p>}
+      {venueReads.errorMessage && (
+        <div className="alert alert-warning" role="alert">
+          <p className="mb-2">{venueReads.errorMessage}</p>
+          {venueReads.isStale && <p className="mb-2">Showing the last received snapshot.</p>}
+          <button type="button" className="btn btn-outline-secondary btn-sm" onClick={venueReads.retry}>Retry</button>
         </div>
       )}
       {!openMeetsState.isLoading && !openMeetsState.errorMessage && Object.keys(meetData.meets).length === 0 && (
