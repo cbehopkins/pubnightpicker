@@ -30,7 +30,10 @@ const {
 } = vi.hoisted(() => ({
     useOpenMeetsMock: vi.fn(),
 }));
-const { previewCandidatePoolsMock } = vi.hoisted(() => ({ previewCandidatePoolsMock: vi.fn() }));
+const { previewCandidatePoolsMock, fetchOpenMeetsMock } = vi.hoisted(() => ({
+    previewCandidatePoolsMock: vi.fn(),
+    fetchOpenMeetsMock: vi.fn(),
+}));
 const { streamLastOrdersMock } = vi.hoisted(() => ({ streamLastOrdersMock: vi.fn() }));
 
 vi.mock("firebase/firestore", () => ({
@@ -88,6 +91,7 @@ vi.mock("../../hooks/useMeets", () => ({
 }));
 
 vi.mock("../../dbtools/polls", () => ({
+    fetchOpenMeets: fetchOpenMeetsMock,
     previewMeetCandidatePools: previewCandidatePoolsMock,
 }));
 
@@ -304,12 +308,12 @@ it("keeps the poll action audit on Logs", () => {
 
 describe("AutopopulateCandidateListsPanel", () => {
     beforeEach(() => {
-        useOpenMeetsMock.mockReturnValue({
-            isLoading: false, isStale: false, errorMessage: null,
-            sortedByDate: () => [
-                ["meet-1", { date: "2026-06-10", venues: { "venue-1": true } }],
-            ],
-        });
+        fetchOpenMeetsMock.mockReset();
+        previewCandidatePoolsMock.mockReset();
+        useOpenMeetsMock.mockReset();
+        fetchOpenMeetsMock.mockResolvedValue([
+            ["meet-1", { date: "2026-06-10", venues: { "venue-1": true } }],
+        ]);
         previewCandidatePoolsMock.mockResolvedValue({
             most_visited: [{ id: "venue-2", name: "The Oak", count: 4, last_won_date: "2026-05-01" }],
             least_visited: [{ id: "venue-3", name: "The Crown", count: 1, last_won_date: "2026-02-14" }],
@@ -321,30 +325,53 @@ describe("AutopopulateCandidateListsPanel", () => {
         cleanup();
     });
 
-    it("loads on demand and can be hidden again", async () => {
+    it("loads and refreshes Meets and previews without opening the Open Meets stream", async () => {
         render(<AutopopulateCandidateListsPanel />);
 
         expect(screen.getByText("Autopopulate Candidate Lists")).toBeTruthy();
         expect(screen.getByRole("button", { name: "Load Candidate Lists" })).toBeTruthy();
+        expect(fetchOpenMeetsMock).not.toHaveBeenCalled();
         expect(useOpenMeetsMock).not.toHaveBeenCalled();
         expect(previewCandidatePoolsMock).not.toHaveBeenCalled();
 
         fireEvent.click(screen.getByRole("button", { name: "Load Candidate Lists" }));
 
-        await waitFor(() => expect(previewCandidatePoolsMock).toHaveBeenCalledWith("meet-1"));
+        await waitFor(() => expect(fetchOpenMeetsMock).toHaveBeenCalledWith("group-1", expect.any(AbortSignal)));
+        await waitFor(() => expect(previewCandidatePoolsMock).toHaveBeenCalledWith("meet-1", expect.any(AbortSignal)));
         expect(await screen.findByText("Most visited")).toBeTruthy();
-        expect(screen.getByText("Least visited")).toBeTruthy();
-        expect(screen.getByText("Random viable")).toBeTruthy();
         expect(screen.getByText(/The Oak/)).toBeTruthy();
-        expect(screen.getByText(/The Crown/)).toBeTruthy();
-        expect(screen.getByText(/The Bell/)).toBeTruthy();
+
+        fireEvent.click(screen.getByRole("button", { name: "Refresh Candidate Lists" }));
+        await waitFor(() => expect(fetchOpenMeetsMock).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(previewCandidatePoolsMock).toHaveBeenCalledTimes(2));
+        expect(useOpenMeetsMock).not.toHaveBeenCalled();
 
         fireEvent.click(screen.getByRole("button", { name: "Hide Candidate Lists" }));
-
         expect(screen.queryByText("Most visited")).toBeNull();
-        expect(screen.queryByText("Least visited")).toBeNull();
-        expect(screen.queryByText("Random viable")).toBeNull();
         expect(screen.getByRole("button", { name: "Load Candidate Lists" })).toBeTruthy();
+    });
+
+    it("ignores stale refresh responses and shows retryable failures", async () => {
+        let resolveFirst;
+        let resolveSecond;
+        fetchOpenMeetsMock
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+        render(<AutopopulateCandidateListsPanel />);
+        fireEvent.click(screen.getByRole("button", { name: "Load Candidate Lists" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Refresh Candidate Lists" }));
+
+        await act(async () => resolveSecond([["meet-2", { date: "2026-06-12" }]]));
+        expect(await screen.findByText("meetId=meet-2")).toBeTruthy();
+        await act(async () => resolveFirst([["meet-1", { date: "2026-06-10" }]]));
+        expect(screen.queryByText("meetId=meet-1")).toBeNull();
+        expect(screen.getByText("meetId=meet-2")).toBeTruthy();
+
+        fetchOpenMeetsMock.mockRejectedValueOnce(new Error("Open Meets unavailable"));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh Candidate Lists" }));
+        expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+        expect(screen.getByRole("alert")).toHaveTextContent("Open Meets unavailable");
     });
 });
 

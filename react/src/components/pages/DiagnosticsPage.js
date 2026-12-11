@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import ProtectedRoute from "../ProtectedRoute";
 import PushDiagnosticPanel from "../UI/PushDiagnosticPanel";
@@ -15,8 +15,7 @@ import {
 } from "../../dbtools/pollActionAudit";
 import { LastOrdersApiError, streamLastOrders } from "../../utils/lastOrdersApi";
 import { formatLocalDateTime } from "../../utils/dateTimeFormatting";
-import { useOpenMeets } from "../../hooks/useMeets";
-import { previewMeetCandidatePools } from "../../dbtools/polls";
+import { fetchOpenMeets, previewMeetCandidatePools } from "../../dbtools/polls";
 import { DEFAULT_NOTIFICATION_SETTINGS, setAdminDeletePaused, setNotificationSetting, watchAdminDeletePaused, watchNotificationSettings } from "../../dbtools/diagnosticsConfig";
 import { fetchPublicProfile } from "../../utils/publicProfiles";
 
@@ -72,28 +71,32 @@ function AutopopulateCandidateBucket({ title, rows, emptyText }) {
     );
 }
 
-function AutopopulateCandidateMeetCard({ meetId, meet }) {
+function AutopopulateCandidateMeetCard({ meetId, meet, refreshToken }) {
     const [pools, setPools] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     useEffect(() => {
+        const controller = new AbortController();
         let cancelled = false;
         setIsLoading(true);
         setError("");
         setPools(null);
-        previewMeetCandidatePools(meetId).then((value) => {
+        previewMeetCandidatePools(meetId, controller.signal).then((value) => {
             if (!cancelled) {
                 setPools(value);
                 setIsLoading(false);
             }
-        }).catch(() => {
+        }).catch((previewError) => {
             if (!cancelled) {
-                setError("Unable to load candidate preview. Please try again.");
+                setError(previewError?.message || "Unable to load candidate preview. Please try again.");
                 setIsLoading(false);
             }
         });
-        return () => { cancelled = true; };
-    }, [meetId]);
+        return () => {
+            cancelled = true;
+            controller.abort();
+        };
+    }, [meetId, refreshToken]);
 
     return (
         <article className="card mb-3">
@@ -176,22 +179,63 @@ export function AutopopulateCandidateListsPanel() {
 
 function AutopopulateCandidateListsContent() {
     const groupId = useSelector((state) => state.group.groupId);
-    const uid = useSelector((state) => state.auth.uid);
-    const meetData = useOpenMeets(groupId, uid);
-    const activeMeets = [...meetData.sortedByDate()];
+    const [activeMeets, setActiveMeets] = useState([]);
+    const [isLoading, setIsLoading] = useState(true);
+    const [errorMessage, setErrorMessage] = useState("");
+    const [refreshToken, setRefreshToken] = useState(0);
+    const refreshGeneration = useRef(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const generation = ++refreshGeneration.current;
+        setIsLoading(true);
+        setErrorMessage("");
+        fetchOpenMeets(groupId, controller.signal).then((meets) => {
+            if (!controller.signal.aborted && refreshGeneration.current === generation) {
+                setActiveMeets(meets);
+                setIsLoading(false);
+            }
+        }).catch((error) => {
+            if (!controller.signal.aborted && refreshGeneration.current === generation) {
+                setErrorMessage(error?.message || "Open Meets are unavailable.");
+                setIsLoading(false);
+            }
+        });
+        return () => {
+            refreshGeneration.current += 1;
+            controller.abort();
+        };
+    }, [groupId, refreshToken]);
+
+    function refresh() {
+        setRefreshToken((value) => value + 1);
+    }
 
     return (
         <>
-            {meetData.isLoading && <p className="small text-body-secondary">Loading open Meets...</p>}
-            {meetData.isStale && <p className="small text-warning">Showing the last available open Meet list.</p>}
-            {meetData.errorMessage && <p role="alert" className="small text-danger">Open Meets are unavailable: {meetData.errorMessage}</p>}
-            {!meetData.isLoading && !meetData.errorMessage && activeMeets.length === 0 ? (
-                <p className="small text-body-secondary mb-0">No active polls found.</p>
-            ) : !meetData.errorMessage && (
-                activeMeets.map(([meetId, meet]) => (
-                    <AutopopulateCandidateMeetCard key={meetId} meetId={meetId} meet={meet} />
-                ))
+            <div className="mb-3">
+                <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refresh} disabled={isLoading && refreshToken > 0}>
+                    Refresh Candidate Lists
+                </button>
+            </div>
+            {isLoading && <p className="small text-body-secondary">Loading open Meets...</p>}
+            {errorMessage && (
+                <p role="alert" className="small text-danger">
+                    Open Meets are unavailable: {errorMessage}{" "}
+                    <button type="button" className="btn btn-link btn-sm p-0 align-baseline" onClick={refresh}>Retry</button>
+                </p>
             )}
+            {!isLoading && !errorMessage && activeMeets.length === 0 && (
+                <p className="small text-body-secondary mb-0">No active polls found.</p>
+            )}
+            {!errorMessage && activeMeets.map(([meetId, meet]) => (
+                <AutopopulateCandidateMeetCard
+                    key={meetId}
+                    meetId={meetId}
+                    meet={meet}
+                    refreshToken={refreshToken}
+                />
+            ))}
         </>
     );
 }

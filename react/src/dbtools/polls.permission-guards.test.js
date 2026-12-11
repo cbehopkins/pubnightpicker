@@ -22,6 +22,7 @@ import {
     addVenueToMeet,
     completeMeetVoting,
     deleteMeet,
+    fetchOpenMeets,
     removeVenueFromMeet,
     rescheduleMeet,
 } from "./polls";
@@ -29,6 +30,28 @@ import {
 describe("poll dbtools API adapters", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+    });
+
+    it("reads open Meets through the one-off Group endpoint", async () => {
+        requestLastOrdersMock.mockResolvedValueOnce({
+            cursor: "open-cursor",
+            meets: [
+                { id: "meet-b", date: "2026-06-12" },
+                { id: "meet-a", date: "2026-06-10" },
+            ],
+        });
+        const controller = new AbortController();
+
+        const meets = await fetchOpenMeets("group/a", controller.signal);
+
+        expect(requestLastOrdersMock).toHaveBeenCalledWith("api/meets/group%2Fa/open", {
+            method: "GET",
+            signal: controller.signal,
+        });
+        expect(meets).toEqual([
+            ["meet-a", { date: "2026-06-10" }],
+            ["meet-b", { date: "2026-06-12" }],
+        ]);
     });
 
     it("deletes a Meet through the API with delete permission", async () => {

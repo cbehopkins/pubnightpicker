@@ -34,8 +34,31 @@ export async function autopopulateMeet(meetId) {
     return requestLastOrders(`api/meet/${encodeURIComponent(meetId)}/autopopulate`, { method: "POST" });
 }
 
-export async function previewMeetCandidatePools(meetId) {
-    return requestLastOrders(`api/meet/${encodeURIComponent(meetId)}/candidate-pool-preview`, { method: "GET" });
+export async function fetchOpenMeets(groupId, signal) {
+    if (typeof groupId !== "string" || groupId.length === 0) {
+        return [];
+    }
+    const payload = await requestLastOrders(`api/meets/${encodeURIComponent(groupId)}/open`, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+    });
+    if (!payload || typeof payload.cursor !== "string" || payload.cursor.length === 0 || !Array.isArray(payload.meets)) {
+        throw new Error("Last Orders returned an invalid open-Meets snapshot.");
+    }
+    const meets = payload.meets.map((meet) => {
+        if (!meet || typeof meet.id !== "string" || typeof meet.date !== "string") {
+            throw new Error("Last Orders returned an invalid open-Meet record.");
+        }
+        return [meet.id, { date: meet.date }];
+    });
+    return meets.sort(([meetIdA, meetA], [meetIdB, meetB]) => meetA.date.localeCompare(meetB.date) || meetIdA.localeCompare(meetIdB));
+}
+
+export async function previewMeetCandidatePools(meetId, signal) {
+    return requestLastOrders(`api/meet/${encodeURIComponent(meetId)}/candidate-pool-preview`, {
+        method: "GET",
+        ...(signal ? { signal } : {}),
+    });
 }
 
 export async function removeVenueFromMeet(meetId, venueId) {
