@@ -93,6 +93,7 @@ vi.mock("./VenueOptions", () => ({
 
 vi.mock("./VenueFilter", () => ({
     default: () => <div data-testid="venue-filter" />,
+    antiVenueParams: {},
 }));
 
 vi.mock("./AutopopulateButton", () => ({
@@ -165,18 +166,17 @@ describe("PollVote attendance display mode", () => {
         cleanup();
     });
 
-    it("shows attendance inline when the view is wide enough", () => {
+    it("shows voting and attendance in separate columns", () => {
         renderPollVote(false);
 
-        expect(screen.queryByRole("button", { name: /show attendance/i })).toBeNull();
-        expect(screen.getByRole("columnheader", { name: /^voted$/i })).toBeTruthy();
-        expect(screen.getByRole("columnheader", { name: /^can come$/i })).toBeTruthy();
-        expect(screen.getByRole("columnheader", { name: /^cannot come$/i })).toBeTruthy();
-        expect(screen.getByRole("columnheader", { name: /^eta$/i })).toBeTruthy();
+        expect(screen.getByRole("columnheader", { name: "Venue" })).toBeTruthy();
+        expect(screen.getByRole("columnheader", { name: "Votes" })).toBeTruthy();
+        expect(screen.getByRole("columnheader", { name: "Attendance" })).toBeTruthy();
+        expect(screen.getByLabelText("Attendance for Venue 1")).toBeTruthy();
         expect(showAttendanceMock).not.toHaveBeenCalled();
     });
 
-    it("keeps the modal trigger on compact screens", () => {
+    it("does not show attendance details when only votes are present", () => {
         useVotesMock.mockReturnValue({
             optionsById: {
                 any: { total: 1, anonymousCount: 0, voterUids: ["user-1"] },
@@ -192,7 +192,7 @@ describe("PollVote attendance display mode", () => {
         });
         renderPollVote(true);
 
-        expect(screen.getAllByRole("button", { name: /show attendance/i })).toHaveLength(2);
+        expect(screen.queryByRole("button", { name: /view attendance/i })).toBeNull();
         expect(showAttendanceMock).not.toHaveBeenCalled();
     });
 
@@ -200,7 +200,7 @@ describe("PollVote attendance display mode", () => {
         renderPollVote(false);
 
         expect(screen.getByText("Venue 1")).toBeTruthy();
-        expect(screen.getByText("Global")).toBeTruthy();
+        expect(screen.getByText("Any venue")).toBeTruthy();
     });
 
     it("keeps Any-Venue attendance off restaurant voting rows but shows explicit responses", () => {
@@ -219,7 +219,7 @@ describe("PollVote attendance display mode", () => {
         });
         const { rerender } = renderPollVote(false, venue);
         const restaurantRow = screen.getByText("Bistro 12").closest("tr");
-        expect(within(restaurantRow).queryByTitle("You said you can come")).toBeNull();
+        expect(within(restaurantRow).getByRole("button", { name: "Going" }).getAttribute("aria-pressed")).toBe("false");
 
         useAttendanceMock.mockReturnValue({
             attendance: {
@@ -246,7 +246,7 @@ describe("PollVote attendance display mode", () => {
             />
         );
 
-        expect(within(screen.getByText("Bistro 12").closest("tr")).getByTitle("You said you can come")).toBeTruthy();
+        expect(within(screen.getByText("Bistro 12").closest("tr")).getByRole("button", { name: "Going" }).getAttribute("aria-pressed")).toBe("true");
     });
 
     it("lets members withdraw their standing attendance response", async () => {
@@ -265,11 +265,9 @@ describe("PollVote attendance display mode", () => {
         });
         renderPollVote(false);
 
-        const globalRow = screen.getByText("Global").closest("tr");
-        fireEvent.click(within(globalRow).getByRole("button", { name: "Respond" }));
-        fireEvent.click(await within(globalRow).findByRole("button", { name: "Clear response" }));
-
-        expect(clearAttendanceMock).toHaveBeenCalledWith("any");
+        const globalRow = screen.getByText("Any venue").closest("tr");
+        fireEvent.click(within(globalRow).getByRole("button", { name: "Going" }));
+        await waitFor(() => expect(clearAttendanceMock).toHaveBeenCalledWith("any"));
     });
 
     it("renders a streamed candidate using its catalogue name", () => {
@@ -294,16 +292,14 @@ describe("PollVote attendance display mode", () => {
     it("votes for a Meet venue", async () => {
         renderPollVote(false);
         const row = screen.getByText("Venue 1").closest("tr");
-        fireEvent.click(within(row).getByRole("button", { name: "Respond" }));
-        fireEvent.click(within(row).getByRole("button", { name: "Vote Up" }));
+        fireEvent.click(within(row).getByRole("button", { name: "Vote for Venue 1" }));
         await waitFor(() => expect(changeVoteMock).toHaveBeenCalledWith("venue-1", true));
     });
 
     it("keeps the any option independently selectable", async () => {
         renderPollVote(false);
-        const row = screen.getByText("Global").closest("tr");
-        fireEvent.click(within(row).getByRole("button", { name: "Respond" }));
-        fireEvent.click(within(row).getByRole("button", { name: "Vote Up" }));
+        const row = screen.getByText("Any venue").closest("tr");
+        fireEvent.click(within(row).getByRole("button", { name: "Vote for any venue" }));
 
         await waitFor(() => expect(changeVoteMock).toHaveBeenCalledWith("any", true));
     });
@@ -321,9 +317,7 @@ describe("PollVote attendance display mode", () => {
         });
         renderPollVote(false);
         const row = screen.getByText("Venue 1").closest("tr");
-        fireEvent.click(within(row).getByRole("button", { name: "Respond" }));
-
-        expect(within(row).getByRole("button", { name: "Saving..." }).disabled).toBe(true);
+        expect(within(row).getByRole("button", { name: "Vote for Venue 1" }).disabled).toBe(true);
     });
 
     it("lets voters withdraw a preserved vote for a removed option", async () => {
@@ -365,19 +359,17 @@ describe("PollVote attendance display mode", () => {
 
     it("removes a Meet venue when permitted", async () => {
         useRoleMock.mockImplementation((roleName) => roleName === "canAddPubToPoll");
-        renderPollVote(false);
-        const row = screen.getByText("Venue 1").closest("tr");
-
-        fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+        render(<ActivePoll poll_id="poll-1" poll_data={{ date: "2026-05-11", venues: { "venue-1": true } }} venues={{ "venue-1": { name: "Venue 1" } }} on_complete={vi.fn()} />);
+        fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
+        fireEvent.click(screen.getByRole("button", { name: "Remove Venue 1" }));
 
         await waitFor(() => expect(removeVenueFromMeet).toHaveBeenCalledWith("poll-1", "venue-1"));
     });
 
     it("sets attendance for every Meet venue", async () => {
         renderPollVote(false);
-        const row = screen.getByText("Global").closest("tr");
-        fireEvent.click(within(row).getByRole("button", { name: "Respond" }));
-        fireEvent.click(within(row).getByRole("button", { name: "I'm coming (any venue)" }));
+        const row = screen.getByText("Any venue").closest("tr");
+        fireEvent.click(within(row).getByRole("button", { name: "Going" }));
         await waitFor(() => expect(setGlobalAttendanceMock).toHaveBeenCalledWith("canCome"));
     });
 });

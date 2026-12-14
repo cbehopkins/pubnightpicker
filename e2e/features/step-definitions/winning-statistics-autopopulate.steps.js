@@ -130,6 +130,7 @@ Then("the admin sees accurate Group-scoped winning statistics", async function (
 When("Bob autopopulates the poll", async function () {
     const bob = this.actors.get("Bob");
     const poll = bob.getByRole("heading", { name: this.pollDate, exact: true }).locator("../..");
+    await poll.getByRole("tab", { name: "Edit venues", exact: true }).click();
     const button = poll.getByRole("button", { name: "Autopopulate", exact: true });
     await button.waitFor();
     const actionResponse = bob.waitForResponse((response) => {
@@ -143,6 +144,7 @@ When("Bob autopopulates the poll", async function () {
     const result = await response.json();
     assert.equal(result.outcome, "complete");
     assert.equal(result.additions.length, 3, "autopopulate must report the three candidates it added");
+    await poll.getByRole("tab", { name: "Vote", exact: true }).click();
     for (const candidate of result.additions) {
         await poll.getByRole("row").filter({ hasText: candidate.name }).waitFor();
     }

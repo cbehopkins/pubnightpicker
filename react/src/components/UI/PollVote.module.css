@@ -1,3 +1,237 @@
+.voteTick {
+  width: 2.45rem;
+  height: 2.45rem;
+  margin-right: 0.7rem;
+  border: 1px solid #aebfb4;
+  border-radius: 50%;
+  color: #788e80;
+  background: transparent;
+}
+
+.voteTick[aria-pressed="true"] {
+  background: #28644e;
+  color: white;
+  border-color: #28644e;
+}
+
+.voteTick:disabled {
+  opacity: 0.7;
+}
+
+.responses {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 3px;
+  border: 1px solid var(--bs-border-color, #d6e0da);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.responses button {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.responses button[aria-pressed="true"] {
+  background: #287452;
+  color: white;
+}
+
+.responses button:nth-child(2)[aria-pressed="true"] {
+  background: #a64c46;
+}
+
+.etaSlot {
+  flex: 0 0 3rem;
+  width: 3rem;
+  height: 2.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.etaButton {
+  width: 2rem;
+  height: 1.8rem;
+  border: 1px solid #c6d9cd;
+  border-radius: 5px;
+  background: white;
+  color: #28644e;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.etaTime {
+  color: #28644e;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.etaActions {
+  display: flex;
+  gap: 0.3rem;
+  margin-top: 0.7rem;
+}
+
+.ballotWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ballotTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.ballotTable th,
+.ballotTable td {
+  text-align: left;
+  padding: 0.8rem 0.65rem;
+  border-bottom: 1px solid var(--bs-border-color, #dce5df);
+  vertical-align: middle;
+}
+
+.ballotTable thead th {
+  color: var(--bs-secondary-color, #62706b);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+}
+
+.ballotTable small {
+  display: block;
+  color: var(--bs-secondary-color, #62706b);
+  font-weight: 400;
+  text-transform: capitalize;
+}
+
+.ballotVenue {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.ballotVenue>span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ballotVenue .voteTick {
+  flex: 0 0 2.45rem;
+  margin-right: 0;
+}
+
+.venueLink {
+  color: var(--bs-link-color, #28644e);
+  background: transparent;
+  padding: 0;
+  border: 0;
+  font-weight: inherit;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.anyRow {
+  background: var(--bs-tertiary-bg, #edf5f0);
+}
+
+.ballotVotes {
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color, #62706b);
+}
+
+.voterButton {
+  display: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--bs-link-color, #28644e);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.ballotAttendance {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.attendanceControls {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3rem;
+}
+
+.attendanceDetailsSlot {
+  flex: 0 0 2rem;
+  width: 2rem;
+  height: 2rem;
+}
+
+.attendanceDetails {
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--bs-border-color, #d6e0da);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--bs-body-color);
+}
+
+@media (max-width: 600px) {
+
+  .votingTable,
+  .votingTable tbody {
+    display: block;
+  }
+
+  .votingTable thead {
+    display: none;
+  }
+
+  .votingTable tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-bottom: 1px solid var(--bs-border-color, #dce5df);
+  }
+
+  .votingTable th,
+  .votingTable td {
+    border: 0;
+    padding: 0.55rem 0.35rem;
+  }
+
+  .votingTable th {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .votingTable .ballotVotes {
+    grid-column: 1;
+    grid-row: 2;
+    padding-top: 0;
+  }
+
+  .votingTable .ballotAttendance {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+  }
+
+  .voterNames,
+  .voteCount {
+    display: none;
+  }
+
+  .voterButton {
+    display: inline;
+  }
+}
+
 /* Bootstrap-aligned poll interaction styles */
 .voteButton,
 .deleter,

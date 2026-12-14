@@ -19,6 +19,7 @@ import {
 import { londonDate, londonInstant, shiftDate } from "../support/calendar.js";
 import { waitForBackendRecord } from "../support/backend-evidence.js";
 import { nextAvailablePollDate, waitForValue, withEmulatorAdmin, withEmulatorUser } from "../support/emulator.js";
+import { openAddVenueDialog, venuePicker } from "../support/poll-editor.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
@@ -84,6 +85,10 @@ function journeyPoll(world, actor, date = world.pollDate) {
 function venueRow(world, actor, venue, date = world.pollDate) {
     return journeyPoll(world, actor, date).getByRole("row")
         .filter({ hasText: world.journeyVenues.get(venue) });
+}
+
+function voteCount(world, actor, venue, votes) {
+    return venueRow(world, actor, venue).getByRole("cell").first().getByText(votes, { exact: true });
 }
 
 function currentMeetCard(world, actor, venue) {
@@ -382,48 +387,48 @@ When("Bob filters the venue picker to {word} and adds:", async function (typeLab
     const bob = this.actors.get("Bob");
     const poll = journeyPoll(this, "Bob");
     const venueType = typeLabel.toLowerCase();
-    await poll.getByLabel("Filter by venue type:", { exact: true }).selectOption({ label: typeLabel });
-    const picker = poll.getByRole("combobox").filter({
-        has: bob.getByRole("option", { name: "Select a venue to add here", exact: true }),
-    });
-    for (const [name, type] of this.journeyVenueTypes) {
-        if (type !== venueType) {
-            assert.equal(await picker.getByRole("option", { name: this.journeyVenues.get(name), exact: true }).count(), 0);
-        }
-    }
     for (const { venue } of table.hashes()) {
+        const dialog = await openAddVenueDialog(bob, poll);
+        await dialog.getByLabel("Filter by venue type:", { exact: true }).selectOption({ label: typeLabel });
+        const picker = venuePicker(dialog);
+        for (const [name, type] of this.journeyVenueTypes) {
+            if (type !== venueType) {
+                assert.equal(await picker.getByRole("option", { name: this.journeyVenues.get(name), exact: true }).count(), 0);
+            }
+        }
         await picker.selectOption({ label: this.journeyVenues.get(venue) });
-        await poll.getByRole("button", { name: "Add Venue To Poll", exact: true }).click();
-        await venueRow(this, "Bob", venue).waitFor();
+        await dialog.getByRole("button", { name: "Add venue", exact: true }).click();
+        await poll.getByRole("listitem").filter({ hasText: this.journeyVenues.get(venue) }).waitFor();
     }
 });
 
 When("{word} {word} the Any-Venue response to {string}", async function (actor, action, status) {
     assert.ok(["sets", "changes"].includes(action));
     assert.ok(["Can come", "Cannot come"].includes(status));
-    const page = this.actors.get(actor);
     const poll = journeyPoll(this, actor);
-    const row = poll.getByRole("row").filter({ has: page.getByText("Global", { exact: true }) });
-    await row.getByRole("button", { name: "Respond", exact: true }).click();
-    const controlName = status === "Can come" ? "I'm coming (any venue)" : "I can't come (any venue)";
+    await poll.getByRole("tab", { name: "Vote", exact: true }).click();
+    const row = poll.getByRole("row").filter({ hasText: "Any venue" });
+    const controlName = status === "Can come" ? "Going" : "Can't go";
     await row.getByRole("button", { name: controlName, exact: true }).click();
     await waitForAttendanceMutation(this, actor, "any", "PUT");
     this.expectedStandingStatus = status;
 });
 
 When("{word} withdraws the Any-Venue response", async function (actor) {
-    const page = this.actors.get(actor);
     const poll = journeyPoll(this, actor);
-    const row = poll.getByRole("row").filter({ has: page.getByText("Global", { exact: true }) });
-    await row.getByRole("button", { name: "Respond", exact: true }).click();
-    await row.getByRole("button", { name: "Clear response", exact: true }).click();
+    await poll.getByRole("tab", { name: "Vote", exact: true }).click();
+    const row = poll.getByRole("row").filter({ hasText: "Any venue" });
+    await row.getByRole("button", { name: this.expectedStandingStatus === "Can come" ? "Going" : "Can't go", exact: true }).click();
     await waitForAttendanceMutation(this, actor, "any", "DELETE");
     this.expectedStandingStatus = null;
 });
 
 Then("Bob sees the standing response on {string}", async function (venue) {
+    await journeyPoll(this, "Bob").getByRole("tab", { name: "Vote", exact: true }).click();
     const row = venueRow(this, "Bob", venue);
-    await row.getByTitle("You said you can come").waitFor();
+    const going = row.getByRole("button", { name: "Going", exact: true });
+    await going.waitFor();
+    assert.equal(await going.getAttribute("aria-pressed"), "true");
     const venueID = await selectedVenueID(this, venue);
     const snapshot = await withEmulatorAdmin((db) => getDocFromServer(doc(db, "attendance", this.pollId)));
     const bobUID = this.actorUids.get("Bob");
@@ -432,9 +437,9 @@ Then("Bob sees the standing response on {string}", async function (venue) {
 });
 
 When("{word} marks {string} as {string} while voting", async function (actor, venue, status) {
+    assert.ok(["Can come", "Cannot come"].includes(status));
     const row = venueRow(this, actor, venue);
-    await row.getByRole("button", { name: "Respond", exact: true }).click();
-    await row.getByRole("button", { name: status, exact: true }).click();
+    await row.getByRole("button", { name: status === "Can come" ? "Going" : "Can't go", exact: true }).click();
     await waitForAttendanceMutation(this, actor, await selectedVenueID(this, venue), "PUT");
 });
 
@@ -501,23 +506,22 @@ Then("withdrawing Any-Venue preserves Claire's restaurant ETA", async function (
 Then("{word} sees the following pubs in the poll:", async function (name, table) {
     for (const { venue } of table.hashes()) {
         await venueRow(this, name, venue).waitFor();
-        await venueRow(this, name, venue).getByRole("cell", { name: "0", exact: true }).waitFor();
+        await voteCount(this, name, venue, "0").waitFor();
     }
 });
 
 When("{word} votes for the following pubs:", async function (name, table) {
     for (const { venue } of table.hashes()) {
-        const row = venueRow(this, name, venue);
-        await row.getByRole("button", { name: "Respond", exact: true }).click();
-        await row.getByRole("button", { name: "Vote Up", exact: true }).click();
-        await row.getByRole("button", { name: "Respond", exact: true })
-            .and(this.actors.get(name).locator('[aria-expanded="false"]')).waitFor();
+        const tick = venueRow(this, name, venue)
+            .getByRole("button", { name: `Vote for ${this.journeyVenues.get(venue)}`, exact: true });
+        await tick.click();
+        await tick.and(this.actors.get(name).locator('[aria-pressed="true"][aria-busy="false"]')).waitFor();
     }
 });
 
 Then("{word} sees the following vote totals:", async function (name, table) {
     for (const { venue, votes } of table.hashes()) {
-        await venueRow(this, name, venue).getByRole("cell", { name: votes, exact: true }).waitFor();
+        await voteCount(this, name, venue, votes).waitFor();
     }
 });
 
@@ -553,6 +557,7 @@ async function completePoll(world, venue, restaurant) {
     const claire = world.actors.get("Claire");
     const displayName = world.journeyVenues.get(venue);
     assert.equal(await venueRow(world, "Bob", venue).getByRole("button", { name: displayName, exact: true }).count(), 0);
+    await journeyPoll(world, "Claire").getByRole("tab", { name: "Complete poll", exact: true }).click();
     await venueRow(world, "Claire", venue).getByRole("button", { name: displayName, exact: true }).click();
     await claire.getByRole("heading", { name: "Complete Poll", exact: true }).waitFor();
     await claire.getByRole("status").filter({ hasText: "Last Orders API: Connected" }).waitFor();

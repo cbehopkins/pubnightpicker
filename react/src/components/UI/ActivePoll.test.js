@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ActivePoll from "./ActivePoll";
 import { addVenueToMeet } from "../../dbtools/polls";
@@ -57,7 +57,7 @@ vi.mock("../pages/MeetChatModal", () => ({
 }));
 
 function renderComponent(overrides = {}) {
-    return render(
+    const result = render(
         <ActivePoll
             poll_id="poll-1"
             venues={{
@@ -71,6 +71,8 @@ function renderComponent(overrides = {}) {
             on_complete={vi.fn()}
         />
     );
+    fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
+    return result;
 }
 
 describe("ActivePoll autopopulate", () => {
@@ -129,8 +131,9 @@ describe("ActivePoll autopopulate", () => {
     it("adds banned venue manually and shows warning", async () => {
         renderComponent();
 
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         fireEvent.change(screen.getByTestId("venue-options-select"), { target: { value: "v1" } });
-        fireEvent.click(screen.getByRole("button", { name: /add venue to poll/i }));
+        fireEvent.click(within(screen.getByRole("dialog", { name: "Add a venue" })).getByRole("button", { name: "Add venue" }));
 
         await waitFor(() => {
             expect(addVenueToMeet).toHaveBeenCalledWith("v1", "poll-1");
@@ -149,6 +152,7 @@ describe("ActivePoll autopopulate", () => {
             }
         });
 
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         fireEvent.click(screen.getByRole("checkbox", { name: "Dog Friendly" }));
         fireEvent.click(screen.getByRole("checkbox", { name: "Beer Garden" }));
         fireEvent.click(screen.getAllByRole("checkbox", { name: "Out Of Town (Cambridge)" })[1]);
@@ -167,6 +171,7 @@ describe("ActivePoll autopopulate", () => {
             }
         });
 
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         fireEvent.click(screen.getAllByText("Out Of Town (Cambridge)")[1]);
 
         expect(screen.getByRole("option", { name: "In town" })).toBeTruthy();
@@ -182,6 +187,7 @@ describe("ActivePoll autopopulate", () => {
             },
         });
 
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         fireEvent.click(screen.getByRole("checkbox", { name: "Dog Friendly" }));
         expect(screen.queryByRole("option", { name: "Venue 1" })).toBeNull();
         expect(screen.getByRole("option", { name: "Venue 2" })).toBeTruthy();
