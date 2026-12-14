@@ -752,6 +752,46 @@ func TestCellarClosesRegistrationWhenStarted(t *testing.T) {
 	stopRuntime(t, runtime, startDone)
 }
 
+func TestCellarReadyAfterRecovery(t *testing.T) {
+	store := &blockingRecoveryStore{
+		MemoryStore: cellar.NewMemoryStore(nil),
+		started:     make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	runtime := cellar.New(store, cellar.Config{})
+	startDone := startRuntime(runtime)
+	<-store.started
+	select {
+	case <-runtime.Ready():
+		close(store.release)
+		stopRuntime(t, runtime, startDone)
+		t.Fatal("runtime became ready before recovery finished")
+	default:
+	}
+	close(store.release)
+	select {
+	case <-runtime.Ready():
+	case <-time.After(time.Second):
+		t.Fatal("runtime did not become ready after recovery")
+	}
+	if err := runtime.BeginDrain(); err != nil {
+		t.Fatalf("BeginDrain() after readiness: %v", err)
+	}
+	stopRuntime(t, runtime, startDone)
+}
+
+type blockingRecoveryStore struct {
+	*cellar.MemoryStore
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *blockingRecoveryStore) Recover() error {
+	close(s.started)
+	<-s.release
+	return s.MemoryStore.Recover()
+}
+
 func TestCellarRejectsInvalidRegistrations(t *testing.T) {
 	runtime := cellar.New(cellar.NewMemoryStore(nil), cellar.Config{})
 	handler := incrementHandler{received: make(chan incrementPayload, 1)}
