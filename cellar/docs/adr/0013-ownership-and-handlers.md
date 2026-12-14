@@ -138,6 +138,10 @@ if err := c.Start(ctx); err != nil {
 Callers that already hold encoded or reconstructed Cells may continue to use the Store
 API directly.
 
+When `Start` runs in a goroutine, `Ready` signals successful registration freeze and
+store recovery. Callers must also observe the `Start` result, because startup failure
+does not signal readiness. Producers can start after readiness has been signalled.
+
 In particular, application code should **not** need to contain:
 
 ```go

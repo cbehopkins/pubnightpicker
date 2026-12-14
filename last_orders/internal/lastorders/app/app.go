@@ -1824,6 +1824,11 @@ func (a *App) Run(ctx context.Context) error {
 		defer close(cellarDone)
 		cellarErr <- a.cellarRuntime.Start(executionCtx)
 	}()
+	select {
+	case <-a.cellarRuntime.Ready():
+	case err := <-cellarErr:
+		return fmt.Errorf("start cellar: %w", err)
+	}
 
 	if a.eventVenueListener != nil {
 		if err := a.eventVenueListener.Start(producerCtx); err != nil {

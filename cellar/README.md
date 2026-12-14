@@ -161,6 +161,8 @@ if err := c.Start(ctx); err != nil {
 `Start` closes registration, recovers claimed Cells, and runs until its context is
 cancelled or `Stop` is called. Applications do not construct or freeze a registry and
 do not construct workers, dispatchers, result appliers, or schedulers.
+When starting Cellar in a goroutine, wait for `Ready()` before starting producers;
+also monitor the `Start` result because readiness is not signalled on startup failure.
 
 Cellar shares one application clock across scheduling, timers, and sequence retry
 deadlines. The default reads system time; supply `Config.Clock` when application

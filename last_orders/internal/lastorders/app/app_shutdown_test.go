@@ -1266,6 +1266,37 @@ func runClaimThroughShutdown(t *testing.T, remote *ambiguousClaimRemote, timeout
 	}
 }
 
+func TestCellarStartupFailureDoesNotStartListener(t *testing.T) {
+	t.Parallel()
+
+	remote := &countingRemote{delegate: firebaseidempotencytest.NewInMemoryRemoteStandIn(true)}
+	source := &shutdownEventVenueSource{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		stopped: make(chan struct{}),
+	}
+	cfg := testConfig(t, filepath.Join(t.TempDir(), "startup-failure.db"), remote)
+	cfg.EventVenueSource = source
+	a := newApp(t, cfg)
+	defer a.Close()
+	defer close(source.release)
+	if err := a.AddCell(cellar.CellRequest{Steps: []cellar.CellStep{{HandlerName: "missing.handler", Payload: []byte(`{}`)}}}); err != nil {
+		t.Fatalf("add cell: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.Run(ctx)
+	if !errors.Is(err, cellar.ErrHandlerNotRegistered) {
+		t.Fatalf("Run() error = %v, want unregistered handler", err)
+	}
+	select {
+	case <-source.started:
+		t.Fatal("listener started before Cellar startup succeeded")
+	default:
+	}
+}
+
 func TestShutdownDrainStopsAndAwaitsListenerCallback(t *testing.T) {
 	t.Parallel()
 
@@ -1282,6 +1313,8 @@ func TestShutdownDrainStopsAndAwaitsListenerCallback(t *testing.T) {
 	cfg.ShutdownDrainTimeout = 5 * time.Second
 	a := newApp(t, cfg)
 	defer a.Close()
+	release := sync.OnceFunc(func() { close(source.release) })
+	defer release()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -1294,7 +1327,7 @@ func TestShutdownDrainStopsAndAwaitsListenerCallback(t *testing.T) {
 	}
 	cancel()
 	waitForDrainStarted(t, logs)
-	close(source.release)
+	release()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -1455,7 +1488,7 @@ func waitForDrainStarted(t *testing.T, logs *syncBuffer) {
 		}
 		select {
 		case <-deadline.C:
-			t.Fatal("Landlord shutdown drain did not start")
+			t.Fatalf("Landlord shutdown drain did not start; logs: %s", logs.String())
 		case <-ticker.C:
 		}
 	}

@@ -25,6 +25,7 @@ type Cellar struct {
 	scheduler *Scheduler
 	cancel    context.CancelFunc
 	done      chan struct{}
+	ready     chan struct{}
 	started   bool
 	runErr    error
 }
@@ -40,7 +41,14 @@ func New(store Store, config Config) *Cellar {
 		clock:     clock,
 		registry:  registry,
 		scheduler: scheduler,
+		ready:     make(chan struct{}),
 	}
+}
+
+// Ready closes after startup succeeds and the runtime can begin draining.
+// If startup fails, Start returns an error and Ready remains open.
+func (c *Cellar) Ready() <-chan struct{} {
+	return c.ready
 }
 
 // NotifyScheduling asks the running scheduler to recheck work eligibility.
@@ -146,6 +154,7 @@ func (c *Cellar) Start(ctx context.Context) error {
 	c.done = make(chan struct{})
 	c.runErr = nil
 	done := c.done
+	close(c.ready)
 	c.mu.Unlock()
 
 	err := c.scheduler.Run(runCtx)
