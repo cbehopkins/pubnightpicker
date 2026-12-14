@@ -58,6 +58,19 @@ export async function nextAvailablePollDate(db) {
     return date;
 }
 
+export async function waitForVenueNames(names, baseURL = "http://127.0.0.1:8081") {
+    for (const name of names) {
+        const url = new URL("/api/venues", baseURL);
+        url.searchParams.set("name", name);
+        url.searchParams.set("limit", "100");
+        await waitForValue(async () => {
+            const response = await fetch(url);
+            assert.equal(response.status, 200);
+            return response.json();
+        }, (page) => page.venues.some((venue) => venue.name === name), `Venue ${name} to be visible in the API`);
+    }
+}
+
 export async function waitForValue(read, matches, description, timeout = 20_000) {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {

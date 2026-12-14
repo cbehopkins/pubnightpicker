@@ -100,6 +100,11 @@ Firestore emulator context after verifying the demo project and loopback
 addresses. API calls in the same fixture use an authenticated emulator user;
 browser clients do not bypass Firestore rules.
 
+Shared journey Venue setup waits for each uniquely named Venue to appear in the
+public list API after its Firestore write. Active Polls reads a Venue snapshot
+on entry rather than streaming later additions, so fixture writes alone are not
+a readiness barrier for the backend's Venue cache.
+
 The initial poll-history floor is UTC today; expected recurrence dates use
 Europe/London. A London midnight crossing explicitly fails the recurrence
 scenario so it can be rerun with fresh data.

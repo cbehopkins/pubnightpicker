@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { displayDate, londonDate, londonInstant, recurrenceDates, shiftDate } from "./features/support/calendar.js";
 import { advanceApplicationTime } from "./features/support/application-clock.js";
-import { waitForValue, withEmulatorAdmin } from "./features/support/emulator.js";
+import { waitForValue, waitForVenueNames, withEmulatorAdmin } from "./features/support/emulator.js";
 import { createPushIdentity, installPushBoundary } from "./features/support/push-fixture.js";
 import { parseCompleteBackendRecords } from "./features/support/backend-evidence.js";
 import { createServer } from "node:http";
@@ -32,6 +32,42 @@ test("standing response waits for the streamed pressed state, not just a visible
         await assert.rejects(waitForStandingResponse(page.getByRole("row")), { name: "TimeoutError" });
     } finally {
         await browser.close();
+    }
+});
+
+test("venue fixture readiness waits for every exact name in the cached API list", async () => {
+    let projected = false;
+    let observeRead;
+    const readObserved = new Promise((resolve) => { observeRead = resolve; });
+    const requestedNames = [];
+    const server = createServer((request, response) => {
+        const url = new URL(request.url, "http://127.0.0.1");
+        assert.equal(url.pathname, "/api/venues");
+        assert.equal(url.searchParams.get("limit"), "100");
+        const name = url.searchParams.get("name");
+        requestedNames.push(name);
+        response.setHeader("Content-Type", "application/json");
+        response.end(JSON.stringify({
+            venues: [{ name: `${name} from an older scenario` }, ...(projected ? [{ name }] : [])],
+            next_cursor: null,
+        }));
+        observeRead();
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const readiness = waitForVenueNames(["Push First Pub fixture", "Push Restaurant fixture"],
+            `http://127.0.0.1:${server.address().port}`);
+        const outcome = readiness.then(() => "ready", (error) => error);
+        await readObserved;
+        const beforeProjection = await Promise.race([outcome, setTimeout(50, "pending")]);
+        if (beforeProjection instanceof Error) throw beforeProjection;
+        assert.equal(beforeProjection, "pending", "fixture setup must wait before opening a snapshot-only picker");
+        projected = true;
+        await readiness;
+        assert.ok(requestedNames.filter((name) => name === "Push First Pub fixture").length >= 2);
+        assert.ok(requestedNames.includes("Push Restaurant fixture"));
+    } finally {
+        await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
 });
 

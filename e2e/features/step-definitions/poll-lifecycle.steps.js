@@ -13,7 +13,7 @@ import {
 } from "firebase/firestore";
 import { londonDate, londonInstant, shiftDate } from "../support/calendar.js";
 import { waitForBackendRecord } from "../support/backend-evidence.js";
-import { nextAvailablePollDate, waitForValue, withEmulatorAdmin, withEmulatorUser } from "../support/emulator.js";
+import { nextAvailablePollDate, waitForValue, waitForVenueNames, withEmulatorAdmin, withEmulatorUser } from "../support/emulator.js";
 import { openAddVenueDialog, venuePicker, waitForStandingResponse } from "../support/poll-editor.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
@@ -230,6 +230,7 @@ Given("the following journey venues are available:", async function (table) {
         }
         await batch.commit();
     });
+    await waitForVenueNames(this.journeyVenues.values());
 });
 
 Then("Bob and Claire automatically join the default Group", async function () {
