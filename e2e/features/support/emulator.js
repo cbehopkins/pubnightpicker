@@ -1,9 +1,10 @@
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
+import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { initializeApp, deleteApp } from "firebase/app";
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from "firebase/auth";
-import { collection, connectFirestoreEmulator, getDocsFromServer, getFirestore, terminate } from "firebase/firestore";
+import { collection, getDocsFromServer } from "firebase/firestore";
 import { londonDate, shiftDate } from "./calendar.js";
 
 export async function withEmulatorAdmin(operation) {
@@ -13,17 +14,23 @@ export async function withEmulatorAdmin(operation) {
     const app = initializeApp({ apiKey: "journey-emulator-key", projectId: process.env.GOOGLE_CLOUD_PROJECT }, `journey-reader-${randomUUID()}`);
     const auth = getAuth(app);
     connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-    const db = getFirestore(app);
-    connectFirestoreEmulator(db, "127.0.0.1", 8080);
     try {
         await signInWithEmailAndPassword(auth, process.env.E2E_ADMIN_EMAIL, process.env.E2E_ADMIN_PASSWORD);
-        return await operation(db, auth);
-    } finally {
+        const testEnv = await initializeTestEnvironment({
+            projectId: process.env.GOOGLE_CLOUD_PROJECT,
+            firestore: { host: "127.0.0.1", port: 8080 },
+        });
         try {
-            await terminate(db);
+            let result;
+            await testEnv.withSecurityRulesDisabled(async (context) => {
+                result = await operation(context.firestore(), auth);
+            });
+            return result;
         } finally {
-            await deleteApp(app);
+            await testEnv.cleanup();
         }
+    } finally {
+        await deleteApp(app);
     }
 }
 

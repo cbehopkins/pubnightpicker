@@ -95,6 +95,11 @@ all groups. In the default
 `group` lifecycle, Last Orders is built before services start and runs once for
 each backend-dependent group, using a temporary SQLite database. Emulator data
 is not imported, exported or reset between scenarios in this shared lifecycle.
+Fixture reads and writes through `withEmulatorAdmin` use a rules-disabled
+Firestore emulator context after verifying the demo project and loopback
+addresses. API calls in the same fixture use an authenticated emulator user;
+browser clients do not bypass Firestore rules.
+
 The initial poll-history floor is UTC today; expected recurrence dates use
 Europe/London. A London midnight crossing explicitly fails the recurrence
 scenario so it can be rerun with fresh data.

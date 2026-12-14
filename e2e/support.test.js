@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { displayDate, londonDate, londonInstant, recurrenceDates, shiftDate } from "./features/support/calendar.js";
 import { advanceApplicationTime } from "./features/support/application-clock.js";
-import { waitForValue } from "./features/support/emulator.js";
+import { waitForValue, withEmulatorAdmin } from "./features/support/emulator.js";
 import { createPushIdentity, installPushBoundary } from "./features/support/push-fixture.js";
 import { parseCompleteBackendRecords } from "./features/support/backend-evidence.js";
 import { createServer } from "node:http";
@@ -64,6 +64,28 @@ test("Next Event display uses ordinal calendar dates", () => {
 
 test("condition waits return the observed matching value", async () => {
     assert.equal(await waitForValue(async () => "ready", (value) => value === "ready", "synthetic value"), "ready");
+});
+
+test("privileged fixture access rejects non-journey projects and emulator addresses", async () => {
+    const expected = {
+        GOOGLE_CLOUD_PROJECT: "demo-pubnightpicker-journey",
+        FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080",
+        FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099",
+    };
+    const previous = Object.fromEntries(Object.keys(expected).map((name) => [name, process.env[name]]));
+    let called = false;
+    try {
+        for (const name of Object.keys(expected)) {
+            Object.assign(process.env, expected, { [name]: "invalid" });
+            await assert.rejects(withEmulatorAdmin(() => { called = true; }), { name: "AssertionError" });
+        }
+        assert.equal(called, false);
+    } finally {
+        for (const [name, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    }
 });
 
 test("a stalled read is bounded and retains its assertion context", async () => {

@@ -6,7 +6,7 @@ import {
     initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import { deleteDoc, doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 
 const PROJECT_ID = "demo-pubnightpicker-vote-attendance-rules";
 
@@ -42,12 +42,12 @@ beforeEach(async () => {
 });
 
 describe("votes and attendance rules", () => {
-    it.skip("denies an authenticated member reading a votes document (skipped for rules update)", async () => {
+    it("denies an authenticated member reading a votes document", async () => {
         const db = testEnv.authenticatedContext("member-1").firestore();
         await assertFails(getDoc(doc(db, "votes", "meet-1")));
     });
 
-    it.skip("denies an authenticated member updating a votes document (skipped for rules update)", async () => {
+    it("denies an authenticated member updating a votes document", async () => {
         const db = testEnv.authenticatedContext("member-1").firestore();
         await assertFails(updateDoc(doc(db, "votes", "meet-1"), { "venue-1": ["member-1"] }));
     });
@@ -62,7 +62,7 @@ describe("votes and attendance rules", () => {
         await assertFails(deleteDoc(doc(db, "votes", "meet-1")));
     });
 
-    it.skip("denies privileged clients every votes operation (skipped for rules update)", async () => {
+    it("denies privileged clients every votes operation", async () => {
         const db = testEnv.authenticatedContext("admin-1").firestore();
         await assertFails(getDoc(doc(db, "votes", "meet-1")));
         await assertFails(updateDoc(doc(db, "votes", "meet-1"), { any: ["admin-1"] }));
@@ -70,14 +70,19 @@ describe("votes and attendance rules", () => {
         await assertFails(deleteDoc(doc(db, "votes", "meet-1")));
     });
 
-    it("lets an authenticated member make the first attendance update", async () => {
-        const db = testEnv.authenticatedContext("member-1").firestore();
-        const attendanceRef = doc(db, "attendance", "meet-1");
-        const attendance = { "venue-1": { canCome: ["member-1"], cannotCome: [] } };
+    it.each(["member-1", "admin-1"])("denies %s every attendance operation", async (uid) => {
+        const db = testEnv.authenticatedContext(uid).firestore();
+        await assertFails(getDoc(doc(db, "attendance", "meet-1")));
+        await assertFails(updateDoc(doc(db, "attendance", "meet-1"), { any: {} }));
+        await assertFails(setDoc(doc(db, "attendance", "meet-without-attendance"), {}));
+        await assertFails(deleteDoc(doc(db, "attendance", "meet-1")));
+    });
 
-        await assertSucceeds(updateDoc(attendanceRef, attendance));
-
-        const attendanceSnapshot = await assertSucceeds(getDoc(attendanceRef));
-        expect(attendanceSnapshot.data()).toEqual(attendance);
+    it("retains trusted backend access", async () => {
+        await testEnv.withSecurityRulesDisabled(async (context) => {
+            const ref = doc(context.firestore(), "attendance", "meet-1");
+            await assertSucceeds(updateDoc(ref, { any: {} }));
+            await assertSucceeds(getDoc(ref));
+        });
     });
 });

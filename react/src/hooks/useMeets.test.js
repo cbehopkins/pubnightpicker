@@ -42,7 +42,7 @@ afterEach(() => {
 
 describe("Meet read compatibility", () => {
   it("derives Meet completion from selected, even when the stored flag disagrees", () => {
-    const anyError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const anyError = vi.spyOn(console, "error").mockImplementation(() => { });
     const meets = new MeetData({
       open: { completed: true, selected: "" },
       complete: { completed: false, selected: "venue-1" },

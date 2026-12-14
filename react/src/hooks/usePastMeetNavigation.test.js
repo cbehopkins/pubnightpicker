@@ -19,7 +19,7 @@ vi.mock("firebase/firestore", () => ({
   where: vi.fn((...args) => args),
 }));
 vi.mock("../utils/lastOrdersApi", () => ({
-  LastOrdersApiError: class LastOrdersApiError extends Error {},
+  LastOrdersApiError: class LastOrdersApiError extends Error { },
   requestLastOrders: requestLastOrdersMock,
   streamLastOrders: vi.fn(),
 }));

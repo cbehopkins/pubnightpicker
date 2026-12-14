@@ -153,6 +153,12 @@ fail validation before deployment/publication. There is no manual workflow
 dispatch bypass for these release workflows. The Python notifier workflow is
 unchanged and can still publish images independently.
 
+The checked-in Firestore rules deny all direct client reads and writes. A
+frontend or coordinated release deploys those rules as well as Hosting; confirm
+the API-backed frontend and backend are ready before releasing. Older open
+browser sessions using direct Firestore access must restart. Server SDK access
+continues under IAM. Do not deploy the rules without explicit authorisation.
+
 For example, after all required PR/main checks have passed for the chosen commit:
 
 ```bash

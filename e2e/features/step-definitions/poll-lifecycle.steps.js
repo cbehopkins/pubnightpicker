@@ -1,17 +1,12 @@
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { Given, When, Then } from "@cucumber/cucumber";
-import { initializeApp, deleteApp } from "firebase/app";
-import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from "firebase/auth";
 import {
     collection,
-    connectFirestoreEmulator,
     doc,
     getDocFromServer,
     getDocsFromServer,
-    getFirestore,
     query,
-    terminate,
     updateDoc,
     where,
     writeBatch,
@@ -215,22 +210,10 @@ Given("startup autocomplete discovery has settled before fixture creation", asyn
 });
 
 Given("the following journey venues are available:", async function (table) {
-    assert.equal(process.env.GOOGLE_CLOUD_PROJECT, "demo-pubnightpicker-journey");
-    assert.equal(process.env.FIRESTORE_EMULATOR_HOST, "127.0.0.1:8080");
-    assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, "127.0.0.1:9099");
     const fixtureId = randomUUID();
-    const app = initializeApp({
-        apiKey: "journey-emulator-key",
-        projectId: "demo-pubnightpicker-journey",
-    }, `poll-venues-${fixtureId}`);
-    const auth = getAuth(app);
-    connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-    const db = getFirestore(app);
-    connectFirestoreEmulator(db, "127.0.0.1", 8080);
     this.journeyVenues = new Map();
     this.journeyVenueTypes = new Map();
-    try {
-        await signInWithEmailAndPassword(auth, process.env.E2E_ADMIN_EMAIL, process.env.E2E_ADMIN_PASSWORD);
+    await withEmulatorAdmin(async (db) => {
         const batch = writeBatch(db);
         for (const { name, type, food } of table.hashes()) {
             assert.ok(["pub", "restaurant"].includes(type));
@@ -246,10 +229,7 @@ Given("the following journey venues are available:", async function (table) {
             });
         }
         await batch.commit();
-    } finally {
-        await terminate(db);
-        await deleteApp(app);
-    }
+    });
 });
 
 Then("Bob and Claire automatically join the default Group", async function () {
