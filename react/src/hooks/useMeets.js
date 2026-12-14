@@ -1,11 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from "react";
-import {
-  collection,
-  query,
-  where,
-} from "firebase/firestore";
-import { db } from "../firebase";
-import useQueryDb from "./useQueryDb";
+import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import { MeetData } from "../utils/meetSorting";
 import { LastOrdersApiError, requestLastOrders, streamLastOrders } from "../utils/lastOrdersApi";
 
@@ -398,13 +391,4 @@ export function usePastMeets(groupId, pageSize = 5, cursor = null) {
     errorCode: requestIsCurrent ? state.errorCode : null,
     retry: () => setRetryCount((count) => count + 1),
   };
-}
-
-export function useActiveMeets() {
-  const q = useMemo(
-    () => query(collection(db, "polls"), where("selected", "==", "")),
-    []
-  );
-  const meetRecords = useQueryDb(q);
-  return new MeetData(meetRecords);
 }

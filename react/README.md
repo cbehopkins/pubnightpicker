@@ -32,6 +32,11 @@ VITE_FIREBASE_APP_ID="your-new-app-id"
 ## Development Servers
 
 Do all of this under the react directory.
+The browser uses Firebase Authentication for sign-in and Last Orders for
+application data. Start Last Orders as well as the Firebase emulators; the
+browser does not initialise the Firestore client SDK. Existing older clients
+remain subject to the current Firestore rules until a separately authorised
+rules cutover.
 
 In one terminal, start the Vite dev server:
 ```

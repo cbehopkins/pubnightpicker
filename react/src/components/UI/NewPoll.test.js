@@ -16,7 +16,6 @@ vi.mock("firebase/firestore", () => ({
     addDoc: addDocMock, setDoc: setDocMock,
     collection: (_db, name) => name, doc: (_db, name, id) => `${name}/${id}`,
 }));
-vi.mock("../../dbtools/pollActionAudit", () => ({ logPollActionAudit: vi.fn(), POLL_ACTION_CREATE: "create" }));
 vi.mock("../../utils/lastOrdersApi", () => ({ requestLastOrders: requestLastOrdersMock }));
 vi.mock("../../utils/notify", () => ({ notifyError: notifyErrorMock }));
 vi.mock("../../permissions", () => ({
@@ -24,7 +23,6 @@ vi.mock("../../permissions", () => ({
 }));
 vi.mock("../UI/Button", () => ({ default: ({ children, ...props }) => <button {...props}>{children}</button> }));
 import NewPoll from "./NewPoll";
-import { logPollActionAudit } from "../../dbtools/pollActionAudit";
 import { store } from "../../store";
 import { setGroupId } from "../../store/groupSlice";
 
@@ -50,7 +48,6 @@ it("creates a Meet through the Last Orders API", async () => {
     ));
     expect(addDocMock).not.toHaveBeenCalled();
     expect(setDocMock).not.toHaveBeenCalled();
-    expect(logPollActionAudit).not.toHaveBeenCalled();
 });
 
 it("does not create a poll when the resolved Group is unavailable", async () => {

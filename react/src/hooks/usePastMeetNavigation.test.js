@@ -18,7 +18,6 @@ vi.mock("firebase/firestore", () => ({
   query: vi.fn((...args) => args),
   where: vi.fn((...args) => args),
 }));
-vi.mock("./useQueryDb", () => ({ default: vi.fn() }));
 vi.mock("../utils/lastOrdersApi", () => ({
   LastOrdersApiError: class LastOrdersApiError extends Error {},
   requestLastOrders: requestLastOrdersMock,

@@ -50,23 +50,6 @@ vi.mock("firebase/auth", () => {
     };
 });
 
-vi.mock("firebase/firestore", () => {
-    return {
-        connectFirestoreEmulator: vi.fn(),
-        initializeFirestore: vi.fn(() => ({ db: true })),
-        persistentLocalCache: vi.fn(() => ({})),
-        persistentMultipleTabManager: vi.fn(() => ({})),
-        doc: vi.fn(() => ({})),
-        getDoc: vi.fn(),
-        setDoc: vi.fn(),
-        query: vi.fn(),
-        getDocs: vi.fn(),
-        collection: vi.fn(),
-        where: vi.fn(),
-        addDoc: vi.fn(),
-    };
-});
-
 vi.mock("react-router-dom", () => {
     return {
         redirect: vi.fn((path) => ({ path })),

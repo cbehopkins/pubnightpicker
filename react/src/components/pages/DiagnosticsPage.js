@@ -6,7 +6,6 @@ import BackendPingPanel from "../UI/BackendPingPanel";
 import BackendVersionPanel from "../UI/BackendVersionPanel";
 import {
     POLL_ACTION_ADD_VENUE,
-    POLL_ACTION_AUDIT_COLLECTION,
     POLL_ACTION_COMPLETE,
     POLL_ACTION_CREATE,
     POLL_ACTION_DELETE_VENUE,

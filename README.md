@@ -1,6 +1,6 @@
 # Pub Night Picker
 
-Pub Night Picker is a multi-project application for organising pub nights. The web client uses Firebase Authentication and Firestore. Backend services listen for application events, send notifications, and run durable background work.
+Pub Night Picker is a multi-project application for organising pub nights. The web client uses Firebase Authentication and accesses application data through Last Orders. Backend services use Firestore, listen for application events, send notifications, and run durable background work.
 
 This README is the contributor's starting point: it maps the repository and gets the web app running locally against Firebase emulators. Each project README has the detailed architecture and project-specific commands.
 
@@ -35,7 +35,7 @@ delivery only.
 
 ## Local web development
 
-The web app connects to the Auth and Firestore emulators automatically when opened on localhost. The emulator ports are Auth `9099`, Firestore `8080`, Hosting `5000`, and Emulator UI `4000`. Local development does not need production Firebase credentials.
+The web app connects to the Auth emulator automatically when opened on localhost. Last Orders connects to the Firestore and Auth emulators when configured as described below. The emulator ports are Auth `9099`, Firestore `8080`, Hosting `5000`, and Emulator UI `4000`. Local development does not need production Firebase credentials.
 
 ### 1. Install frontend dependencies
 
@@ -83,13 +83,13 @@ npm run dev:streams
 
 Open `http://localhost:3000`. Sign in using an account in the imported emulator data, or create an account in the Auth emulator. Some admin screens require the local account to have the appropriate role in emulator Firestore.
 
-## Optional backends
+## Backends
 
-You only need to start a backend when working on its behavior. For regular UI work, the Firebase emulators and Vite app are enough.
+The frontend requires Last Orders for application data, including regular UI work. The legacy Python worker is optional.
 
 ### Last Orders Go API and listeners
 
-This backend provides the API used by the frontend diagnostics page and runs Firebase listeners and durable work. Follow the [Last Orders local development guide](last_orders/docs/authenticated-api.md) for the full emulator setup. With the Auth and Firestore emulators already running, open a terminal in `last_orders/` and set its emulator configuration:
+This backend provides the frontend application-data API and runs Firebase listeners and durable work. Follow the [Last Orders local development guide](last_orders/docs/authenticated-api.md) for the full emulator setup. With the Auth and Firestore emulators already running, open a terminal in `last_orders/` and set its emulator configuration:
 
 ```powershell
 $env:GOOGLE_CLOUD_PROJECT = "pubnightpicker"
