@@ -1,6 +1,7 @@
 // @ts-check
 
 import { useCallback, useState } from "react";
+import { Modal } from "react-bootstrap";
 import PollVote from "./PollVote";
 import VenueOptions from "./VenueOptions";
 import VenueFilter, { antiVenueParams } from "./VenueFilter";
@@ -10,7 +11,8 @@ import styles from "./ActivePoll.module.css";
 import useRole from "../../hooks/useRole";
 import useOnlineStatus from "../../hooks/useOnlineStatus";
 import useAutopopulateAction from "../../hooks/useAutopopulateAction";
-import { addVenueToMeet, deleteMeet } from "../../dbtools/polls";
+import { addVenueToMeet, deleteMeet, removeVenueFromMeet } from "../../dbtools/polls";
+import { usePollRows } from "../../hooks/usePollRows";
 import { DEFAULT_VENUE_TYPE, VENUE_TYPE_OPTIONS, getVenueTypeLabel } from "../../constants/venueTypes";
 import { getUserFacingErrorMessage } from "../../permissions";
 import { notifyError } from "../../utils/notify";
@@ -105,9 +107,13 @@ function filterVenueList(venues, currentVenues, venueFilters, venueAntiFilters, 
 function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
     const canDeletePoll = useRole("canCreatePoll");
     const canAddVenue = useRole("canAddPubToPoll");
+    const canCompletePoll = useRole("canCompletePoll");
     const canChat = useRole("canChat");
     const { isOnline } = useOnlineStatus();
     const [isChatOpen, setIsChatOpen] = useState(false);
+    const [isAddVenueOpen, setIsAddVenueOpen] = useState(false);
+    const [mode, setMode] = useState("vote");
+    const activeMode = (mode === "edit" && !canAddVenue) || (mode === "complete" && !canCompletePoll) ? "vote" : mode;
 
     /** @type {[FilterMap, import("react").Dispatch<import("react").SetStateAction<FilterMap>>]} */
     const [venueFilters, setVenueFilters] = useState({});
@@ -118,6 +124,20 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
 
     const [selectedVenue, setSelectedVenue] = useState("");
     const [manualAddWarning, setManualAddWarning] = useState("");
+    const filteredVenueOptions = filterVenueList(
+        venues,
+        poll_data.venues,
+        venueFilters,
+        venueAntiFilters,
+        venueTypeFilter
+    );
+    const closeAddVenue = useCallback(() => {
+        setIsAddVenueOpen(false);
+        setSelectedVenue("");
+        setVenueFilters({});
+        setVenueAntiFilters({});
+        setVenueTypeFilter("all");
+    }, []);
     /** @type {(event: import("react").ChangeEvent<HTMLSelectElement>) => void} */
     const selectVenueHandler = useCallback(
         (event) => {
@@ -132,8 +152,10 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
     const addNewVenueToPoll = useCallback(
         async (event) => {
             event.preventDefault();
+            if (!Object.hasOwn(filteredVenueOptions, selectedVenue)) return;
             try {
                 await addVenueToMeet(selectedVenue, poll_id);
+                closeAddVenue();
                 if (venues[selectedVenue]?.banned) {
                     const selectedVenueName = venues[selectedVenue]?.name || "Selected venue";
                     setManualAddWarning(`${selectedVenueName} is marked as banned. Please only keep it in the poll if you really need to.`);
@@ -145,7 +167,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                 notifyError(getUserFacingErrorMessage(error, "Unable to add the venue to this poll."));
             }
         },
-        [selectedVenue, poll_id, venues]
+        [selectedVenue, poll_id, venues, closeAddVenue, filteredVenueOptions]
     );
 
     const { handleAutopopulate, isLoading: isAutopopulateLoading } = useAutopopulateAction(poll_id);
@@ -163,13 +185,16 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         [poll_id]
     );
 
-    const filteredVenueOptions = filterVenueList(
-        venues,
-        poll_data.venues,
-        venueFilters,
-        venueAntiFilters,
-        venueTypeFilter
-    );
+    const pollRows = usePollRows(poll_data, venues).filter(([, venueId]) => venueId !== "any");
+
+    /** @param {string} venueId */
+    const removeVenueHandler = async (venueId) => {
+        try {
+            await removeVenueFromMeet(poll_id, venueId);
+        } catch (error) {
+            notifyError(getUserFacingErrorMessage(error, "Unable to remove the venue from this poll."));
+        }
+    };
 
     const styleToUse = mobile ? styles.poll_mobile : styles.poll;
 
@@ -189,80 +214,65 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                         </Button>
                     )}
                 </div>
-                {canAddVenue && (
-                    <VenueFilter
-                        title="Filter venue list to contain only items that have:"
-                        setVenueFilters={setVenueFilters}
-                    />
+                {canDeletePoll && !canAddVenue && (
+                    <Button type="button" variant="danger" onClick={deletePollHandler} disabled={!isOnline} title={isOnline ? "Delete this entire poll and all associated voting data" : "Unavailable offline"}>Delete Poll</Button>
                 )}
-                {canAddVenue && (
-                    <VenueFilter
-                        title="Filter venue list to contain only items that do not have:"
-                        setVenueFilters={setVenueAntiFilters}
-                        venueParams={antiVenueParams}
-                    />
-                )}
-                {canAddVenue && (
-                    <div className={styles.filterRow}>
-                        <label htmlFor={`venue-type-filter-${poll_id}`}>Filter by venue type:</label>
-                        <select
-                            id={`venue-type-filter-${poll_id}`}
-                            value={venueTypeFilter}
-                            /** @param {import("react").ChangeEvent<HTMLSelectElement>} event */
-                            onChange={(event) => {
-                                setVenueTypeFilter(/** @type {VenueType} */(event.target.value));
-                            }}
-                        >
-                            {VENUE_TYPE_OPTIONS.map((venueType) => {
-                                return (
-                                    <option key={venueType} value={venueType}>
-                                        {getVenueTypeLabel(venueType)}
-                                    </option>
-                                );
-                            })}
-                        </select>
+                {(canAddVenue || canCompletePoll) && (
+                    <div className={styles.tabs} role="tablist" aria-label={`Poll modes for ${poll_data.date}`}>
+                        <button type="button" role="tab" aria-selected={activeMode === "vote"} onClick={() => setMode("vote")}>Vote</button>
+                        {canAddVenue && <button type="button" role="tab" aria-selected={activeMode === "edit"} onClick={() => setMode("edit")}>Edit venues</button>}
+                        {canCompletePoll && <button type="button" role="tab" aria-selected={activeMode === "complete"} onClick={() => setMode("complete")}>Complete poll</button>}
                     </div>
                 )}
-                <div>
-                    {canDeletePoll && (
-                        <Button
-                            type="button"
-                            variant="danger"
-                            className={styles["button--alt"]}
-                            onClick={deletePollHandler}
-                            title={isOnline ? "Delete this entire poll and all associated voting data" : "Unavailable offline"}
-                            disabled={!isOnline}
-                        >
-                            Delete Poll
-                        </Button>
-                    )}
-                    {canAddVenue && (
-                        <>
-                            <VenueOptions venues={filteredVenueOptions} selectVenueHandler={selectVenueHandler} />
-                            <Button type="button" onClick={addNewVenueToPoll}>
-                                Add Venue To Poll
-                            </Button>
-                            {manualAddWarning && (
-                                <div className="alert alert-warning mt-2 py-2" role="alert">
-                                    {manualAddWarning}
-                                </div>
-                            )}
-                            <AutopopulateButton
+                {activeMode === "edit" && <div>
+                    <ul className={styles.editVenues}>
+                        {pollRows.map(([name, venueId]) => <li key={venueId}><span>{name}</span><button type="button" className={styles.removeVenue} aria-label={`Remove ${name}`} title={`Remove ${name}`} onClick={() => removeVenueHandler(venueId)}>&#215;</button></li>)}
+                        {canAddVenue && <li className={styles.addVenueRow}><button type="button" onClick={() => setIsAddVenueOpen(true)}><span aria-hidden="true">+</span> Add venue</button></li>}
+                    </ul>
+                    {manualAddWarning && <div className="alert alert-warning mt-2 py-2" role="alert">{manualAddWarning}</div>}
+                    <div className={styles.editActions}>
+                        {canAddVenue && <AutopopulateButton
                                 isLoading={isAutopopulateLoading}
                                 isEnabled={true}
                                 onAutopopulate={handleAutopopulate}
-                            />
-                        </>
-                    )}
-                </div>
-                <PollVote
+                            />}
+                        {canDeletePoll && (
+                            <Button
+                                type="button"
+                                variant="danger"
+                                onClick={deletePollHandler}
+                                title={isOnline ? "Delete this entire poll and all associated voting data" : "Unavailable offline"}
+                                disabled={!isOnline}
+                            >
+                                Delete Poll
+                            </Button>
+                        )}
+                    </div>
+                </div>}
+                {activeMode !== "edit" && <PollVote
                     poll_data={poll_data}
                     poll_id={poll_id}
                     venues={venues}
                     on_complete={on_complete}
-                />
+                    mode={activeMode === "complete" ? "complete" : "vote"}
+                />}
             </div>
 
+            <Modal show={isAddVenueOpen && activeMode === "edit"} onHide={closeAddVenue} centered aria-labelledby={`add-venue-title-${poll_id}`}>
+                <Modal.Header closeButton><Modal.Title id={`add-venue-title-${poll_id}`}>Add a venue</Modal.Title></Modal.Header>
+                <Modal.Body>
+                    <VenueFilter title="Filter venue list to contain only items that have:" setVenueFilters={setVenueFilters} />
+                    <VenueFilter title="Filter venue list to contain only items that do not have:" setVenueFilters={setVenueAntiFilters} venueParams={antiVenueParams} />
+                    <div className={styles.filterRow}>
+                        <label htmlFor={`venue-type-filter-${poll_id}`}>Filter by venue type:</label>
+                        <select id={`venue-type-filter-${poll_id}`} value={venueTypeFilter} onChange={(event) => setVenueTypeFilter(/** @type {VenueType} */(event.target.value))}>
+                            {VENUE_TYPE_OPTIONS.map((venueType) => <option key={venueType} value={venueType}>{getVenueTypeLabel(venueType)}</option>)}
+                        </select>
+                    </div>
+                    <label>Venue <VenueOptions venues={filteredVenueOptions} selectVenueHandler={selectVenueHandler} /></label>
+                </Modal.Body>
+                <Modal.Footer><Button type="button" variant="secondary" onClick={closeAddVenue}>Cancel</Button><Button type="button" onClick={addNewVenueToPoll} disabled={!Object.hasOwn(filteredVenueOptions, selectedVenue)}>Add venue</Button></Modal.Footer>
+            </Modal>
             {isChatOpen && (
                 <MeetChatModal meetId={poll_id} onClose={() => setIsChatOpen(false)} />
             )}

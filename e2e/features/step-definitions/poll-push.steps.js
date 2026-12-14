@@ -4,6 +4,7 @@ import { collection, doc, getDocFromServer, getDocsFromServer, query, where } fr
 import { waitForValue, withEmulatorAdmin } from "../support/emulator.js";
 import { readBackendRecords, waitForBackendRecord } from "../support/backend-evidence.js";
 import { londonDate, shiftDate } from "../support/calendar.js";
+import { openAddVenueDialog, venuePicker } from "../support/poll-editor.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 let pollDateOffset = 4;
@@ -95,17 +96,18 @@ When("{word} creates the notification journey poll", async function (actor) {
 When("{word} adds {string} to the notification journey poll", async function (actor, venue) {
     const page = this.actors.get(actor);
     const panel = pollPanel(this, actor);
-    const picker = panel.getByRole("combobox").filter({
-        has: page.getByRole("option", { name: "Select a venue to add here", exact: true }),
-    });
+    const dialog = await openAddVenueDialog(page, panel);
+    const picker = venuePicker(dialog);
     await picker.selectOption({ label: this.journeyVenues.get(venue) });
-    await panel.getByRole("button", { name: "Add Venue To Poll", exact: true }).click();
-    await panel.getByRole("row").filter({ hasText: this.journeyVenues.get(venue) }).waitFor();
+    await dialog.getByRole("button", { name: "Add venue", exact: true }).click();
+    await panel.getByRole("listitem").filter({ hasText: this.journeyVenues.get(venue) }).waitFor();
 });
 
 When("{word} manually completes the notification journey poll at {string}", async function (actor, venue) {
     const page = this.actors.get(actor);
-    await pollPanel(this, actor).getByRole("button", { name: this.journeyVenues.get(venue), exact: true }).click();
+    const panel = pollPanel(this, actor);
+    await panel.getByRole("tab", { name: "Complete poll", exact: true }).click();
+    await panel.getByRole("button", { name: `Choose ${this.journeyVenues.get(venue)}`, exact: true }).click();
     await page.getByRole("heading", { name: "Complete Poll", exact: true }).waitFor();
     await page.getByRole("status").filter({ hasText: "Last Orders API: Connected" }).waitFor();
     const unexpectedDialogs = [];

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ActivePolls from "./ActivePolls";
 
@@ -66,20 +67,22 @@ vi.mock("../UI/NewPoll", () => {
 });
 
 vi.mock("../UI/ActivePoll", () => {
-  return {
-    default: (props) => {
-      activePollPropsMock(props);
-      const { on_complete, poll_id, poll_data } = props;
-      return (
-        <>
-          <span>{poll_data.date}</span>
-          <button onClick={() => on_complete("selected-venue", "Selected Venue", poll_id)}>
-            trigger-complete
-          </button>
-        </>
-      );
-    },
-  };
+  function MockActivePoll(props) {
+    activePollPropsMock(props);
+    const { on_complete, poll_id, poll_data } = props;
+    const [mode, setMode] = useState("vote");
+    return (
+      <div>
+        <span>{poll_data.date}</span>
+        <span data-testid="active-poll-mode">{mode}</span>
+        <button onClick={() => setMode("edit")}>Edit poll mode</button>
+        <button onClick={() => on_complete("selected-venue", "Selected Venue", poll_id)}>
+          trigger-complete
+        </button>
+      </div>
+    );
+  }
+  return { default: MockActivePoll };
 });
 
 vi.mock("./CompletePollModal", () => {
@@ -215,6 +218,24 @@ describe("ActivePolls", () => {
       poll_data: meet,
       venues,
     }));
+  });
+
+  it("keeps the active poll mounted when its streamed model updates", () => {
+    const poll = { date: "2026-03-30", venues: { "venue-1": true } };
+    useActiveMeetsMock.mockReturnValue(createPollData(poll));
+    useVenuesMock.mockReturnValue({});
+
+    const { rerender } = render(<ActivePolls />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit poll mode" }));
+    expect(screen.getByTestId("active-poll-mode").textContent).toBe("edit");
+
+    useActiveMeetsMock.mockReturnValue(createPollData({
+      ...poll,
+      venues: { ...poll.venues, "venue-2": true },
+    }));
+    rerender(<ActivePolls />);
+
+    expect(screen.getByTestId("active-poll-mode").textContent).toBe("edit");
   });
 
   it("does not start completion without permission", () => {

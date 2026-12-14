@@ -4,6 +4,7 @@ import { Given, When, Then } from "@cucumber/cucumber";
 import { doc, setDoc, updateDoc } from "firebase/firestore";
 import { nextAvailablePollDate, withEmulatorAdmin, withEmulatorUser } from "../support/emulator.js";
 import { londonDate, shiftDate } from "../support/calendar.js";
+import { openAddVenueDialog, venuePicker } from "../support/poll-editor.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 const TEXT_FIELDS = ["Name", "Address", "Venue Web Site", "Map", "Notes", "Link to Venue Image"];
@@ -94,7 +95,7 @@ When("{word} views the public venue in Open Meets", async function (name) {
 
 Then("{word} sees the public venue in Open Meets", async function (name) {
     const page = this.actors.get(name);
-    await page.getByText(this.publicVenueName, { exact: true }).waitFor();
+    await page.getByText(this.publicVenueName).waitFor();
 });
 
 When("{word} views the public venue in Current Meets", async function (name) {
@@ -105,7 +106,7 @@ When("{word} views the public venue in Current Meets", async function (name) {
 
 Then("{word} sees the public venue details in Current Meets", async function (name) {
     const page = this.actors.get(name);
-    await page.getByText(this.publicVenueName, { exact: true }).waitFor();
+    await page.getByText(this.publicVenueName).waitFor();
     await page.getByText("Public Access Road", { exact: true }).first().waitFor();
 });
 
@@ -122,7 +123,7 @@ When("{word} views the public venue in Past Meets", async function (name) {
 
 Then("{word} sees the public venue in Past Meets", async function (name) {
     const page = this.actors.get(name);
-    await page.getByText(this.publicVenueName, { exact: true }).waitFor();
+    await page.getByText(this.publicVenueName).waitFor();
 });
 
 When("{word} views the venue catalogue without management permission", async function (name) {
@@ -132,7 +133,7 @@ When("{word} views the venue catalogue without management permission", async fun
 
 Then("{word} sees the public venue without management actions", async function (name) {
     const page = this.actors.get(name);
-    await page.getByText(this.publicVenueName, { exact: true }).waitFor();
+    await page.getByText(this.publicVenueName).waitFor();
     await page.getByRole("link", { name: "New Venue", exact: true }).waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "Delete", exact: true }).waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("link", { name: this.publicVenueName, exact: true }).count(), 0);
@@ -348,14 +349,13 @@ Then("{word} can select the edited journey venue in the poll picker", async func
     const heading = page.getByRole("heading", { name: pollDate, exact: true });
     await heading.waitFor();
     const poll = heading.locator("../..");
-    await poll.getByLabel("Filter by venue type:", { exact: true }).selectOption({ label: this.venueDetails["Venue Type"] });
-    const picker = poll.getByRole("combobox").filter({
-        has: page.getByRole("option", { name: "Select a venue to add here", exact: true }),
-    });
+    const dialog = await openAddVenueDialog(page, poll);
+    await dialog.getByLabel("Filter by venue type:", { exact: true }).selectOption({ label: this.venueDetails["Venue Type"] });
+    const picker = venuePicker(dialog);
     await picker.selectOption({ label: this.venueDetails.Name });
     assert.equal(await picker.getByRole("option", { name: this.originalVenueName, exact: true }).count(), 0);
     assert.equal(await picker.locator("option:checked").innerText(), this.venueDetails.Name);
-    await poll.getByRole("button", { name: "Add Venue To Poll", exact: true }).click();
+    await dialog.getByRole("button", { name: "Add venue", exact: true }).click();
     await page.getByRole("alert").getByText(/marked as banned/i).waitFor();
     await poll.getByRole("button", { name: "Delete Poll", exact: true }).click();
     await heading.waitFor({ state: "hidden" });
