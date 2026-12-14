@@ -277,7 +277,6 @@ function ResolvedApplication({ groupId }) {
           path: "admin",
           element: <LazyRoute><AdminLayout /></LazyRoute>,
           children: [
-            { index: true, element: <Navigate to="/admin/users" replace /> },
             { path: "users", element: <LazyRoute><ManageUsers /></LazyRoute> },
             { path: "users/:userId", element: <LazyRoute><ManageUserDetail /></LazyRoute> },
             { path: "diagnostics", element: <LazyRoute><DiagnosticsPage /></LazyRoute> },

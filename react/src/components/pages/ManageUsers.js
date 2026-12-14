@@ -272,9 +272,9 @@ function ManageUsersTable({
     const [editingUser, setEditingUser] = useState(null);
     return (
         <>
-            <div className="table-responsive">
+            <div>
                 <Table striped bordered hover size="sm" className="align-middle bg-body">
-                    <thead>
+                    <thead className="sticky-top bg-body">
                         <tr>
                             <th></th>
                             <th>Name</th>

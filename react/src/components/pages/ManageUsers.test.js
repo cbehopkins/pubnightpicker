@@ -164,7 +164,8 @@ describe("ManageUsers responsive layout", () => {
             </MemoryRouter>
         );
 
-        expect(await screen.findByRole("table")).toBeTruthy();
+        const table = await screen.findByRole("table");
+        expect(table.querySelector("thead").classList.contains("sticky-top")).toBe(true);
         const alphaLink = screen.getByRole("link", { name: "Alpha User" });
         expect(alphaLink.getAttribute("href")).toBe("/admin/users/uid-a");
     });
