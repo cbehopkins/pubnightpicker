@@ -1,3 +1,8 @@
+export async function waitForStandingResponse(row) {
+    const going = row.getByRole("button", { name: "Going", exact: true, pressed: true });
+    await going.waitFor();
+}
+
 export async function openAddVenueDialog(page, poll) {
     await poll.getByRole("tab", { name: "Edit venues", exact: true }).click();
     await poll.getByRole("button", { name: "Add venue", exact: true }).click();

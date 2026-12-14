@@ -19,7 +19,7 @@ import {
 import { londonDate, londonInstant, shiftDate } from "../support/calendar.js";
 import { waitForBackendRecord } from "../support/backend-evidence.js";
 import { nextAvailablePollDate, waitForValue, withEmulatorAdmin, withEmulatorUser } from "../support/emulator.js";
-import { openAddVenueDialog, venuePicker } from "../support/poll-editor.js";
+import { openAddVenueDialog, venuePicker, waitForStandingResponse } from "../support/poll-editor.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
@@ -426,9 +426,7 @@ When("{word} withdraws the Any-Venue response", async function (actor) {
 Then("Bob sees the standing response on {string}", async function (venue) {
     await journeyPoll(this, "Bob").getByRole("tab", { name: "Vote", exact: true }).click();
     const row = venueRow(this, "Bob", venue);
-    const going = row.getByRole("button", { name: "Going", exact: true });
-    await going.waitFor();
-    assert.equal(await going.getAttribute("aria-pressed"), "true");
+    await waitForStandingResponse(row);
     const venueID = await selectedVenueID(this, venue);
     const snapshot = await withEmulatorAdmin((db) => getDocFromServer(doc(db, "attendance", this.pollId)));
     const bobUID = this.actorUids.get("Bob");

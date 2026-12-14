@@ -7,6 +7,33 @@ import { createPushIdentity, installPushBoundary } from "./features/support/push
 import { parseCompleteBackendRecords } from "./features/support/backend-evidence.js";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
+import { setTimeout } from "node:timers/promises";
+import { waitForStandingResponse } from "./features/support/poll-editor.js";
+
+test("standing response waits for the streamed pressed state, not just a visible button", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(2_000);
+        await page.setContent('<table><tr><td>Journey Crown</td><td><button aria-pressed="false">Going</button></td></tr></table>');
+        const observation = waitForStandingResponse(page.getByRole("row"));
+        const outcome = observation.then(() => "ready", (error) => error);
+        const beforeUpdate = await Promise.race([outcome, setTimeout(100, "pending")]);
+        if (beforeUpdate instanceof Error) throw beforeUpdate;
+        assert.equal(beforeUpdate, "pending", "the assertion must not succeed before attendance arrives");
+        await page.getByRole("button", { name: "Going", exact: true }).evaluate((button) => {
+            button.setAttribute("aria-pressed", "true");
+        });
+        await observation;
+        await page.getByRole("button", { name: "Going", exact: true }).evaluate((button) => {
+            button.setAttribute("aria-pressed", "false");
+        });
+        page.setDefaultTimeout(150);
+        await assert.rejects(waitForStandingResponse(page.getByRole("row")), { name: "TimeoutError" });
+    } finally {
+        await browser.close();
+    }
+});
 
 test("London dates distinguish summer midnight from UTC midnight", () => {
     assert.equal(londonDate(new Date("2026-06-30T23:30:00Z")), "2026-07-01");
