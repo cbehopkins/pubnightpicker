@@ -52,7 +52,16 @@ func Run[T any](ctx context.Context, cfg Config[T]) error {
 	for ctx.Err() == nil {
 		stream, err := cfg.Open(ctx)
 		if err == nil {
+			started := time.Now()
+			cfg.Logger.Info("projection watch opened", "stream", cfg.Name)
 			err = consume(ctx, cfg, stream)
+			outcome := "failed"
+			if ctx.Err() != nil {
+				outcome = "cancelled"
+			} else if err == nil {
+				outcome = "completed"
+			}
+			cfg.Logger.Info("projection watch closed", "stream", cfg.Name, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
 			if err == nil || ctx.Err() != nil {
 				return nil
 			}

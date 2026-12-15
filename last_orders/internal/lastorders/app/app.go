@@ -1559,7 +1559,7 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	}
 	mux.Handle("/api/", apiHandler)
 	application.httpListener = listener
-	application.httpServer = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	application.httpServer = &http.Server{Handler: logHTTPRequests(cfg.Logger, mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
 	return nil
 }
 
