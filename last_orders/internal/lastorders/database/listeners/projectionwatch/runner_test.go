@@ -1,10 +1,12 @@
 package projectionwatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,5 +108,28 @@ func TestRunReturnsApplierErrorAndStopsStream(t *testing.T) {
 	}
 	if !stream.stopped.Load() {
 		t.Fatal("stream was not stopped after applier failure")
+	}
+}
+
+func TestRunLogsWatchLifecycle(t *testing.T) {
+	var output bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream := &scriptedStream[int]{batch: []int{1}}
+	err := Run(ctx, Config[int]{
+		Name:   "test projection",
+		Logger: slog.New(slog.NewJSONHandler(&output, nil)),
+		Open:   func(context.Context) (Stream[int], error) { return stream, nil },
+		Apply: func(context.Context, []int, bool) error {
+			cancel()
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := output.String()
+	if !strings.Contains(logs, `"msg":"projection watch opened"`) || !strings.Contains(logs, `"msg":"projection watch closed"`) || !strings.Contains(logs, `"stream":"test projection"`) || !strings.Contains(logs, `"outcome":"cancelled"`) {
+		t.Fatalf("unexpected watch lifecycle logs: %s", logs)
 	}
 }

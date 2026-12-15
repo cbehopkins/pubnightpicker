@@ -281,6 +281,23 @@ startup. Disabling the workaround permits IPv6 but does not guarantee it will be
 selected. Credentials, TLS hostname verification and SDK retry behaviour are
 unchanged; emulator connections retain their existing transport behaviour.
 
+### Operational logs
+
+The public HTTP server logs completed requests as JSON, including the matched
+route pattern, method, status, duration and response body bytes. It does not log
+request paths, query strings, headers or bodies. Server-sent event streams also
+log when they open and, while writing, their cumulative body bytes at most once
+every five minutes. Stream completion logs include the final byte count and the
+number of active streams after disconnection. These byte counts exclude HTTP
+headers, transport overhead and outbound connections, and are not equivalent to
+container network traffic. Unmatched requests may have an empty or parent route.
+
+The shared always-on projection runner logs watch opens and closes, including
+stream name, outcome and duration; source failures are logged separately. These
+events do not cover every Firestore connection or on-demand projection watch.
+Scaleway Serverless Container logs can be viewed in the container's Logging tab
+or Cockpit's Serverless Containers logs dashboard.
+
 ### Docker hosts with environment-only secrets
 
 For hosts such as Nexaa where a secret file mount is not available on the chosen
