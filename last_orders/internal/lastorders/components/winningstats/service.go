@@ -45,7 +45,7 @@ func (s *Service) Read(ctx context.Context, groupID string, years int) (Result, 
 	end := today.Format(time.DateOnly)
 	start := today.AddDate(-years, 0, 0).Format(time.DateOnly)
 	docs, err := s.client.Collection("polls").Where("groupId", "==", groupID).
-		Where("completed", "==", true).Where("date", ">=", start).
+		Where("selected", ">", "").Where("date", ">=", start).
 		Where("date", "<=", end).Documents(ctx).GetAll()
 	if err != nil {
 		return Result{}, fmt.Errorf("query completed Meets: %w", err)

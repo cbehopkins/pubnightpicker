@@ -164,8 +164,11 @@ func TestMeetCreateHTTPAgainstFirestoreEmulator(t *testing.T) {
 		t.Fatalf("read committed Meet: %v", err)
 	}
 	meetData := meetSnapshot.Data()
-	if meetData["groupId"] != groupID || meetData["date"] != "2026-11-18" || meetData["completed"] != false {
+	if meetData["groupId"] != groupID || meetData["date"] != "2026-11-18" || meetData["selected"] != "" {
 		t.Fatalf("committed Meet data=%v", meetData)
+	}
+	if _, exists := meetData["completed"]; exists {
+		t.Fatalf("application wrote legacy completed field: %v", meetData)
 	}
 	votesSnapshot, err := firestoreClient.Collection("votes").Doc(result.ID).Get(ctx)
 	if err != nil {
@@ -266,8 +269,11 @@ func TestMeetCreateHTTPAgainstFirestoreEmulator(t *testing.T) {
 		t.Fatalf("read completed Meet: %v", err)
 	}
 	completedData := completedMeet.Data()
-	if completedData["completed"] != true || completedData["selected"] != "venue-add" || completedData["completedByUid"] != "verified-user" {
+	if completedData["selected"] != "venue-add" || completedData["completedByUid"] != "verified-user" {
 		t.Fatalf("completed Meet data=%v", completedData)
+	}
+	if _, exists := completedData["completed"]; exists {
+		t.Fatalf("completed Meet writes legacy completed field: %v", completedData)
 	}
 	completionRetry := doVenueRequest(t, client, http.MethodPost, completionURL, "Bearer valid-token", `{"venue_id":"venue-add"}`)
 	if completionRetry.StatusCode != http.StatusConflict {
@@ -305,8 +311,11 @@ func TestMeetCreateHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Meet after rescheduling inconsistent completion: %v", err)
 	}
-	if rescheduledAfterMismatch.Data()["completed"] != true {
-		t.Fatalf("reschedule did not restore legacy completed flag: %v", rescheduledAfterMismatch.Data())
+	if rescheduledAfterMismatch.Data()["selected"] != "venue-other" {
+		t.Fatalf("reschedule did not preserve selected Venue: %v", rescheduledAfterMismatch.Data())
+	}
+	if rescheduledAfterMismatch.Data()["completed"] != false {
+		t.Fatalf("reschedule unexpectedly rewrote legacy completed flag: %v", rescheduledAfterMismatch.Data())
 	}
 	restaurantOnlyBody := reschedule(`{"restaurant_time":"19:15"}`, http.StatusOK)
 	wantRestaurantOnlyBody := `{"id":"` + result.ID + `","group_id":"public-group","date":"2026-11-18","voting_complete":true,"venue":{"id":"venue-other","status":"active","name":"Other Venue","address":"","website_url":null,"image_url":null,"venue_type":"pub"},"candidate_venue_ids":[],"restaurant_id":"restaurant-1","restaurant_time":"19:15","previous_venue_ids":["venue-add"]}`
@@ -322,8 +331,11 @@ func TestMeetCreateHTTPAgainstFirestoreEmulator(t *testing.T) {
 		t.Fatalf("read rescheduled Meet: %v", err)
 	}
 	rescheduledData := rescheduledMeet.Data()
-	if rescheduledData["selected"] != "venue-other" || rescheduledData["completed"] != true {
+	if rescheduledData["selected"] != "venue-other" {
 		t.Fatalf("rescheduled Meet data=%v", rescheduledData)
+	}
+	if _, exists := rescheduledData["completed"]; exists {
+		t.Fatalf("reschedule wrote legacy completed field: %v", rescheduledData)
 	}
 	if _, exists := rescheduledData["restaurant"]; exists {
 		t.Fatalf("restaurant was not cleared: %v", rescheduledData)

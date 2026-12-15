@@ -128,7 +128,7 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed, _ := poll.Data["completed"].(bool); completed {
+	if selected, _ := poll.Data["selected"].(string); selected != "" {
 		t.Fatal("poll created after startup completed before today's deadline")
 	}
 	clock.Set(time.Date(2026, time.July, 4, 16, 0, 0, 0, location))
@@ -151,7 +151,7 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if completed, _ := poll.Data["completed"].(bool); completed {
+		if selected, _ := poll.Data["selected"].(string); selected != "" {
 			break
 		}
 		select {
@@ -238,7 +238,7 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if completed, _ := poll.Data["completed"].(bool); completed {
+		if selected, _ := poll.Data["selected"].(string); selected != "" {
 			break
 		}
 		select {
@@ -325,7 +325,7 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed, _ := poll.Data["completed"].(bool); completed {
+	if selected, _ := poll.Data["selected"].(string); selected != "" {
 		t.Fatal("Tuesday voting completed from Monday's coalesced occurrence")
 	}
 
@@ -340,7 +340,7 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		if completed, _ := poll.Data["completed"].(bool); completed {
+		if selected, _ := poll.Data["selected"].(string); selected != "" {
 			return
 		}
 		select {

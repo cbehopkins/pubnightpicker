@@ -65,7 +65,8 @@ func (s *Service) Preview(ctx context.Context, meetID string) (string, Pools, er
 	if group == "" {
 		return "", Pools{}, fmt.Errorf("meet has no Group")
 	}
-	if completed, _ := data["completed"].(bool); completed {
+	selected, _ := data["selected"].(string)
+	if selected != "" {
 		return "", Pools{}, ErrMeetClosed
 	}
 	stats, err := s.stats.Read(ctx, group, 1)

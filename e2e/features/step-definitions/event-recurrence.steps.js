@@ -100,7 +100,7 @@ Then("Last Orders materialises a Meet for the journey Event Venue with votes and
         const poll = matches.docs[0];
         this.recurrencePollId = poll.id;
         assert.equal(poll.data().eventOccurrenceDate, this.expectedOccurrence);
-        assert.equal(poll.data().completed, false);
+        assert.equal(poll.data().selected, "");
         assert.equal(poll.data().pubs[id].name, this.venueDetails.Name);
         for (const name of ["votes", "attendance"]) {
             await waitForValue(() => getDocFromServer(doc(db, name, poll.id)), (snapshot) => snapshot.exists(), `${name}/${poll.id}`);
