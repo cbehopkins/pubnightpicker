@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PERMISSIONS } from "../permissions";
 import { requestLastOrders, streamLastOrders } from "../utils/lastOrdersApi";
 
@@ -41,72 +41,143 @@ function parseExplicitGrants(payload) {
 function useRoles(user, loading, error_handler = null) {
   const uid = !loading && typeof user?.uid === "string" && user.uid.length > 0 ? user.uid : null;
   const [state, setState] = useState({ uid: null, roles: {}, status: "loading", errorMessage: null });
+  const [attempt, setAttempt] = useState(0);
+  const confirmedSnapshot = useRef({ uid: null, roles: null, graceEligible: false });
 
   useEffect(() => {
     if (!uid) {
+      confirmedSnapshot.current = { uid: null, roles: null, graceEligible: false };
       setState({ uid: null, roles: {}, status: loading ? "loading" : "anonymous", errorMessage: null });
       return undefined;
     }
 
+    if (confirmedSnapshot.current.uid !== uid) {
+      confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
+    }
+
     let active = true;
+    let graceTimer = null;
     const controller = new AbortController();
-    const markStale = (message) => {
+
+    const invalidateImmediate = (message) => {
       if (!active) return;
+      if (graceTimer !== null) {
+        clearTimeout(graceTimer);
+        graceTimer = null;
+      }
+      confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
       setState({ uid, roles: {}, status: "stale", errorMessage: message });
-      error_handler?.({ code: "permission_stream_unavailable", message });
+      error_handler?.({ code: "permission_view_invalidation", message });
     };
 
-    setState((previous) => ({
-      uid,
-      roles: {},
-      status: previous.uid === uid && previous.status === "stale" ? "stale" : "loading",
-      errorMessage: null,
-    }));
+    const startGrace = (message) => {
+      if (!active) return;
+      const preserved = confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
+        ? confirmedSnapshot.current.roles
+        : null;
+      if (preserved) {
+        setState((previous) => ({
+          uid,
+          roles: preserved,
+          status: previous.uid === uid && previous.status === "stale" ? "stale" : "ready",
+          errorMessage: previous.uid === uid && previous.status === "stale" ? message : null,
+        }));
+      } else if (state.status !== "stale") {
+        setState({ uid, roles: {}, status: "loading", errorMessage: null });
+      }
+
+      if (graceTimer !== null) return;
+      graceTimer = setTimeout(() => {
+        graceTimer = null;
+        if (!active) return;
+        confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
+        setState({ uid, roles: {}, status: "stale", errorMessage: message });
+        error_handler?.({ code: "permission_stream_unavailable", message });
+      }, 15_000);
+    };
+
+    const preserved = confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
+      ? confirmedSnapshot.current.roles
+      : null;
+    setState((previous) => {
+      if (previous.uid === uid && previous.status === "stale") {
+        return { uid, roles: {}, status: "stale", errorMessage: previous.errorMessage };
+      }
+      return {
+        uid,
+        roles: preserved || {},
+        status: preserved ? "ready" : "loading",
+        errorMessage: null,
+      };
+    });
+
+    const onForeground = () => {
+      if (!active || controller.signal.aborted) return;
+      controller.abort();
+      setAttempt((count) => count + 1);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") onForeground();
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pageshow", onForeground);
 
     void streamLastOrders("/api/permissions/stream", {
       signal: controller.signal,
       onmessage(event) {
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
         if (event.event === "view_reset") {
-          markStale("Permissions are refreshing. Privileged controls are disabled until they are current.");
+          invalidateImmediate("Permissions are refreshing. Privileged controls are disabled until they are current.");
           return;
         }
         if (event.event !== "permissions") return;
         const permissions = parsePermissions(event.data);
         if (!permissions) {
-          markStale("Last Orders returned an invalid permission snapshot.");
+          invalidateImmediate("Last Orders returned an invalid permission snapshot.");
           return;
         }
+        if (graceTimer !== null) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
+        }
+        confirmedSnapshot.current = { uid, roles: permissions, graceEligible: true };
         setState({ uid, roles: permissions, status: "ready", errorMessage: null });
         error_handler?.(null);
       },
       onerror() {
-        markStale("Permission updates are temporarily unavailable. Privileged controls are disabled until the stream recovers.");
+        startGrace("Permission updates are temporarily unavailable. Privileged controls are suspended while they recover.");
         return 1000;
       },
       onclose() {
-        if (!active) return;
-        markStale("The permission stream ended. Privileged controls are disabled until it reconnects.");
-        throw new Error("Last Orders permission stream ended");
+        if (!active || controller.signal.aborted) return;
+        startGrace("The permission stream ended. Privileged controls are suspended while it reconnects.");
       },
     }).catch((error) => {
       if (!active || controller.signal.aborted) return;
-      markStale(error?.message || "Unable to connect to the Last Orders permission stream.");
+      startGrace(error?.message || "Unable to connect to the Last Orders permission stream.");
     });
 
     return () => {
       active = false;
+      if (graceTimer !== null) clearTimeout(graceTimer);
       controller.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pageshow", onForeground);
     };
-  }, [uid, loading, error_handler]);
+  }, [uid, loading, error_handler, attempt]);
+
+  const retry = useCallback(() => {
+    setAttempt((count) => count + 1);
+  }, []);
 
   if (!uid) {
-    return { roles: {}, status: loading ? "loading" : "anonymous", errorMessage: null };
+    return { roles: {}, status: loading ? "loading" : "anonymous", errorMessage: null, retry };
   }
   if (state.uid !== uid) {
-    return { roles: {}, status: "loading", errorMessage: null };
+    return { roles: {}, status: "loading", errorMessage: null, retry };
   }
-  return { roles: state.roles, status: state.status, errorMessage: state.errorMessage };
+  return { roles: state.roles, status: state.status, errorMessage: state.errorMessage, retry };
 }
 
 export default useRoles;
