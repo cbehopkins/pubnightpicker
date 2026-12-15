@@ -174,6 +174,38 @@ describe("useRoles", () => {
         vi.useRealTimers();
     });
 
+    it("does not re-enable expired permissions on foreground return or from the obsolete stream", () => {
+        vi.useFakeTimers();
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        act(() => streams[0].onerror(new Error("connection lost")));
+        act(() => {
+            vi.advanceTimersByTime(15_000);
+        });
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        act(() => document.dispatchEvent(new Event("visibilitychange")));
+        expect(streams).toHaveLength(2);
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: { ...completePermissions, admin: true } }),
+        }));
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        act(() => streams[1].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+        vi.useRealTimers();
+    });
+
     it("loads explicit grants and changes them through the administrator API", async () => {
         requestLastOrdersMock.mockResolvedValue({
             grants: { admin: { "admin-1": true }, canChat: { "member-1": true } },
