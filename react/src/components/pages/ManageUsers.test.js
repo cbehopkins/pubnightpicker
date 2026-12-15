@@ -165,7 +165,11 @@ describe("ManageUsers responsive layout", () => {
         );
 
         const table = await screen.findByRole("table");
-        expect(table.querySelector("thead").classList.contains("sticky-top")).toBe(true);
+        const headers = within(table).getAllByRole("columnheader");
+        expect(within(table).getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
+        for (const header of headers) {
+            expect(header).toHaveClass("sticky-top", "bg-body");
+        }
         const alphaLink = screen.getByRole("link", { name: "Alpha User" });
         expect(alphaLink.getAttribute("href")).toBe("/admin/users/uid-a");
     });

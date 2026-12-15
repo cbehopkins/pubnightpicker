@@ -146,26 +146,26 @@ function App() {
 
     return (
       <>
-      <LastOrdersConnectionWarning />
-      <main className="container min-vh-100 d-flex flex-column align-items-center justify-content-center py-4">
-        {discovery.status === "loading" ? (
-          <p role="status" aria-live="polite" className="mb-0">
-            <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
-            Resolving the default Group...
-          </p>
-        ) : (
-          <div className="alert alert-danger mb-0" role="alert">
-            <p className="mb-3">{message}</p>
-            <button type="button" className="btn btn-secondary" onClick={() => {
-              discoveryRequest.current = null;
-              setDiscovery({ status: "loading" });
-              setAttempt((value) => value + 1);
-            }}>
-              Retry
-            </button>
-          </div>
-        )}
-      </main>
+        <LastOrdersConnectionWarning />
+        <main className="container min-vh-100 d-flex flex-column align-items-center justify-content-center py-4">
+          {discovery.status === "loading" ? (
+            <p role="status" aria-live="polite" className="mb-0">
+              <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
+              Resolving the default Group...
+            </p>
+          ) : (
+            <div className="alert alert-danger mb-0" role="alert">
+              <p className="mb-3">{message}</p>
+              <button type="button" className="btn btn-secondary" onClick={() => {
+                discoveryRequest.current = null;
+                setDiscovery({ status: "loading" });
+                setAttempt((value) => value + 1);
+              }}>
+                Retry
+              </button>
+            </div>
+          )}
+        </main>
       </>
     );
   }

@@ -56,7 +56,7 @@ vi.mock("react-firebase-hooks/auth", () => {
 vi.mock("./utils/lastOrdersApi", () => ({
   streamLastOrders: streamLastOrdersMock,
   requestLastOrders: vi.fn(),
-  LastOrdersApiError: class LastOrdersApiError extends Error {},
+  LastOrdersApiError: class LastOrdersApiError extends Error { },
 }));
 
 vi.mock("./firebase", () => {
