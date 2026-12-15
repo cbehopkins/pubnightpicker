@@ -26,6 +26,21 @@ export default [
         },
     },
     {
+        files: ["src/**/*.{js,jsx,ts,tsx}"],
+        ignores: ["**/*.test.*", "src/test-setup/**"],
+        rules: {
+            "no-restricted-imports": ["error", {
+                patterns: [{
+                    group: [
+                        "firebase/firestore", "firebase/firestore/*", "firebase/compat/firestore",
+                        "@firebase/firestore", "@firebase/firestore/*", "@firebase/firestore-compat", "@firebase/firestore-compat/*",
+                    ],
+                    message: "Use the Last Orders API for application data.",
+                }],
+            }],
+        },
+    },
+    {
         // Test files and test infrastructure run in Node (via Vitest)
         files: ["**/*.test.js", "src/test-setup/**/*.js", "src/dbtools/*.permissions.test.js"],
         languageOptions: {

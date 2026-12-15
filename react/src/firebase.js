@@ -15,30 +15,12 @@ import {
   signOut,
   verifyBeforeUpdateEmail,
 } from "firebase/auth";
-import {
-  connectFirestoreEmulator,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-} from "firebase/firestore";
 import { firebaseConfig } from "./firebase_config";
 import { notifyError, notifyInfo } from "./utils/notify";
 import { requestLastOrders } from "./utils/lastOrdersApi";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-// persistentLocalCache enables IndexedDB-backed offline caching. Firestore
-// will serve previously-read documents while offline and queue writes (votes,
-// attendance etc.) for replay when connectivity returns. Falls back to
-// memory-only cache in environments that block IndexedDB (e.g. private
-// browsing on some browsers).
-// persistentMultipleTabManager allows multiple browser tabs to share the same
-// IndexedDB cache without fighting for exclusive access.
-const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({
-    tabManager: persistentMultipleTabManager(),
-  }),
-});
 const isLocalDevHost = ["localhost", "127.0.0.1", "[::1]"].includes(
   window.location.hostname,
 );
@@ -47,7 +29,6 @@ const useFirebaseEmulators =
 
 if (useFirebaseEmulators) {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
-  connectFirestoreEmulator(db, "127.0.0.1", 8080);
 }
 
 const googleProvider = new GoogleAuthProvider();
@@ -322,7 +303,6 @@ const signOutCurrentUser = async () => {
 
 export {
   auth,
-  db,
   signInWithGoogle,
   logInWithEmailAndPassword,
   registerWithEmailAndPassword,

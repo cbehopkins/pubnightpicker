@@ -32,6 +32,12 @@ VITE_FIREBASE_APP_ID="your-new-app-id"
 ## Development Servers
 
 Do all of this under the react directory.
+The browser uses Firebase Authentication for sign-in and Last Orders for
+application data. Start Last Orders as well as the Firebase emulators; the
+browser does not initialise the Firestore client SDK. The checked-in Firestore
+rules deny all direct client reads and writes; Last Orders and other trusted
+server SDKs use IAM instead. Production retains its deployed rules until an
+authorised release deploys the new rules.
 
 In one terminal, start the Vite dev server:
 ```
@@ -242,19 +248,18 @@ the existing `votes/{meetId}` shape as backend-owned state. Attendance
 snapshots and live updates use authenticated Last Orders reads and a bounded
 Group stream. Per-Venue status, ETA and withdrawal actions use Last Orders and
 require true membership in the Meet's Group. Existing bulk UI actions compose
-those caller-owned endpoints. Firestore rules retain the existing compatibility window for vote documents.
+those caller-owned endpoints. The checked-in rules deny direct client access to
+vote and attendance documents.
 The browser no longer participates in account-deletion vote cleanup.
 
 ## Attendance Compatibility Rollout
 
-Deploy Last Orders before the React attendance frontend. Keep the existing
-Firestore attendance rules unchanged for one week after frontend rollout so
-old clients continue to work. Older clients keep their prior copying and
-restaurant-fallback behaviour during that period, and legacy records remain
-visible to and preserved for the API. After one week, tightening direct client
-rules is a separately authorised operation, not part of application code or
-this repository's normal build and test sequence. Do not perform deployments,
-production data changes or live rules changes as part of local verification.
+Deploy Last Orders and the API-backed React frontend before deploying the
+checked-in deny-all rules. The maintainer manages the compatibility period;
+older open browser sessions must restart after the rules cutover. Legacy records
+remain available to the backend and are not changed by the rules. Deploying the
+rules is a separately authorised operation; local verification does not deploy
+rules or change production data.
 
 Venue attendance controls show a saving state while a write is pending. Failed
 or timed-out writes are logged and trigger a snapshot refresh; the displayed
