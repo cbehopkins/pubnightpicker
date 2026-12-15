@@ -13,12 +13,12 @@ vi.mock("../UI/OfflineBanner", () => ({ default: () => null }));
 import RootLayout from "./RootLayout";
 
 describe("RootLayout connection recovery", () => {
-  it("keeps the routed page visible and shows permission recovery quietly", () => {
-    render(<RootLayout connectionStatus="Permission updates are temporarily unavailable." />);
+    it("keeps the routed page visible and shows permission recovery quietly", () => {
+        render(<RootLayout connectionStatus="Permission updates are temporarily unavailable." />);
 
-    expect(screen.getByText("Current page")).toBeTruthy();
-    expect(screen.getByText("Navigation")).toBeTruthy();
-    expect(screen.getByRole("status")).toHaveTextContent("Permission updates are temporarily unavailable.");
-    expect(screen.queryByText("Database Error")).not.toBeInTheDocument();
-  });
+        expect(screen.getByText("Current page")).toBeTruthy();
+        expect(screen.getByText("Navigation")).toBeTruthy();
+        expect(screen.getByRole("status")).toHaveTextContent("Permission updates are temporarily unavailable.");
+        expect(screen.queryByText("Database Error")).not.toBeInTheDocument();
+    });
 });

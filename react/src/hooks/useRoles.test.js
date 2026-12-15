@@ -35,7 +35,7 @@ describe("useRoles", () => {
         requestLastOrdersMock.mockReset();
         streamLastOrdersMock.mockImplementation((_path, options) => {
             streams.push(options);
-            return new Promise(() => {});
+            return new Promise(() => { });
         });
     });
 
