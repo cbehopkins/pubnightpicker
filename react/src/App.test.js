@@ -56,7 +56,7 @@ vi.mock("react-firebase-hooks/auth", () => {
 vi.mock("./utils/lastOrdersApi", () => ({
   streamLastOrders: streamLastOrdersMock,
   requestLastOrders: vi.fn(),
-  LastOrdersApiError: class LastOrdersApiError extends Error {},
+  LastOrdersApiError: class LastOrdersApiError extends Error { },
 }));
 
 vi.mock("./firebase", () => {
@@ -282,7 +282,7 @@ describe("App routes", () => {
     const children = createBrowserRouterMock.mock.calls[0][0][0].children;
     const admin = children.find((child) => child.path === "admin");
     expect(admin.element).toBeTruthy();
-    expect(admin.children.find((child) => child.index).element.props.to).toBe("/admin/users");
+    expect(admin.children.find((child) => child.index)).toBeUndefined();
     expect(admin.children.filter((child) => child.path).map((child) => child.path)).toEqual([
       "users", "users/:userId", "diagnostics", "logs", "config",
     ]);

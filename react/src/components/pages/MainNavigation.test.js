@@ -17,7 +17,10 @@ const {
     releasePushSignOutMock: vi.fn(),
     logoutMock: vi.fn(),
     signOutCurrentUserMock: vi.fn(),
-    state: { auth: { name: "User", uid: "user-1", loggedIn: true, email: "user@example.test" } },
+    state: {
+        auth: { name: "User", uid: "user-1", loggedIn: true, email: "user@example.test" },
+        admin: false,
+    },
 }));
 
 vi.mock("react-redux", () => ({ useSelector: (selector) => selector(state) }));
@@ -26,7 +29,7 @@ vi.mock("../../push/webPush", () => ({
     preparePushSignOut: preparePushSignOutMock,
     releasePushSignOut: releasePushSignOutMock,
 }));
-vi.mock("../../hooks/useAdmin", () => ({ default: () => false }));
+vi.mock("../../hooks/useAdmin", () => ({ default: () => state.admin }));
 vi.mock("../../hooks/useRole", () => ({ default: () => false }));
 vi.mock("../../utils/publicProfiles", () => ({ fetchPublicProfile: fetchPublicProfileMock }));
 vi.mock("../../utils/themeMode", () => ({
@@ -45,6 +48,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+    state.admin = false;
     preparePushSignOutMock.mockReset();
     releasePushSignOutMock.mockReset();
     signOutCurrentUserMock.mockReset();
@@ -52,7 +56,14 @@ beforeEach(() => {
     signOutCurrentUserMock.mockResolvedValue({ ok: true });
 });
 
-describe("MainNavigation logout", () => {
+describe("MainNavigation", () => {
+    it("routes administrators directly to Manage Users", () => {
+        state.admin = true;
+        render(<MemoryRouter><MainNavigation /></MemoryRouter>);
+
+        expect(screen.getByRole("link", { name: "Admin", exact: true })).toHaveAttribute("href", "/admin/users");
+    });
+
     it("offers cleanup retry when browser endpoint deactivation fails", async () => {
         preparePushSignOutMock
             .mockRejectedValueOnce(new Error("Last Orders is unavailable"))

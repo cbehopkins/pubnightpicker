@@ -272,18 +272,18 @@ function ManageUsersTable({
     const [editingUser, setEditingUser] = useState(null);
     return (
         <>
-            <div className="table-responsive">
+            <div>
                 <Table striped bordered hover size="sm" className="align-middle bg-body">
                     <thead>
                         <tr>
-                            <th></th>
-                            <th>Name</th>
-                            <th>Email</th>
-                            <th>Admin</th>
+                            <th className="sticky-top bg-body"></th>
+                            <th className="sticky-top bg-body">Name</th>
+                            <th className="sticky-top bg-body">Email</th>
+                            <th className="sticky-top bg-body">Admin</th>
                             {CONSOLIDATED_PERMISSION_COLUMNS.map((column) => (
-                                <th key={column.key}>{column.label}</th>
+                                <th key={column.key} className="sticky-top bg-body">{column.label}</th>
                             ))}
-                            <th>Edit</th>
+                            <th className="sticky-top bg-body">Edit</th>
                         </tr>
                     </thead>
                     <tbody>
