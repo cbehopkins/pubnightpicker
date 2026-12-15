@@ -2,7 +2,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams }
 import { useDispatch, useSelector } from "react-redux";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { auth } from "./firebase";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import useRoles from "./hooks/useRoles";
 import Login from "./components/login/Login";
 import Register from "./components/login/Register";
