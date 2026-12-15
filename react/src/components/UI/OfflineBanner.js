@@ -19,7 +19,7 @@ export default function OfflineBanner() {
             aria-live="polite"
         >
             <span className="flex-grow-1 small">
-                You're offline. Votes and attendance changes will sync when you reconnect.
+                You're offline. Changes may be unconfirmed until their outcome can be checked.
             </span>
         </div>
     );

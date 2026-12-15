@@ -2,7 +2,7 @@ import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams }
 import { useDispatch, useSelector } from "react-redux";
 import { useAuthState } from "react-firebase-hooks/auth";
 import { auth } from "./firebase";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import useRoles from "./hooks/useRoles";
 import Login from "./components/login/Login";
 import Register from "./components/login/Register";
@@ -183,21 +183,7 @@ function ResolvedApplication({ groupId }) {
   }, [authUid]);
   useSelf();
   useWebPushLifecycle(user?.uid || null);
-  const [databaseError, setDatabaseError] = useState(null)
-  const databaseErrorHandler = useCallback((error) => {
-    if (!error) {
-      setDatabaseError(null)
-      return
-    }
-
-    if (typeof error === "string") {
-      setDatabaseError({ message: error })
-      return
-    }
-
-    setDatabaseError(error)
-  }, [setDatabaseError])
-  const roleState = useRoles(user, loading, databaseErrorHandler)
+  const roleState = useRoles(user, loading)
   useLayoutEffect(() => {
     if (loading || uid !== authUid) {
       return;
@@ -210,7 +196,7 @@ function ResolvedApplication({ groupId }) {
     {
       path: "/",
       element: <DefaultGroupMembership key={`${groupId}:${authUid}`} groupId={groupId} uid={authUid} loading={loading}>
-        <RootLayout database_error={databaseError} />
+        <RootLayout connectionStatus={roleState.status === "stale" ? roleState.errorMessage : null} />
       </DefaultGroupMembership>,
       errorElement: <ErrorPage />,
       children: [
