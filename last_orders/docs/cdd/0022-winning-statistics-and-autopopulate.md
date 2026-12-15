@@ -1,7 +1,11 @@
 # CDD: Winning Venue Statistics and Autopopulate
 
-**Status:** ready-for-agent
+**Status:** Implemented; focused backend test coverage outstanding
 **Date:** 2026-11-26
+
+The Last Orders capabilities and React workflows are implemented. The backend test
+tree does not yet contain focused coverage for winning statistics, candidate-pool
+preview or the autopopulate action.
 
 ## Problem Statement
 
