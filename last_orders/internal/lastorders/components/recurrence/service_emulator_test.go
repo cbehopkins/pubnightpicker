@@ -321,8 +321,11 @@ func TestCreateMeetForEventOccurrenceAgainstEmulator(t *testing.T) {
 	if poll.Data()["groupId"] != "opaque-default-group-id" {
 		t.Fatalf("unexpected groupId: %v", poll.Data()["groupId"])
 	}
-	if poll.Data()["completed"] != false {
-		t.Fatalf("unexpected completed: %v", poll.Data()["completed"])
+	if poll.Data()["selected"] != "" {
+		t.Fatalf("unexpected selected: %v", poll.Data()["selected"])
+	}
+	if _, exists := poll.Data()["completed"]; exists {
+		t.Fatal("new recurring Meet writes the legacy completed field")
 	}
 	audits, err := client.Collection(auditCollection).Where("pollId", "==", pollID).Documents(ctx).GetAll()
 	if err != nil {

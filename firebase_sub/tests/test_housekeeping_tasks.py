@@ -404,7 +404,6 @@ def test_maintain_event_recurrence_polls_creates_due_event_poll_without_auto_com
     poll_ref.set.assert_any_call(
         {
             "date": "2026-05-27",
-            "completed": False,
             "selected": "",
             "pubs": {
                 "cambridge-beer-festival": {
@@ -858,7 +857,7 @@ def test_auto_complete_single_event_polls_due_today_completes_single_option():
     auto_complete_single_event_polls_due_tomorrow(db, today=date(2026, 5, 20))
 
     poll_doc.reference.set.assert_called_once_with(
-        {"completed": True, "selected": "event-a"},
+        {"selected": "event-a"},
         merge=True,
     )
     audit_collection.document.assert_called_once()
@@ -951,7 +950,7 @@ def test_auto_complete_multi_option_due_today_completes_clear_food_winner():
     auto_complete_multi_option_polls_due_today(db, today=date(2026, 5, 19))
 
     poll_doc.reference.set.assert_called_once_with(
-        {"completed": True, "selected": "pub-a"},
+        {"selected": "pub-a"},
         merge=True,
     )
     audit_collection.document.assert_called_once()

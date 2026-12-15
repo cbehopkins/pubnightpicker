@@ -194,7 +194,7 @@ func TestE2EClockControlMakesDeadlineEligibleThroughRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed, _ := poll.Data["completed"].(bool); completed {
+	if selected, _ := poll.Data["selected"].(string); selected != "" {
 		t.Fatal("voting completed before the 16:00 application-time deadline")
 	}
 
@@ -233,7 +233,7 @@ func TestE2EClockControlMakesDeadlineEligibleThroughRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if completed, _ := poll.Data["completed"].(bool); completed {
+		if selected, _ := poll.Data["selected"].(string); selected != "" {
 			return
 		}
 		select {

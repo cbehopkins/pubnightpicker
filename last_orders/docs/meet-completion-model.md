@@ -6,10 +6,9 @@ complete and must be logged as an error; existing Venue lookup behavior handles
 the invalid ID.
 
 The Go API keeps `voting_complete` as a derived response field for clients that
-use it. During the compatibility window, writers continue to maintain the
-stored `completed` field alongside `selected` so older clients keep working.
-The final feature ticket removes those writes after the maintainer's chosen
-window.
+use it. Application writers do not maintain the legacy stored `completed` field;
+`selected` is the sole completion invariant. Existing stored values may remain
+for older clients, but the application does not update them.
 
 ## Read-only audit before rollout
 
@@ -95,9 +94,7 @@ Meets; review that cost if those collections grow substantially.
 
 Drain older writer versions before the read-only audit so they cannot create new
 records without `selected`. Review the audit and apply any separately authorized
-data repair before deploying the selection-based readers and queries. The new
-writers set `selected` (empty for open Meets and the Venue ID for completed
-Meets) and keep the legacy `completed` dual-write. Older clients can therefore
-continue reading `completed` during the compatibility window. The maintainer
-chooses when that window has elapsed; then complete the final feature ticket to
-stop writing the field.
+data repair before deploying the selection-based readers and queries. Writers set
+`selected` (empty for open Meets and the Venue ID for completed Meets) and do not
+write or update the legacy `completed` field. API and Go compatibility fields remain
+derived from `selected`; existing stored `completed` values are not maintained.
