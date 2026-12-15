@@ -42,17 +42,17 @@ function useRoles(user, loading, error_handler = null) {
   const uid = !loading && typeof user?.uid === "string" && user.uid.length > 0 ? user.uid : null;
   const [state, setState] = useState({ uid: null, roles: {}, status: "loading", errorMessage: null });
   const [attempt, setAttempt] = useState(0);
-  const confirmedSnapshot = useRef({ uid: null, roles: null, graceEligible: false });
+  const confirmedSnapshot = useRef({ uid: null, roles: null, graceEligible: false, graceDeadline: null, graceExpired: false });
 
   useEffect(() => {
     if (!uid) {
-      confirmedSnapshot.current = { uid: null, roles: null, graceEligible: false };
+      confirmedSnapshot.current = { uid: null, roles: null, graceEligible: false, graceDeadline: null, graceExpired: false };
       setState({ uid: null, roles: {}, status: loading ? "loading" : "anonymous", errorMessage: null });
       return undefined;
     }
 
     if (confirmedSnapshot.current.uid !== uid) {
-      confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
+      confirmedSnapshot.current = { uid, roles: null, graceEligible: false, graceDeadline: null, graceExpired: false };
     }
 
     let active = true;
@@ -65,16 +65,32 @@ function useRoles(user, loading, error_handler = null) {
         clearTimeout(graceTimer);
         graceTimer = null;
       }
-      confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
+      confirmedSnapshot.current = { uid, roles: null, graceEligible: false, graceDeadline: null, graceExpired: true };
       setState({ uid, roles: {}, status: "stale", errorMessage: message });
       error_handler?.({ code: "permission_view_invalidation", message });
     };
 
     const startGrace = (message) => {
       if (!active) return;
-      const preserved = confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
-        ? confirmedSnapshot.current.roles
+      const snapshot = confirmedSnapshot.current;
+      const preserved = snapshot.uid === uid && snapshot.graceEligible && !snapshot.graceExpired
+        ? snapshot.roles
         : null;
+
+      let deadline = snapshot.graceDeadline;
+      if (deadline === null) {
+        deadline = Date.now() + 15_000;
+        confirmedSnapshot.current = { ...snapshot, graceDeadline: deadline };
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        confirmedSnapshot.current = { uid, roles: null, graceEligible: false, graceDeadline: null, graceExpired: true };
+        setState({ uid, roles: {}, status: "stale", errorMessage: message });
+        error_handler?.({ code: "permission_stream_unavailable", message });
+        return;
+      }
+
       if (preserved) {
         setState((previous) => ({
           uid,
@@ -82,18 +98,16 @@ function useRoles(user, loading, error_handler = null) {
           status: previous.uid === uid && previous.status === "stale" ? "stale" : "ready",
           errorMessage: previous.uid === uid && previous.status === "stale" ? message : null,
         }));
-      } else if (state.status !== "stale") {
-        setState({ uid, roles: {}, status: "loading", errorMessage: null });
       }
 
       if (graceTimer !== null) return;
       graceTimer = setTimeout(() => {
         graceTimer = null;
         if (!active) return;
-        confirmedSnapshot.current = { uid, roles: null, graceEligible: false };
+        confirmedSnapshot.current = { uid, roles: null, graceEligible: false, graceDeadline: null, graceExpired: true };
         setState({ uid, roles: {}, status: "stale", errorMessage: message });
         error_handler?.({ code: "permission_stream_unavailable", message });
-      }, 15_000);
+      }, remaining);
     };
 
     const preserved = confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
@@ -141,7 +155,7 @@ function useRoles(user, loading, error_handler = null) {
           clearTimeout(graceTimer);
           graceTimer = null;
         }
-        confirmedSnapshot.current = { uid, roles: permissions, graceEligible: true };
+        confirmedSnapshot.current = { uid, roles: permissions, graceEligible: true, graceDeadline: null, graceExpired: false };
         setState({ uid, roles: permissions, status: "ready", errorMessage: null });
         error_handler?.(null);
       },

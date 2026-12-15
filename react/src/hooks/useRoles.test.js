@@ -126,6 +126,7 @@ describe("useRoles", () => {
         act(() => streams[0].onerror(new Error("connection lost")));
         expect(result.current).toMatchObject({ roles: completePermissions, status: "ready", errorMessage: null });
 
+        act(() => streams[0].onerror(new Error("connection lost again")));
         act(() => {
             vi.advanceTimersByTime(14_999);
         });
