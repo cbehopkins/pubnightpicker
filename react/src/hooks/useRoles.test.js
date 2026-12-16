@@ -76,6 +76,30 @@ describe("useRoles", () => {
         expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
     });
 
+    it("withholds permissions while hidden and waits for a complete snapshot after return", () => {
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current.status).toBe("ready");
+
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        act(() => document.dispatchEvent(new Event("visibilitychange")));
+        expect(result.current).toMatchObject({ roles: {}, status: "loading" });
+
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        act(() => document.dispatchEvent(new Event("visibilitychange")));
+        expect(result.current).toMatchObject({ roles: {}, status: "loading" });
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+    });
+
     it("ignores late snapshots from a previous signed-in user", () => {
         const { result, rerender } = renderHook(({ uid }) => useRoles({ uid }, false), {
             initialProps: { uid: "caller-1" },
