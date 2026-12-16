@@ -2,6 +2,8 @@ import { useState, useCallback } from "react";
 import { completeMeetVoting } from "../dbtools/polls";
 import { getUserFacingErrorMessage } from "../permissions";
 import { notifyError } from "../utils/notify";
+import { requestLastOrders } from "../utils/lastOrdersApi";
+import { useVenueDiscovery } from "./useVenueDiscovery";
 import {
   createCompletingPollState,
   getDefaultRestaurantTime,
@@ -15,6 +17,36 @@ import {
  */
 export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenues = async () => {}) {
   const [completingPoll, setCompletingPoll] = useState(null);
+  const [foodLookupLoading, setFoodLookupLoading] = useState(false);
+  const [foodLookupError, setFoodLookupError] = useState(null);
+
+  const restaurantDiscovery = useVenueDiscovery({
+    enabled: Boolean(completingPoll),
+    venueType: "restaurant",
+  });
+
+  const refreshFoodInformation = useCallback(async (venueId, pollId) => {
+    setFoodLookupLoading(true);
+    setFoodLookupError(null);
+    try {
+      const venue = await requestLastOrders(`api/venues/${encodeURIComponent(venueId)}`, {
+        method: "GET",
+        allowAnonymous: true,
+      });
+      setCompletingPoll((current) => {
+        if (!current || current.key !== venueId || current.poll_id !== pollId) return current;
+        return { ...current, venueHasFood: Boolean(venue?.food) };
+      });
+    } catch (error) {
+      setCompletingPoll((current) => {
+        if (!current || current.key !== venueId || current.poll_id !== pollId) return current;
+        return { ...current, venueHasFood: false };
+      });
+      setFoodLookupError(error instanceof Error ? error.message : "Unable to load current Venue food information.");
+    } finally {
+      setFoodLookupLoading(false);
+    }
+  }, []);
 
   // Handler to initiate poll completion (triggered when user clicks a venue)
   const completeHandler = useCallback(
@@ -23,9 +55,11 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
         return;
       }
       const meet = meetData.meets?.[poll_id];
-      setCompletingPoll(createCompletingPollState(key, venueName, poll_id, meet, venues));
+      const initial = createCompletingPollState(key, venueName, poll_id, meet, venues);
+      setCompletingPoll({ ...initial, venueHasFood: false });
+      void refreshFoodInformation(key, poll_id);
     },
-    [canCompletePoll, meetData.meets, venues]
+    [canCompletePoll, meetData.meets, venues, refreshFoodInformation]
   );
 
   // Extract state from completingPoll for easier access
@@ -38,7 +72,11 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
   const chosenRestaurantId = completingPoll?.restaurantId || "";
   const restaurantTime = completingPoll?.restaurantTime || "";
   // When the poll has no restaurants, fall back to all system restaurants
-  const availableRestaurants = restaurantOptions.length > 0 ? restaurantOptions : allRestaurantVenues;
+  const availableRestaurants = restaurantOptions.length > 0
+    ? restaurantOptions
+    : restaurantDiscovery.options.length > 0
+      ? restaurantDiscovery.options
+      : allRestaurantVenues;
   /** @type {"poll" | "system"} */
   const restaurantSource = restaurantOptions.length > 0 ? "poll" : "system";
 
@@ -49,7 +87,7 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
         return;
       }
 
-      if (!key || !poll_id) {
+      if (!key || !poll_id || foodLookupLoading || foodLookupError) {
         return;
       }
 
@@ -79,6 +117,8 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
       restaurantTime,
       meetData.meets,
       refreshVenues,
+      foodLookupLoading,
+      foodLookupError,
     ]
   );
 
@@ -113,7 +153,12 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
   // Handler to cancel completion flow
   const cancelCompletion = useCallback(() => {
     setCompletingPoll(null);
+    setFoodLookupError(null);
   }, []);
+
+  const retryFoodLookup = useCallback(() => {
+    if (key && poll_id) void refreshFoodInformation(key, poll_id);
+  }, [key, poll_id, refreshFoodInformation]);
 
   return {
     // State for modal display
@@ -125,6 +170,10 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
     restaurantSource,
     chosenRestaurantId,
     restaurantTime,
+    restaurantDiscovery,
+    foodLookupLoading,
+    foodLookupError,
+    retryFoodLookup,
     isCompletingPollBusy: Boolean(completingPoll),
     // Handlers
     completeHandler,

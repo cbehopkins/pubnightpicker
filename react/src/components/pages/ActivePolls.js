@@ -11,7 +11,7 @@ import { useIsMobileView } from "../../hooks/useIsMobileView";
 import { useCompletePolls } from "../../hooks/useCompletePolls";
 import CompletePollModal from "./CompletePollModal";
 
-/** @typedef {{ date?: string, venues?: Record<string, unknown> }} MeetValue */
+/** @typedef {{ date?: string, venues?: Record<string, unknown>, selectedVenueId?: string }} MeetValue */
 /** @typedef {{ meets: Record<string, MeetValue>, dates: Set<string>, sortedByDate: () => Iterable<[string, MeetValue]> }} MeetData */
 /** @typedef {import("../../store").RootState} RootState */
 
@@ -37,7 +37,12 @@ function ActivePolls() {
   );
   const openMeetsState = useOpenMeets(groupId, userId);
   const meetData = toMeetData(openMeetsState.meetData);
-  const venueReads = useVenueReads();
+  const referencedVenueIds = [...meetData.sortedByDate()].flatMap(([, meet]) => {
+    const candidateIds = Object.keys(meet.venues || {});
+    const selectedId = typeof meet.selectedVenueId === "string" ? meet.selectedVenueId : "";
+    return [...candidateIds, selectedId].filter((id) => id && id !== "any");
+  });
+  const venueReads = useVenueReads(referencedVenueIds);
   const venues = venueReads.venues;
   const currentPollDates = meetData.dates;
 
@@ -79,6 +84,10 @@ function ActivePolls() {
           restaurantSource={completePollsState.restaurantSource}
           chosenRestaurantId={completePollsState.chosenRestaurantId}
           restaurantTime={completePollsState.restaurantTime}
+          restaurantDiscovery={completePollsState.restaurantDiscovery}
+          foodLookupLoading={completePollsState.foodLookupLoading}
+          foodLookupError={completePollsState.foodLookupError}
+          retryFoodLookup={completePollsState.retryFoodLookup}
           onRestaurantChange={completePollsState.setRestaurantChoice}
           onRestaurantTimeChange={completePollsState.setRestaurantTime}
           onConfirm={completePollsState.completeThePoll}

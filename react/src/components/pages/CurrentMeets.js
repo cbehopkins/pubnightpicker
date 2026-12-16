@@ -614,7 +614,14 @@ function CurrentMeets() {
   const currentMeetsState = useCurrentMeets(groupId, currUserId);
   const meetData = currentMeetsState.meetData ?? currentMeetsState;
   const currentMeetEntries = [...meetData.sortedByDate()];
-  const venueReads = useVenueReads();
+  const referencedVenueIds = currentMeetEntries.flatMap(([, value]) => {
+    const candidateIds = Object.keys(value.pubs || {});
+    const selectedId = typeof value.selectedVenueId === "string"
+      ? value.selectedVenueId
+      : typeof value.selected === "string" ? value.selected : "";
+    return [...candidateIds, selectedId, value.restaurantId || ""].filter((id) => id && id !== "any");
+  });
+  const venueReads = useVenueReads(referencedVenueIds);
   const venues = venueReads.venues;
   const canReschedule = useRole("canCompletePoll");
   const canDeleteMeet = useRole("canCreatePoll");
@@ -660,6 +667,11 @@ function CurrentMeets() {
             restaurantOptions={rescheduleState.restaurantOptions}
             chosenRestaurantId={rescheduleState.chosenRestaurantId}
             restaurantTime={rescheduleState.restaurantTime}
+            foodLookupLoading={rescheduleState.foodLookupLoading}
+            foodLookupError={rescheduleState.foodLookupError}
+            retryFoodLookup={rescheduleState.retryFoodLookup}
+            mainVenueDiscovery={rescheduleState.mainVenueDiscovery}
+            restaurantDiscovery={rescheduleState.restaurantDiscovery}
             onVenueChange={rescheduleState.setSelectedVenue}
             onRestaurantChange={rescheduleState.setRestaurantChoice}
             onRestaurantTimeChange={rescheduleState.setRestaurantTime}

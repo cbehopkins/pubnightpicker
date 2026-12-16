@@ -106,6 +106,21 @@ vi.mock("../../hooks/useUserPrivateData", () => ({ default: () => null }));
 
 vi.mock("./MeetChatModal", () => ({ default: () => null }));
 
+vi.mock("../../utils/lastOrdersApi", () => ({
+  requestLastOrders: vi.fn(async (path, options) => {
+    const venues = useVenuesMock() || {};
+    if (path === "api/venues") {
+      return {
+        venues: Object.entries(venues)
+          .filter(([, venue]) => venue.venueType === options.query.venue_type)
+          .map(([id, venue]) => ({ id, ...venue })),
+        next_cursor: null,
+      };
+    }
+    return venues[path.replace("api/venues/", "")] || {};
+  }),
+}));
+
 vi.mock("../../firebase", () => {
   throw new Error("CurrentMeets unit tests must not initialise Firebase.");
 });
@@ -541,9 +556,12 @@ describe("CurrentMeets", () => {
 
     fireEvent.click(screen.getByText("Reschedule Meet"));
 
+    await screen.findByRole("option", { name: "The Anchor" });
+    await screen.findByRole("option", { name: "Pizza Town" });
     const selects = screen.getAllByRole("combobox");
     fireEvent.change(selects[0], { target: { value: "venue-alt" } });
     fireEvent.change(selects[1], { target: { value: "venue-restaurant-2" } });
+    await waitFor(() => expect(screen.getByText("Save Changes").disabled).toBe(false));
     fireEvent.click(screen.getByText("Save Changes"));
 
     await waitFor(() => {
@@ -577,8 +595,10 @@ describe("CurrentMeets", () => {
 
     fireEvent.click(screen.getByText("Reschedule Meet"));
 
+    await screen.findByRole("option", { name: "Pizza Town" });
     const selects = screen.getAllByRole("combobox");
     fireEvent.change(selects[1], { target: { value: "venue-restaurant-2" } });
+    await waitFor(() => expect(screen.getByText("Save Changes").disabled).toBe(false));
     fireEvent.click(screen.getByText("Save Changes"));
 
     await waitFor(() => {

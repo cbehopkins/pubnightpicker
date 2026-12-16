@@ -42,6 +42,7 @@ function useRoles(user, loading, error_handler = null) {
   const uid = !loading && typeof user?.uid === "string" && user.uid.length > 0 ? user.uid : null;
   const [state, setState] = useState({ uid: null, roles: {}, status: "loading", errorMessage: null });
   const [attempt, setAttempt] = useState(0);
+  const permissionsWithheld = useRef(false);
   const confirmedSnapshot = useRef({ uid: null, roles: null, graceEligible: false, graceDeadline: null, graceExpired: false });
 
   useEffect(() => {
@@ -110,7 +111,7 @@ function useRoles(user, loading, error_handler = null) {
       }, remaining);
     };
 
-    const preserved = confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
+    const preserved = !permissionsWithheld.current && confirmedSnapshot.current.uid === uid && confirmedSnapshot.current.graceEligible
       ? confirmedSnapshot.current.roles
       : null;
     setState((previous) => {
@@ -126,11 +127,18 @@ function useRoles(user, loading, error_handler = null) {
     });
 
     const onForeground = () => {
-      if (!active || controller.signal.aborted) return;
+      if (!active) return;
+      permissionsWithheld.current = true;
       controller.abort();
       setAttempt((count) => count + 1);
     };
     const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        permissionsWithheld.current = true;
+        controller.abort();
+        setState({ uid, roles: {}, status: "loading", errorMessage: null });
+        return;
+      }
       if (document.visibilityState === "visible") onForeground();
     };
 
@@ -155,6 +163,7 @@ function useRoles(user, loading, error_handler = null) {
           clearTimeout(graceTimer);
           graceTimer = null;
         }
+        permissionsWithheld.current = false;
         confirmedSnapshot.current = { uid, roles: permissions, graceEligible: true, graceDeadline: null, graceExpired: false };
         setState({ uid, roles: permissions, status: "ready", errorMessage: null });
         error_handler?.(null);

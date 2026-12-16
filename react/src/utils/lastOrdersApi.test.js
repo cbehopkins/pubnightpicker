@@ -16,6 +16,36 @@ afterEach(() => {
 });
 
 describe("streamLastOrders", () => {
+    it("does not start while hidden and restarts once without duplicate callbacks on return", async () => {
+        let visibilityState = "hidden";
+        vi.stubGlobal("document", {
+            visibilityState,
+            addEventListener: vi.fn((eventName, listener) => {
+                document.listener = listener;
+            }),
+            removeEventListener: vi.fn(),
+        });
+        fetchEventSourceMock.mockImplementation((_url, options) => {
+            options.onmessage?.({ event: "permissions", data: "{}" });
+            return Promise.resolve();
+        });
+        const onmessage = vi.fn();
+
+        await streamLastOrders("api/permissions/stream", {
+            allowAnonymous: true,
+            signal: new AbortController().signal,
+            onmessage,
+        });
+
+        expect(fetchEventSourceMock).not.toHaveBeenCalled();
+
+        visibilityState = "visible";
+        document.visibilityState = "visible";
+        document.listener();
+
+        expect(fetchEventSourceMock).toHaveBeenCalledOnce();
+    });
+
     it("allows an anonymous stream when optional authentication is enabled", async () => {
         let capturedOptions;
         fetchEventSourceMock.mockImplementation((_url, options) => {

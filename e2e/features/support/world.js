@@ -38,6 +38,16 @@ class BrowserWorld extends World {
     this.pushIdentities ??= new Map();
     this.pushIdentities.set(name, await installPushBoundary(context, this.pushPermissionResponses?.get(name) ?? "denied"));
     const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Network.enable");
+    const networkObservation = { requestCount: 0, responseBodyBytes: 0 };
+    cdp.on("Network.requestWillBeSent", () => {
+      networkObservation.requestCount += 1;
+    });
+    cdp.on("Network.dataReceived", (event) => {
+      networkObservation.responseBodyBytes += event.dataLength;
+    });
+    page.__networkObservation = networkObservation;
     const activeStreams = new Map();
     this.activeStreamRequests.set(name, activeStreams);
     page.on("request", (request) => {
@@ -67,6 +77,18 @@ class BrowserWorld extends World {
     });
     this.actors.set(name, page);
     return page;
+  }
+
+  resetNetworkObservation(name = "default") {
+    const observation = this.actors?.get(name)?.__networkObservation;
+    if (observation) {
+      observation.requestCount = 0;
+      observation.responseBodyBytes = 0;
+    }
+  }
+
+  getNetworkObservation(name = "default") {
+    return { ...(this.actors?.get(name)?.__networkObservation ?? { requestCount: 0, responseBodyBytes: 0 }) };
   }
 
   async closeBrowser() {

@@ -17,6 +17,7 @@ import { DEFAULT_VENUE_TYPE, VENUE_TYPE_OPTIONS, getVenueTypeLabel } from "../..
 import { getUserFacingErrorMessage } from "../../permissions";
 import { notifyError } from "../../utils/notify";
 import MeetChatModal from "../pages/MeetChatModal";
+import { useVenueDiscovery } from "../../hooks/useVenueDiscovery";
 
 /** @typedef {"all" | "pub" | "restaurant" | "event"} VenueType */
 
@@ -124,12 +125,15 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
 
     const [selectedVenue, setSelectedVenue] = useState("");
     const [manualAddWarning, setManualAddWarning] = useState("");
-    const filteredVenueOptions = filterVenueList(
-        venues,
-        poll_data.venues,
-        venueFilters,
-        venueAntiFilters,
-        venueTypeFilter
+    const venueDiscovery = useVenueDiscovery({
+        enabled: isAddVenueOpen && activeMode === "edit",
+        positiveFilters: venueFilters,
+        negativeFilters: venueAntiFilters,
+        venueType: venueTypeFilter,
+        excludeIds: Object.keys(poll_data.venues || {}),
+    });
+    const filteredVenueOptions = Object.fromEntries(
+        venueDiscovery.options.map((venue) => [venue.id, venue])
     );
     const closeAddVenue = useCallback(() => {
         setIsAddVenueOpen(false);
@@ -156,8 +160,8 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
             try {
                 await addVenueToMeet(selectedVenue, poll_id);
                 closeAddVenue();
-                if (venues[selectedVenue]?.banned) {
-                    const selectedVenueName = venues[selectedVenue]?.name || "Selected venue";
+                if (filteredVenueOptions[selectedVenue]?.banned) {
+                    const selectedVenueName = filteredVenueOptions[selectedVenue]?.name || "Selected venue";
                     setManualAddWarning(`${selectedVenueName} is marked as banned. Please only keep it in the poll if you really need to.`);
                     return;
                 }
@@ -167,7 +171,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                 notifyError(getUserFacingErrorMessage(error, "Unable to add the venue to this poll."));
             }
         },
-        [selectedVenue, poll_id, venues, closeAddVenue, filteredVenueOptions]
+        [selectedVenue, poll_id, closeAddVenue, filteredVenueOptions]
     );
 
     const { handleAutopopulate, isLoading: isAutopopulateLoading } = useAutopopulateAction(poll_id);
@@ -232,10 +236,10 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                     {manualAddWarning && <div className="alert alert-warning mt-2 py-2" role="alert">{manualAddWarning}</div>}
                     <div className={styles.editActions}>
                         {canAddVenue && <AutopopulateButton
-                                isLoading={isAutopopulateLoading}
-                                isEnabled={true}
-                                onAutopopulate={handleAutopopulate}
-                            />}
+                            isLoading={isAutopopulateLoading}
+                            isEnabled={true}
+                            onAutopopulate={handleAutopopulate}
+                        />}
                         {canDeletePoll && (
                             <Button
                                 type="button"
@@ -269,7 +273,10 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                             {VENUE_TYPE_OPTIONS.map((venueType) => <option key={venueType} value={venueType}>{getVenueTypeLabel(venueType)}</option>)}
                         </select>
                     </div>
+                    {venueDiscovery.errorMessage && <div className="alert alert-warning py-2" role="alert">{venueDiscovery.errorMessage} <Button type="button" variant="outline-secondary" className="btn-sm ms-2" onClick={venueDiscovery.retry}>Retry</Button></div>}
+                    {venueDiscovery.isLoading && <p role="status">Loading Venues...</p>}
                     <label>Venue <VenueOptions venues={filteredVenueOptions} selectVenueHandler={selectVenueHandler} /></label>
+                    {venueDiscovery.nextCursor && <Button type="button" variant="outline-secondary" className="mt-2" onClick={venueDiscovery.loadMore} disabled={venueDiscovery.isLoading}>Load more venues</Button>}
                 </Modal.Body>
                 <Modal.Footer><Button type="button" variant="secondary" onClick={closeAddVenue}>Cancel</Button><Button type="button" onClick={addNewVenueToPoll} disabled={!Object.hasOwn(filteredVenueOptions, selectedVenue)}>Add venue</Button></Modal.Footer>
             </Modal>

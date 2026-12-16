@@ -2,84 +2,84 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { requestLastOrders } from "../utils/lastOrdersApi";
 import { normalizeVenue } from "../utils/venueModel";
 
-export function useVenueReads() {
+export function useVenueReads(referencedIds = []) {
   const controllerRef = useRef(null);
-  const hasSnapshotRef = useRef(false);
+  const cacheRef = useRef(new Map());
   const [state, setState] = useState({
     venues: {},
-    isLoading: true,
+    isLoading: false,
     isStale: false,
     errorMessage: null,
   });
 
-  const refresh = useCallback(async () => {
-    controllerRef.current?.abort();
+  const stableIds = [...new Set(referencedIds.filter((id) => typeof id === "string" && id))].sort();
+  const referenceKey = stableIds.join("\u001f");
+
+  const refresh = useCallback(async (force = false) => {
     const controller = new AbortController();
+    controllerRef.current?.abort();
     controllerRef.current = controller;
-    setState((current) => ({
-      ...current,
-      isLoading: true,
-      isStale: hasSnapshotRef.current,
-      errorMessage: null,
-    }));
 
-    try {
-      const venues = {};
-      let cursor = null;
+    if (stableIds.length === 0) {
+      setState({ venues: Object.fromEntries(cacheRef.current), isLoading: false, isStale: false, errorMessage: null });
+      return;
+    }
 
-      do {
-        const query = { limit: "100", ...(cursor ? { cursor } : {}) };
-        const page = await requestLastOrders("api/venues", {
+    const missingIds = force
+      ? stableIds
+      : stableIds.filter((id) => !cacheRef.current.has(id));
+    if (missingIds.length === 0) {
+      setState({ venues: Object.fromEntries(cacheRef.current), isLoading: false, isStale: false, errorMessage: null });
+      return;
+    }
+
+    setState((current) => ({ ...current, isLoading: true, errorMessage: null }));
+    const failures = [];
+
+    await Promise.all(missingIds.map(async (id) => {
+      try {
+        const venue = await requestLastOrders(`api/venues/${encodeURIComponent(id)}`, {
           method: "GET",
           allowAnonymous: true,
-          query,
           signal: controller.signal,
         });
-
-        if (!page || !Array.isArray(page.venues) ||
-          !(page.next_cursor === null || (typeof page.next_cursor === "string" && page.next_cursor.length > 0))) {
-          throw new Error("Last Orders returned an invalid Venue list.");
+        if (!venue || typeof venue.id !== "string" || venue.id !== id) {
+          failures.push({ id, message: "Last Orders returned an invalid Venue response." });
+          return;
         }
-
-        for (const venue of page.venues) {
-          if (!venue || typeof venue.id !== "string" || !venue.id || Object.hasOwn(venues, venue.id)) {
-            throw new Error("Last Orders returned an invalid Venue list.");
-          }
-          const normalized = normalizeVenue(venue);
-          if (!normalized) {
-            throw new Error("Last Orders returned an invalid Venue list.");
-          }
-          venues[venue.id] = normalized;
+        const normalized = normalizeVenue(venue);
+        if (!normalized) {
+          failures.push({ id, message: "Last Orders returned an invalid Venue response." });
+          return;
         }
+        cacheRef.current.set(id, normalized);
+      } catch (error) {
+        failures.push({ id, message: error instanceof Error ? error.message : "Unable to load Venue details." });
+      }
+    }));
 
-        cursor = page.next_cursor;
-      } while (cursor);
-
-      if (controllerRef.current !== controller || controller.signal.aborted) return;
-      hasSnapshotRef.current = true;
-      setState({ venues, isLoading: false, isStale: false, errorMessage: null });
-    } catch (error) {
-      if (controllerRef.current !== controller || controller.signal.aborted) return;
-      setState((current) => ({
-        ...current,
-        isLoading: false,
-        isStale: hasSnapshotRef.current,
-        errorMessage: error instanceof Error ? error.message : "Unable to load Venues.",
-      }));
-    }
-  }, []);
+    if (controllerRef.current !== controller || controller.signal.aborted) return;
+    setState({
+      venues: Object.fromEntries(cacheRef.current),
+      isLoading: false,
+      isStale: failures.length > 0,
+      errorMessage: failures.length === 1
+        ? `${failures[0].message} Venue ${failures[0].id} could not be loaded.`
+        : failures.length > 1
+          ? `${failures.length} Venue lookups failed. Retry to load them again.`
+          : null,
+    });
+  }, [referenceKey]);
 
   useEffect(() => {
-    refresh();
+    refresh(false);
     return () => {
       controllerRef.current?.abort();
       controllerRef.current = null;
     };
   }, [refresh]);
 
-  return {
-    ...state,
-    retry: refresh,
-    refresh,
-  };
+  const retry = useCallback(async () => refresh(true), [refresh]);
+
+  return { ...state, retry, refresh };
 }

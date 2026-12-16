@@ -17,6 +17,8 @@ export function streamLastOrders(path, { allowAnonymous = false, query = null, .
         throw new LastOrdersApiError("signed_out", "Please sign in before contacting Last Orders.");
     }
     const userID = user?.uid;
+    const callerSignal = options.signal;
+    const { signal: _callerSignal, ...fetchOptions } = options;
     const authenticatedFetch = async (input, init = {}) => {
         init.signal?.throwIfAborted();
         if (auth.currentUser?.uid !== userID) {
@@ -47,15 +49,66 @@ export function streamLastOrders(path, { allowAnonymous = false, query = null, .
             redirect: "error",
         });
     };
-    return fetchEventSource(lastOrdersApiURL(path, query), {
-        ...options,
-        headers: { Accept: "text/event-stream", ...options.headers },
-        credentials: "omit",
-        cache: "no-store",
-        redirect: "error",
-        openWhenHidden: true,
-        fetch: authenticatedFetch,
-    });
+
+    let internalController = null;
+    let closed = false;
+
+    const start = () => {
+        if (closed || callerSignal?.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return null;
+        internalController?.abort();
+        internalController = new AbortController();
+        const guardedOptions = {
+            ...fetchOptions,
+            onopen: async (response) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                if (fetchOptions.onopen) await fetchOptions.onopen(response);
+            },
+            onmessage: (event) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                fetchOptions.onmessage?.(event);
+            },
+            onclose: () => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                fetchOptions.onclose?.();
+            },
+            onerror: (error) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                return fetchOptions.onerror?.(error);
+            },
+        };
+        const streamPromise = fetchEventSource(lastOrdersApiURL(path, query), {
+            ...guardedOptions,
+            signal: internalController.signal,
+            headers: { Accept: "text/event-stream", ...fetchOptions.headers },
+            credentials: "omit",
+            cache: "no-store",
+            redirect: "error",
+            openWhenHidden: true,
+            fetch: authenticatedFetch,
+        });
+        return Promise.resolve(streamPromise).catch(() => undefined);
+    };
+
+    const onVisibilityChange = () => {
+        if (typeof document === "undefined") return;
+        if (document.visibilityState === "hidden") {
+            internalController?.abort();
+            internalController = null;
+        } else {
+            start();
+        }
+    };
+
+    const stop = () => {
+        closed = true;
+        internalController?.abort();
+        internalController = null;
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    callerSignal?.addEventListener("abort", stop, { once: true });
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+    return start() || Promise.resolve();
 }
 
 export async function requestLastOrders(path, {
