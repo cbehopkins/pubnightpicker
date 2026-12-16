@@ -15,6 +15,7 @@ let state = initialState;
 let source = null;
 let hasSnapshot = false;
 let hasLoggedStreamError = false;
+let visibilityListener = null;
 const subscribers = new Set();
 
 function publish(nextState) {
@@ -32,6 +33,7 @@ function markStreamError(message) {
 }
 
 function startStream() {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
   try {
     const url = lastOrdersApiURL("api/venues/stream");
     const eventSource = new EventSource(url);
@@ -113,11 +115,25 @@ function retryStream() {
 function subscribe(subscriber) {
   subscribers.add(subscriber);
   if (subscribers.size === 1) {
+    visibilityListener = () => {
+      if (document.visibilityState === "hidden") {
+        source?.close();
+        source = null;
+      } else if (!source) {
+        hasLoggedStreamError = false;
+        startStream();
+      }
+    };
+    document.addEventListener("visibilitychange", visibilityListener);
     startStream();
   }
   return () => {
     subscribers.delete(subscriber);
     if (subscribers.size === 0) {
+      if (visibilityListener) {
+        document.removeEventListener("visibilitychange", visibilityListener);
+        visibilityListener = null;
+      }
       source?.close();
       source = null;
       hasSnapshot = false;
