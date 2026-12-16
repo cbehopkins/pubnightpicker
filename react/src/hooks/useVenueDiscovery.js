@@ -53,7 +53,7 @@ export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negat
                 .filter((venue) => venue && typeof venue.id === "string" && !excludeIds.includes(venue.id))
                 .map((venue) => {
                     const normalized = normalizeVenue(venue);
-                    return normalized ? { id: venue.id, name: normalized.name || venue.id } : null;
+                    return normalized ? { ...normalized, id: venue.id, name: normalized.name || venue.id } : null;
                 })
                 .filter(Boolean);
 

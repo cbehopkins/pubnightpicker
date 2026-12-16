@@ -133,7 +133,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         excludeIds: Object.keys(poll_data.venues || {}),
     });
     const filteredVenueOptions = Object.fromEntries(
-        venueDiscovery.options.map((venue) => [venue.id, { name: venue.name }])
+        venueDiscovery.options.map((venue) => [venue.id, venue])
     );
     const closeAddVenue = useCallback(() => {
         setIsAddVenueOpen(false);
@@ -160,8 +160,8 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
             try {
                 await addVenueToMeet(selectedVenue, poll_id);
                 closeAddVenue();
-                if (venues[selectedVenue]?.banned) {
-                    const selectedVenueName = venues[selectedVenue]?.name || "Selected venue";
+                if (filteredVenueOptions[selectedVenue]?.banned) {
+                    const selectedVenueName = filteredVenueOptions[selectedVenue]?.name || "Selected venue";
                     setManualAddWarning(`${selectedVenueName} is marked as banned. Please only keep it in the poll if you really need to.`);
                     return;
                 }
@@ -171,7 +171,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                 notifyError(getUserFacingErrorMessage(error, "Unable to add the venue to this poll."));
             }
         },
-        [selectedVenue, poll_id, venues, closeAddVenue, filteredVenueOptions]
+        [selectedVenue, poll_id, closeAddVenue, filteredVenueOptions]
     );
 
     const { handleAutopopulate, isLoading: isAutopopulateLoading } = useAutopopulateAction(poll_id);

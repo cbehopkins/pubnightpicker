@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { Provider } from "react-redux";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ActivePoll from "./ActivePoll";
+import ActivePolls from "../pages/ActivePolls";
 import { store } from "../../store";
 import { authAdded, clearAuth, setRoles, setRolesStatus } from "../../store/authSlice";
 import { setGroupId } from "../../store/groupSlice";
@@ -20,6 +21,9 @@ vi.mock("../../utils/lastOrdersApi", () => ({
   streamLastOrders: streamMock,
 }));
 
+vi.mock("./NewPoll", () => ({ default: () => null }));
+vi.mock("../pages/CompletePollModal", () => ({ default: () => null }));
+
 describe("Active Poll workflow", () => {
   beforeEach(() => {
     attendanceStreamOptions = null;
@@ -27,9 +31,10 @@ describe("Active Poll workflow", () => {
     store.dispatch(setRoles({ canVote: true, canAddPubToPoll: true }));
     store.dispatch(setRolesStatus({ status: "ready" }));
     store.dispatch(setGroupId("group-1"));
-    requestMock.mockImplementation(async (path) => {
+    requestMock.mockImplementation(async (path, options) => {
       if (path.endsWith("/votes")) return { options: [], selected_option_ids: [] };
       if (path.endsWith("/attendance")) return { meet_id: "meet-1", cursor: "cursor", entries: {}, participants: {} };
+      if (path === "api/venues") return { venues: options.query.food === "true" ? [] : [{ id: "anchor", name: "The Anchor" }, { id: "mill", name: "The Mill", food: false }], next_cursor: null };
       return {};
     });
     streamMock.mockImplementation((path, options) => {
@@ -43,6 +48,32 @@ describe("Active Poll workflow", () => {
     store.dispatch(clearAuth());
     store.dispatch(setGroupId(null));
     vi.clearAllMocks();
+  });
+
+  it("shows a streamed Event candidate using its current Venue name", async () => {
+    let openStreamOptions;
+    streamMock.mockImplementation((path, options) => {
+      if (path === "api/meets/group-1/open/stream") openStreamOptions = options;
+      return new Promise((resolve) => options.signal.addEventListener("abort", resolve, { once: true }));
+    });
+    requestMock.mockImplementation(async (path) => {
+      if (path === "api/venues/event-1") return { id: "event-1", name: "Journey Event", venue_type: "event" };
+      if (path.endsWith("/votes")) return { options: [], selected_option_ids: [] };
+      if (path.endsWith("/attendance")) return { meet_id: "meet-1", cursor: "cursor", entries: {}, participants: {} };
+      return {};
+    });
+
+    render(<Provider store={store}><ActivePolls /></Provider>);
+    await waitFor(() => expect(openStreamOptions).toBeDefined());
+    act(() => openStreamOptions.onmessage({
+      event: "open_meets",
+      data: JSON.stringify({
+        cursor: "cursor-1",
+        meets: [{ id: "meet-1", date: "2099-12-17", voting_complete: false, venue: null, candidate_venue_ids: ["event-1"], previous_venue_ids: [], restaurant_id: null, restaurant_time: null }],
+      }),
+    }));
+
+    expect(await screen.findByRole("row", { name: /Journey Event/ })).toBeTruthy();
   });
 
   it("keeps venue management in the editor's Edit venues tab", () => {
@@ -103,6 +134,7 @@ describe("Active Poll workflow", () => {
     const dialog = screen.getByRole("dialog", { name: "Add a venue" });
     expect(within(dialog).getByRole("combobox", { name: "Filter by venue type:" })).toBeTruthy();
     expect(within(dialog).getByRole("combobox", { name: "Venue" })).toBeTruthy();
+    await within(dialog).findByRole("option", { name: "The Mill" });
     expect(within(dialog).queryByRole("option", { name: "The Anchor" })).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Venue"), { target: { value: "mill" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add venue" }));
@@ -110,26 +142,51 @@ describe("Active Poll workflow", () => {
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith("api/meet/meet-1/candidates/mill", { method: "PUT" }));
   });
 
+  it("warns when a discovered banned Venue is added", async () => {
+    requestMock.mockImplementation(async (path) => {
+      if (path === "api/venues") return { venues: [{ id: "mill", name: "The Mill", banned: true }], next_cursor: null };
+      if (path.endsWith("/votes")) return { options: [], selected_option_ids: [] };
+      if (path.endsWith("/attendance")) return { meet_id: "meet-1", cursor: "cursor", entries: {}, participants: {} };
+      return {};
+    });
+    render(<Provider store={store}><ActivePoll poll_id="meet-1" poll_data={{ date: "2026-12-18", venues: {} }} venues={{}} on_complete={vi.fn()} /></Provider>);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
+    const dialog = screen.getByRole("dialog", { name: "Add a venue" });
+    await within(dialog).findByRole("option", { name: "The Mill" });
+    fireEvent.change(within(dialog).getByLabelText("Venue"), { target: { value: "mill" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add venue" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The Mill is marked as banned");
+  });
+
   it("clears the selection when the add-venue dialog is cancelled", async () => {
     render(<Provider store={store}><ActivePoll poll_id="meet-1" poll_data={{ date: "2026-12-18", venues: { anchor: true } }} venues={{ anchor: { name: "The Anchor" }, mill: { name: "The Mill" } }} on_complete={vi.fn()} /></Provider>);
     fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
     fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
     let dialog = screen.getByRole("dialog", { name: "Add a venue" });
+    await within(dialog).findByRole("option", { name: "The Mill" });
     fireEvent.change(within(dialog).getByLabelText("Venue"), { target: { value: "mill" } });
+    expect(within(dialog).getByRole("button", { name: "Add venue" }).disabled).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add a venue" })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
     dialog = screen.getByRole("dialog", { name: "Add a venue" });
+    await within(dialog).findByRole("option", { name: "The Mill" });
     expect(within(dialog).getByRole("button", { name: "Add venue" }).disabled).toBe(true);
   });
 
-  it("does not add a previously selected venue that the filters now exclude", () => {
+  it("does not add a previously selected venue that the filters now exclude", async () => {
     render(<Provider store={store}><ActivePoll poll_id="meet-1" poll_data={{ date: "2026-12-18", venues: { anchor: true } }} venues={{ anchor: { name: "The Anchor" }, mill: { name: "The Mill", food: false } }} on_complete={vi.fn()} /></Provider>);
     fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
     fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
     const dialog = screen.getByRole("dialog", { name: "Add a venue" });
+    await within(dialog).findByRole("option", { name: "The Mill" });
     fireEvent.change(within(dialog).getByLabelText("Venue"), { target: { value: "mill" } });
+    expect(within(dialog).getByRole("button", { name: "Add venue" }).disabled).toBe(false);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Food" }));
+    await waitFor(() => expect(within(dialog).queryByRole("option", { name: "The Mill" })).toBeNull());
     expect(within(dialog).getByRole("button", { name: "Add venue" }).disabled).toBe(true);
   });
 

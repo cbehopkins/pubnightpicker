@@ -60,6 +60,25 @@ vi.mock("../../hooks/useRole", () => {
   };
 });
 
+vi.mock("../../utils/lastOrdersApi", () => ({
+  requestLastOrders: vi.fn(async (path) => {
+    const venues = useVenuesMock() || {};
+    if (path === "api/venues") {
+      return {
+        venues: Object.entries(venues)
+          .filter(([, venue]) => venue.venueType === "restaurant")
+          .map(([id, venue]) => ({ id, ...venue })),
+        next_cursor: null,
+      };
+    }
+    return venues[path.replace("api/venues/", "")] || {};
+  }),
+}));
+
+vi.mock("../../firebase", () => {
+  throw new Error("ActivePolls unit tests must not initialise Firebase.");
+});
+
 vi.mock("../UI/NewPoll", () => {
   return {
     default: () => <div data-testid="new-poll" />,
@@ -87,14 +106,14 @@ vi.mock("../UI/ActivePoll", () => {
 
 vi.mock("./CompletePollModal", () => {
   return {
-    default: ({ availableRestaurants, pubHasFood, onRestaurantChange, onRestaurantTimeChange, onConfirm, onCancel }) => {
+    default: ({ availableRestaurants, venueHasFood, foodLookupLoading, foodLookupError, onRestaurantChange, onRestaurantTimeChange, onConfirm, onCancel }) => {
       return (
         <div data-testid="complete-poll-modal">
-          {!pubHasFood && availableRestaurants.length > 1 && (
+          {!venueHasFood && availableRestaurants.length > 1 && (
             <button onClick={() => onRestaurantChange("r2")}>pick-r2</button>
           )}
           <button onClick={() => onRestaurantTimeChange("19:00")}>set-time-19-00</button>
-          <button onClick={onConfirm}>confirm-complete</button>
+          <button disabled={foodLookupLoading || Boolean(foodLookupError)} onClick={onConfirm}>confirm-complete</button>
           <button onClick={onCancel}>cancel-complete</button>
         </div>
       );
@@ -274,6 +293,7 @@ describe("ActivePolls", () => {
     render(<ActivePolls />);
 
     fireEvent.click(screen.getByText("trigger-complete"));
+    await waitFor(() => expect(screen.getByText("confirm-complete").disabled).toBe(false));
     fireEvent.click(screen.getByText("confirm-complete"));
 
     await waitFor(() => {
@@ -298,6 +318,7 @@ describe("ActivePolls", () => {
     render(<ActivePolls />);
 
     fireEvent.click(screen.getByText("trigger-complete"));
+    await waitFor(() => expect(screen.getByText("confirm-complete").disabled).toBe(false));
     fireEvent.click(screen.getByText("confirm-complete"));
 
     await waitFor(() => {
@@ -323,6 +344,7 @@ describe("ActivePolls", () => {
     render(<ActivePolls />);
 
     fireEvent.click(screen.getByText("trigger-complete"));
+    await waitFor(() => expect(screen.getByText("confirm-complete").disabled).toBe(false));
     fireEvent.click(screen.getByText("confirm-complete"));
 
     await waitFor(() => {
@@ -333,6 +355,7 @@ describe("ActivePolls", () => {
 
     fireEvent.click(screen.getByText("trigger-complete"));
     fireEvent.click(screen.getByText("pick-r2"));
+    await waitFor(() => expect(screen.getByText("confirm-complete").disabled).toBe(false));
     fireEvent.click(screen.getByText("confirm-complete"));
 
     await waitFor(() => {
@@ -357,6 +380,7 @@ describe("ActivePolls", () => {
 
     fireEvent.click(screen.getByText("trigger-complete"));
     fireEvent.click(screen.getByText("set-time-19-00"));
+    await waitFor(() => expect(screen.getByText("confirm-complete").disabled).toBe(false));
     fireEvent.click(screen.getByText("confirm-complete"));
 
     await waitFor(() => {
