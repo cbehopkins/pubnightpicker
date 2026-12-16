@@ -13,6 +13,10 @@ import useBackendPing from "../../hooks/useBackendPing";
  *  venueHasFood: boolean,
  *  availableRestaurants: VenueOption[],
  *  restaurantSource: "poll" | "system",
+  restaurantDiscovery?: { nextCursor: string | null, isLoading: boolean, errorMessage: string | null, loadMore: () => void, retry: () => void },
+  foodLookupLoading?: boolean,
+  foodLookupError?: string | null,
+  retryFoodLookup?: () => void,
  *  chosenRestaurantId: string,
  *  restaurantTime: string,
  *  onRestaurantChange: (restaurantId: string) => void,
@@ -27,6 +31,10 @@ function CompletePollModal({
   venueHasFood,
   availableRestaurants,
   restaurantSource,
+  restaurantDiscovery,
+  foodLookupLoading = false,
+  foodLookupError = null,
+  retryFoodLookup = () => {},
   chosenRestaurantId,
   restaurantTime,
   onRestaurantChange,
@@ -101,7 +109,6 @@ function CompletePollModal({
     <VenueAssignmentModal
       title="Complete Poll"
       subtitle="Confirm the venue and food plan. The Last Orders API check confirms connectivity only; it does not confirm whether Meet notifications were processed."
-      footerStatusNode={<span role={statusRole} className={`badge ${badgeClassName}`}>{statusLabel}</span>}
       mainVenueLabel="Selected venue"
       mainVenueName={venueName}
       onMainVenueChange={() => { }}
@@ -111,11 +118,18 @@ function CompletePollModal({
       restaurantLabel={restaurantSectionLabel}
       restaurantOptions={availableRestaurants}
       restaurantHelpText="Choose a restaurant if the group is eating separately. Leave this as No restaurant to skip it."
+      restaurantLoadError={restaurantDiscovery?.errorMessage || null}
+      onRestaurantRetry={restaurantDiscovery?.retry}
+      onRestaurantLoadMore={restaurantDiscovery?.loadMore}
+      restaurantLoading={restaurantDiscovery?.isLoading || false}
+      hasMoreRestaurants={Boolean(restaurantDiscovery?.nextCursor)}
       chosenRestaurantId={chosenRestaurantId}
       restaurantTime={restaurantTime}
       timeHelpText="Defaults to 18:30, but you can adjust it before confirming."
       footerNote="Saving without a restaurant leaves the completed poll without restaurant details."
-      confirmDisabled={isPingPending}
+      statusNode={foodLookupLoading ? <span className="badge bg-secondary" role="status">Checking current Venue food information...</span> : foodLookupError ? <span className="badge bg-danger" role="alert">Food information unavailable</span> : undefined}
+      footerStatusNode={<div className="d-flex flex-column align-items-end gap-1"><span role={statusRole} className={`badge ${badgeClassName}`}>{statusLabel}</span>{foodLookupError && <button type="button" className="btn btn-outline-secondary btn-sm" onClick={retryFoodLookup}>Retry food information</button>}</div>}
+      confirmDisabled={isPingPending || foodLookupLoading || Boolean(foodLookupError)}
       onRestaurantChange={onRestaurantChange}
       onRestaurantTimeChange={onRestaurantTimeChange}
       onConfirm={handleConfirm}
