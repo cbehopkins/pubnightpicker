@@ -667,6 +667,11 @@ function CurrentMeets() {
             restaurantOptions={rescheduleState.restaurantOptions}
             chosenRestaurantId={rescheduleState.chosenRestaurantId}
             restaurantTime={rescheduleState.restaurantTime}
+            foodLookupLoading={rescheduleState.foodLookupLoading}
+            foodLookupError={rescheduleState.foodLookupError}
+            retryFoodLookup={rescheduleState.retryFoodLookup}
+            mainVenueDiscovery={rescheduleState.mainVenueDiscovery}
+            restaurantDiscovery={rescheduleState.restaurantDiscovery}
             onVenueChange={rescheduleState.setSelectedVenue}
             onRestaurantChange={rescheduleState.setRestaurantChoice}
             onRestaurantTimeChange={rescheduleState.setRestaurantTime}

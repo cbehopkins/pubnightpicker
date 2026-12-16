@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 import { rescheduleMeet } from "../dbtools/polls";
 import { getUserFacingErrorMessage } from "../permissions";
 import { notifyError } from "../utils/notify";
+import { requestLastOrders } from "../utils/lastOrdersApi";
+import { useVenueDiscovery } from "./useVenueDiscovery";
 import {
   getAllMainVenueOptions,
   getAllRestaurantVenues,
@@ -22,6 +24,43 @@ function createReschedulingMeetState(meetId, currentVenueId, restaurantId, resta
 
 export function useRescheduleMeet(venues, canReschedule, refreshVenues = async () => {}) {
   const [reschedulingMeet, setReschedulingMeet] = useState(null);
+  const [selectedVenueHasFood, setSelectedVenueHasFood] = useState(false);
+  const [foodLookupLoading, setFoodLookupLoading] = useState(false);
+  const [foodLookupError, setFoodLookupError] = useState(null);
+
+  const mainVenueDiscovery = useVenueDiscovery({
+    enabled: Boolean(reschedulingMeet),
+    venueType: "pub",
+  });
+  const restaurantDiscovery = useVenueDiscovery({
+    enabled: Boolean(reschedulingMeet),
+    venueType: "restaurant",
+  });
+
+  const refreshFoodInformation = useCallback(async (venueId, meetId) => {
+    if (!venueId) {
+      setSelectedVenueHasFood(false);
+      setFoodLookupError(null);
+      setFoodLookupLoading(false);
+      return;
+    }
+    setFoodLookupLoading(true);
+    setFoodLookupError(null);
+    setSelectedVenueHasFood(false);
+    try {
+      const venue = await requestLastOrders(`api/venues/${encodeURIComponent(venueId)}`, {
+        method: "GET",
+        allowAnonymous: true,
+      });
+      setReschedulingMeet((current) => current?.meetId === meetId ? current : current);
+      setSelectedVenueHasFood(Boolean(venue?.food));
+    } catch (error) {
+      setSelectedVenueHasFood(false);
+      setFoodLookupError(error instanceof Error ? error.message : "Unable to load current Venue food information.");
+    } finally {
+      setFoodLookupLoading(false);
+    }
+  }, []);
 
   const openRescheduleModal = useCallback((meetId, currentVenueId, restaurantId, restaurantTime) => {
     if (!canReschedule) {
@@ -31,7 +70,8 @@ export function useRescheduleMeet(venues, canReschedule, refreshVenues = async (
     setReschedulingMeet(
       createReschedulingMeetState(meetId, currentVenueId, restaurantId, restaurantTime, venues)
     );
-  }, [canReschedule, venues]);
+    void refreshFoodInformation(currentVenueId, meetId);
+  }, [canReschedule, venues, refreshFoodInformation]);
 
   const setSelectedVenue = useCallback((venueId) => {
     setReschedulingMeet((prev) => {
@@ -39,12 +79,13 @@ export function useRescheduleMeet(venues, canReschedule, refreshVenues = async (
         return prev;
       }
 
+      if (prev) void refreshFoodInformation(venueId, prev.meetId);
       return {
         ...prev,
         selectedVenueId: venueId,
       };
     });
-  }, []);
+  }, [refreshFoodInformation]);
 
   const setRestaurantChoice = useCallback((restaurantId) => {
     setReschedulingMeet((prev) => {
@@ -75,10 +116,17 @@ export function useRescheduleMeet(venues, canReschedule, refreshVenues = async (
 
   const cancelReschedule = useCallback(() => {
     setReschedulingMeet(null);
+    setFoodLookupError(null);
   }, []);
 
+  const retryFoodLookup = useCallback(() => {
+    if (reschedulingMeet?.selectedVenueId) {
+      void refreshFoodInformation(reschedulingMeet.selectedVenueId, reschedulingMeet.meetId);
+    }
+  }, [reschedulingMeet, refreshFoodInformation]);
+
   const saveReschedule = useCallback(async () => {
-    if (!canReschedule || !reschedulingMeet?.meetId || !reschedulingMeet?.selectedVenueId) {
+    if (!canReschedule || !reschedulingMeet?.meetId || !reschedulingMeet?.selectedVenueId || foodLookupLoading || foodLookupError) {
       return;
     }
 
@@ -95,17 +143,21 @@ export function useRescheduleMeet(venues, canReschedule, refreshVenues = async (
     } catch (error) {
       notifyError(getUserFacingErrorMessage(error, "Unable to reschedule this meet."));
     }
-  }, [canReschedule, reschedulingMeet, refreshVenues]);
+  }, [canReschedule, reschedulingMeet, refreshVenues, foodLookupLoading, foodLookupError]);
 
   const selectedVenueId = reschedulingMeet?.selectedVenueId || "";
-  const selectedVenueHasFood = Boolean(selectedVenueId && venues?.[selectedVenueId]?.food);
 
   return {
     reschedulingMeet,
     selectedVenueId,
     selectedVenueHasFood,
-    mainVenueOptions: reschedulingMeet?.mainVenueOptions || [],
-    restaurantOptions: reschedulingMeet?.restaurantOptions || [],
+    mainVenueOptions: mainVenueDiscovery.options,
+    restaurantOptions: restaurantDiscovery.options,
+    mainVenueDiscovery,
+    restaurantDiscovery,
+    foodLookupLoading,
+    foodLookupError,
+    retryFoodLookup,
     chosenRestaurantId: reschedulingMeet?.restaurantId || "",
     restaurantTime: reschedulingMeet?.restaurantTime || "",
     isRescheduling: Boolean(reschedulingMeet),
