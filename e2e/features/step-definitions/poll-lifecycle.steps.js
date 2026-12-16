@@ -157,7 +157,7 @@ async function createPoll(world, date) {
 
 async function assertPollRemainsOpen(pollID) {
     const poll = await withEmulatorAdmin((db) => getDocFromServer(doc(db, "polls", pollID)));
-    assert.equal(poll.data()?.completed, false, "voting must remain open before the scheduled deadline");
+    assert.equal(poll.data()?.selected, "", "voting must remain open before the scheduled deadline");
     assert.equal(poll.data()?.selected, "", "an open poll must not have an automatic winner");
 }
 
@@ -183,7 +183,7 @@ async function waitForPollCompletion(world, pollID, venue) {
     const expectedVenueID = await selectedVenueID(world, venue);
     const poll = await withEmulatorAdmin((db) => waitForValue(
         () => getDocFromServer(doc(db, "polls", pollID)),
-        (snapshot) => snapshot.data()?.completed === true,
+        (snapshot) => typeof snapshot.data()?.selected === "string" && snapshot.data().selected !== "",
         "Last Orders to complete the poll after its London deadline",
     ));
     assert.equal(poll.data()?.selected, expectedVenueID);

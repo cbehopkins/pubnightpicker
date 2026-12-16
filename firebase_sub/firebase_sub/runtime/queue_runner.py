@@ -238,7 +238,8 @@ def _log_event(event: Event) -> None:
         )
         return
     event_date = doc.get("date")
-    completed = doc.get("completed", False)
+    selected = doc.get("selected")
+    completed = isinstance(selected, str) and selected != ""
     _log.info(
         "Completed Event: Type:%s, Date:%s, Completed:%s",
         event.type,

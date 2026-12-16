@@ -470,7 +470,6 @@ def _create_event_poll_if_due(
             poll_id,
             {
                 "date": occurrence_date.isoformat(),
-                "completed": False,
                 "selected": "",
                 "pubs": {
                     venue_doc.id: {

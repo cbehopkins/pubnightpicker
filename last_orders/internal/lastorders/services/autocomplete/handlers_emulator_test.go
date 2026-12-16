@@ -192,8 +192,8 @@ func TestCloseCompletesPollAndWritesAuditAgainstEmulator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read completed poll: %v", err)
 	}
-	if got := poll.Data()["completed"]; got != true {
-		t.Fatalf("completed = %v, want true", got)
+	if got := poll.Data()["completed"]; got != nil {
+		t.Fatalf("application wrote legacy completed field: %v", got)
 	}
 	if got := poll.Data()["selected"]; got != "venue-1" {
 		t.Fatalf("selected = %v, want venue-1", got)

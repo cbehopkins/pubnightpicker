@@ -126,7 +126,7 @@ When("{word} manually completes the notification journey poll at {string}", asyn
     this.notificationPoll.venue = venue;
     this.notificationPoll.venueId = await venueId(this, venue);
     await withEmulatorAdmin((db) => waitForValue(() => pollSnapshot(this, db),
-        (snapshot) => snapshot.data()?.completed === true && snapshot.data()?.selected === this.notificationPoll.venueId,
+        (snapshot) => snapshot.data()?.selected === this.notificationPoll.venueId,
         "manual poll completion persisted"));
 });
 
@@ -145,7 +145,7 @@ async function saveReschedule(world, page) {
     await withEmulatorAdmin((db) => waitForValue(() => pollSnapshot(world, db), (snapshot) => {
         const data = snapshot.data();
         return data?.selected === poll.venueId && (data.restaurant ?? "") === (poll.restaurantId ?? "") &&
-            (data.restaurant_time ?? "") === (poll.restaurantTime ?? "") && data.completed === true;
+            (data.restaurant_time ?? "") === (poll.restaurantTime ?? "");
     }, "UI reschedule persisted"));
 }
 

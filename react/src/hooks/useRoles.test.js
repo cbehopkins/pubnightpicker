@@ -35,7 +35,7 @@ describe("useRoles", () => {
         requestLastOrdersMock.mockReset();
         streamLastOrdersMock.mockImplementation((_path, options) => {
             streams.push(options);
-            return new Promise(() => {});
+            return new Promise(() => { });
         });
     });
 
@@ -56,8 +56,8 @@ describe("useRoles", () => {
         expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
 
         act(() => streams[0].onerror(new Error("connection lost")));
-        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
-        expect(errorHandler).toHaveBeenLastCalledWith(expect.objectContaining({ code: "permission_stream_unavailable" }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready", errorMessage: null });
+        expect(errorHandler).not.toHaveBeenCalledWith(expect.objectContaining({ code: "permission_stream_unavailable" }));
 
         act(() => streams[0].onmessage({
             event: "permissions",
@@ -93,7 +93,8 @@ describe("useRoles", () => {
         act(() => document.dispatchEvent(new Event("visibilitychange")));
         expect(result.current).toMatchObject({ roles: {}, status: "loading" });
 
-        act(() => streams[0].onmessage({
+        expect(streams).toHaveLength(2);
+        act(() => streams[1].onmessage({
             event: "permissions",
             data: JSON.stringify({ permissions: completePermissions }),
         }));
@@ -135,6 +136,99 @@ describe("useRoles", () => {
         }));
 
         expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+    });
+
+    it("keeps confirmed permissions through a 15-second interruption, then fails closed", () => {
+        vi.useFakeTimers();
+        const errorHandler = vi.fn();
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false, errorHandler));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+
+        act(() => streams[0].onerror(new Error("connection lost")));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready", errorMessage: null });
+
+        act(() => streams[0].onerror(new Error("connection lost again")));
+        act(() => {
+            vi.advanceTimersByTime(14_999);
+        });
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+
+        act(() => {
+            vi.advanceTimersByTime(1);
+        });
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+        expect(errorHandler).toHaveBeenCalledWith(expect.objectContaining({ code: "permission_stream_unavailable" }));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: { ...completePermissions, canChat: false } }),
+        }));
+        expect(result.current).toMatchObject({
+            roles: { ...completePermissions, canChat: false },
+            status: "ready",
+        });
+        vi.useRealTimers();
+    });
+
+    it("invalidates permissions immediately on view_reset and does not re-enable them from late transport events", () => {
+        vi.useFakeTimers();
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        act(() => streams[0].onmessage({ event: "view_reset", data: "{}" }));
+
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        act(() => {
+            vi.advanceTimersByTime(15_000);
+        });
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+        vi.useRealTimers();
+    });
+
+    it("does not re-enable expired permissions on foreground return or from the obsolete stream", () => {
+        vi.useFakeTimers();
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false));
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        act(() => streams[0].onerror(new Error("connection lost")));
+        act(() => {
+            vi.advanceTimersByTime(15_000);
+        });
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+        act(() => document.dispatchEvent(new Event("visibilitychange")));
+        expect(streams).toHaveLength(2);
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: { ...completePermissions, admin: true } }),
+        }));
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+
+        act(() => streams[1].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+        vi.useRealTimers();
     });
 
     it("loads explicit grants and changes them through the administrator API", async () => {

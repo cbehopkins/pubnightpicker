@@ -5,8 +5,7 @@
     "type": "object",
     "x-schemaVersion": 1,
     "required": [
-        "date",
-        "completed"
+        "date"
     ],
     "properties": {
         "createdByUid": {
@@ -23,12 +22,9 @@
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
-        "completed": {
-            "type": "boolean"
-        },
         "selected": {
             "type": "string",
-            "minLength": 1
+            "description": "Empty for an open Meet; a non-empty Venue ID means the Meet is complete."
         },
         "restaurant": {
             "type": [

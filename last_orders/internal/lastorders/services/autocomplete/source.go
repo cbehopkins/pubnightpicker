@@ -121,7 +121,7 @@ func (s *FirestoreSource) CompletePoll(ctx context.Context, pollID, selectedVenu
 		if meetcache.VotingComplete(pollID, currentSelectedVenueID) {
 			return nil
 		}
-		if err := transaction.Set(pollRef, map[string]any{"completed": true, "selected": selectedVenueID, "completedByUid": firestore.Delete}, firestore.MergeAll); err != nil {
+		if err := transaction.Set(pollRef, map[string]any{"selected": selectedVenueID, "completedByUid": firestore.Delete}, firestore.MergeAll); err != nil {
 			return err
 		}
 		completed = true

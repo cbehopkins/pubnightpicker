@@ -432,7 +432,6 @@ class PollDataHolder:
         doc_set(
             cast(DocumentReference, self._poll_doc.reference),
             {
-                "completed": True,
                 "selected": winner_venue_id,
             },
             merge=True,
