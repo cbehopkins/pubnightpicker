@@ -30,7 +30,7 @@ Given("an idle measurement Meet references one isolated Venue", async function (
   await waitForVenueNames(["Idle Measurement Venue"]);
 });
 
-When("I measure Active Polls and Current Meets for {int} minutes", async function (minutes) {
+When("I measure Active Polls and Current Meets for {int} minutes", { timeout: 360_000 }, async function (minutes) {
   const page = this.actors.get("default");
   await page.goto(`${BASE_URL}/active_polls`);
   await page.getByRole("heading", { name: "Active Polls", exact: true }).waitFor();
