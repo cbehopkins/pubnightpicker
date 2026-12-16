@@ -236,10 +236,10 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                     {manualAddWarning && <div className="alert alert-warning mt-2 py-2" role="alert">{manualAddWarning}</div>}
                     <div className={styles.editActions}>
                         {canAddVenue && <AutopopulateButton
-                                isLoading={isAutopopulateLoading}
-                                isEnabled={true}
-                                onAutopopulate={handleAutopopulate}
-                            />}
+                            isLoading={isAutopopulateLoading}
+                            isEnabled={true}
+                            onAutopopulate={handleAutopopulate}
+                        />}
                         {canDeletePoll && (
                             <Button
                                 type="button"
