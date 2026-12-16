@@ -19,6 +19,11 @@ import VenueAssignmentModal from "./VenueAssignmentModal";
  * @property {(value: string) => void} onVenueChange
  * @property {(value: string) => void} onRestaurantChange
  * @property {(value: string) => void} onRestaurantTimeChange
+ * @property {boolean=} foodLookupLoading
+ * @property {string | null=} foodLookupError
+ * @property {(() => void)=} retryFoodLookup
+ * @property {object=} mainVenueDiscovery
+ * @property {object=} restaurantDiscovery
  * @property {() => void | Promise<void>} onConfirm
  * @property {() => void | Promise<void>} onCancel
  */
@@ -36,6 +41,11 @@ function RescheduleMeetModal({
   onVenueChange,
   onRestaurantChange,
   onRestaurantTimeChange,
+  foodLookupLoading = false,
+  foodLookupError = null,
+  retryFoodLookup = () => {},
+  mainVenueDiscovery,
+  restaurantDiscovery,
   onConfirm,
   onCancel,
 }) {
@@ -61,6 +71,19 @@ function RescheduleMeetModal({
       chosenRestaurantId={chosenRestaurantId}
       restaurantTime={restaurantTime}
       timeHelpText="This is only stored when a restaurant is selected."
+      statusNode={foodLookupLoading ? <span className="badge bg-secondary" role="status">Checking current Venue food information...</span> : foodLookupError ? <span className="badge bg-danger" role="alert">Food information unavailable</span> : undefined}
+      footerStatusNode={foodLookupError ? <button type="button" className="btn btn-outline-secondary btn-sm" onClick={retryFoodLookup}>Retry food information</button> : undefined}
+      confirmDisabled={foodLookupLoading || Boolean(foodLookupError)}
+      mainVenueLoadError={mainVenueDiscovery?.errorMessage || null}
+      onMainVenueRetry={mainVenueDiscovery?.retry}
+      onMainVenueLoadMore={mainVenueDiscovery?.loadMore}
+      mainVenueLoading={mainVenueDiscovery?.isLoading || false}
+      hasMoreMainVenues={Boolean(mainVenueDiscovery?.nextCursor)}
+      restaurantLoadError={restaurantDiscovery?.errorMessage || null}
+      onRestaurantRetry={restaurantDiscovery?.retry}
+      onRestaurantLoadMore={restaurantDiscovery?.loadMore}
+      restaurantLoading={restaurantDiscovery?.isLoading || false}
+      hasMoreRestaurants={Boolean(restaurantDiscovery?.nextCursor)}
       onRestaurantChange={onRestaurantChange}
       onRestaurantTimeChange={onRestaurantTimeChange}
       confirmText="Save Changes"
