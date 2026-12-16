@@ -84,6 +84,10 @@ function ActivePolls() {
           restaurantSource={completePollsState.restaurantSource}
           chosenRestaurantId={completePollsState.chosenRestaurantId}
           restaurantTime={completePollsState.restaurantTime}
+          restaurantDiscovery={completePollsState.restaurantDiscovery}
+          foodLookupLoading={completePollsState.foodLookupLoading}
+          foodLookupError={completePollsState.foodLookupError}
+          retryFoodLookup={completePollsState.retryFoodLookup}
           onRestaurantChange={completePollsState.setRestaurantChoice}
           onRestaurantTimeChange={completePollsState.setRestaurantTime}
           onConfirm={completePollsState.completeThePoll}

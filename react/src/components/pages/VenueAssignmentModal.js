@@ -31,6 +31,11 @@ import Button from "../UI/Button";
  * @property {(value: string) => void=} onRestaurantChange
  * @property {(value: string) => void=} onRestaurantTimeChange
  * @property {string=} restaurantHelpText
+ * @property {string | null=} restaurantLoadError
+ * @property {(() => void)=} onRestaurantRetry
+ * @property {(() => void)=} onRestaurantLoadMore
+ * @property {boolean=} restaurantLoading
+ * @property {boolean=} hasMoreRestaurants
  * @property {string=} timeHelpText
  * @property {string=} confirmText
  * @property {string=} cancelText
@@ -64,6 +69,11 @@ function VenueAssignmentModal({
   onRestaurantChange = () => { },
   onRestaurantTimeChange = () => { },
   restaurantHelpText,
+  restaurantLoadError = null,
+  onRestaurantRetry = () => {},
+  onRestaurantLoadMore = () => {},
+  restaurantLoading = false,
+  hasMoreRestaurants = false,
   timeHelpText,
   confirmText = "Confirm",
   cancelText = "Cancel",
@@ -136,6 +146,9 @@ function VenueAssignmentModal({
                   ))}
                 </select>
                 {restaurantHelpText && <p className="small text-secondary mb-0">{restaurantHelpText}</p>}
+                {restaurantLoadError && <div className="alert alert-warning py-2 mb-0" role="alert">{restaurantLoadError} <button type="button" className="btn btn-outline-secondary btn-sm ms-2" onClick={onRestaurantRetry}>Retry</button></div>}
+                {restaurantLoading && <p className="small mb-0" role="status">Loading restaurants...</p>}
+                {hasMoreRestaurants && <button type="button" className="btn btn-outline-secondary btn-sm align-self-start" onClick={onRestaurantLoadMore} disabled={restaurantLoading}>Load more restaurants</button>}
               </div>
             </div>
           </div>
