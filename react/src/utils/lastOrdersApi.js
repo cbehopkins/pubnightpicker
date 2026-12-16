@@ -57,8 +57,27 @@ export function streamLastOrders(path, { allowAnonymous = false, query = null, .
         if (closed || callerSignal?.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return null;
         internalController?.abort();
         internalController = new AbortController();
-        const streamPromise = fetchEventSource(lastOrdersApiURL(path, query), {
+        const guardedOptions = {
             ...fetchOptions,
+            onopen: async (response) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                if (fetchOptions.onopen) await fetchOptions.onopen(response);
+            },
+            onmessage: (event) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                fetchOptions.onmessage?.(event);
+            },
+            onclose: () => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                fetchOptions.onclose?.();
+            },
+            onerror: (error) => {
+                if (internalController?.signal.aborted || (typeof document !== "undefined" && document.visibilityState === "hidden")) return;
+                return fetchOptions.onerror?.(error);
+            },
+        };
+        const streamPromise = fetchEventSource(lastOrdersApiURL(path, query), {
+            ...guardedOptions,
             signal: internalController.signal,
             headers: { Accept: "text/event-stream", ...fetchOptions.headers },
             credentials: "omit",

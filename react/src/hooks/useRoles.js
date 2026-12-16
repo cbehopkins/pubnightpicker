@@ -50,6 +50,13 @@ function useRoles(user, loading, error_handler = null) {
 
     let active = true;
     const controller = new AbortController();
+    const onVisibilityChange = () => {
+      if (!active) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        setState({ uid, roles: {}, status: "loading", errorMessage: null });
+      }
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
     const markStale = (message) => {
       if (!active) return;
       setState({ uid, roles: {}, status: "stale", errorMessage: message });
@@ -97,6 +104,7 @@ function useRoles(user, loading, error_handler = null) {
     return () => {
       active = false;
       controller.abort();
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [uid, loading, error_handler]);
 
