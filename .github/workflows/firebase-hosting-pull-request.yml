@@ -70,11 +70,11 @@ jobs:
       - name: Run lint
         working-directory: ./react
         run: npm run lint
-      - name: Set up Java 21
+      - name: Set up Java 25
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
       - name: Run React unit and Firestore rules tests
         working-directory: ./react
         run: npm run test:ci
