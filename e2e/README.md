@@ -13,7 +13,7 @@ is never started.
 - Node.js 20+ with npm (required by the Cucumber/Playwright browser journey)
 - Python 3.12+ with Poetry (used by the emulator bootstrap utility)
 - Firebase CLI (`npm install -g firebase-tools`)
-- Java 21+ for the Firebase emulators
+- Java 25+ for the Firebase emulators (required by Firebase CLI 16+)
 - Go as specified by `last_orders/go.mod`, with `GOTOOLCHAIN=auto` if needed
 - The browser journey starts emulators on ports 8080 and 9099, plus Firebase hub
   port 4400, logging port 4500 and Firestore websocket port 9150. Vite uses 3000
