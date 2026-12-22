@@ -16,7 +16,7 @@ const { requestMock, streamMock } = vi.hoisted(() => ({
 let attendanceStreamOptions;
 
 vi.mock("../../utils/lastOrdersApi", () => ({
-  LastOrdersApiError: class LastOrdersApiError extends Error {},
+  LastOrdersApiError: class LastOrdersApiError extends Error { },
   requestLastOrders: requestMock,
   streamLastOrders: streamMock,
 }));
@@ -140,6 +140,29 @@ describe("Active Poll workflow", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add venue" }));
 
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith("api/meet/meet-1/candidates/mill", { method: "PUT" }));
+  });
+
+  it("loads all matching venue pages without a load more button", async () => {
+    requestMock.mockImplementation(async (path, options) => {
+      if (path === "api/venues") {
+        return options.query.cursor
+          ? { venues: [{ id: "mill", name: "The Mill" }], next_cursor: null }
+          : { venues: [{ id: "anchor", name: "The Anchor" }, { id: "bell", name: "The Bell" }], next_cursor: "next-page" };
+      }
+      if (path.endsWith("/votes")) return { options: [], selected_option_ids: [] };
+      if (path.endsWith("/attendance")) return { meet_id: "meet-1", cursor: "cursor", entries: {}, participants: {} };
+      return {};
+    });
+    render(<Provider store={store}><ActivePoll poll_id="meet-1" poll_data={{ date: "2026-12-18", venues: { anchor: true } }} venues={{ anchor: { name: "The Anchor" } }} on_complete={vi.fn()} /></Provider>);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
+    const dialog = screen.getByRole("dialog", { name: "Add a venue" });
+    expect(await within(dialog).findByRole("option", { name: "The Mill" })).toBeTruthy();
+    expect(within(dialog).getByRole("option", { name: "The Bell" })).toBeTruthy();
+    expect(within(dialog).queryByRole("option", { name: "The Anchor" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /load more/i })).toBeNull();
+    expect(requestMock).toHaveBeenCalledWith("api/venues", expect.objectContaining({ query: { limit: "20", cursor: "next-page" } }));
   });
 
   it("warns when a discovered banned Venue is added", async () => {
