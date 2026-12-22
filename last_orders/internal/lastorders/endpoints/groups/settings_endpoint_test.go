@@ -24,6 +24,10 @@ func (store *settingsTestStore) Get(context.Context, string) (Settings, error) {
 	return store.settings, nil
 }
 
+func (store *settingsTestStore) GetDefaultLocation(context.Context, string) (*string, error) {
+	return store.settings.DefaultLocationID, nil
+}
+
 func (store *settingsTestStore) Patch(_ context.Context, _ string, patch SettingsPatch) (Settings, error) {
 	if patch.MeetCompleteTemplate != nil {
 		store.settings.MeetCompleteTemplate = patch.MeetCompleteTemplate
@@ -44,6 +48,29 @@ type settingsTestVerifier struct{}
 
 func (settingsTestVerifier) Verify(context.Context, string) (firebaseauth.Principal, error) {
 	return firebaseauth.Principal{UID: "group-admin"}, nil
+}
+
+func TestPublicDefaultLocationReadReturnsPurposeLimitedData(t *testing.T) {
+	store := &settingsTestStore{allowed: false, settings: Settings{DefaultLocationID: ptr("location-a")}}
+	mux := http.NewServeMux()
+	(&Endpoint{Settings: store, Auth: settingsTestVerifier{}}).Register(mux)
+
+	request := httptest.NewRequest(http.MethodGet, "/api/groups/group-a/default-location", nil)
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	var got struct {
+		LocationID *string `json:"location_id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.LocationID == nil || *got.LocationID != "location-a" {
+		t.Fatalf("location_id = %#v, want location-a", got.LocationID)
+	}
 }
 
 func TestGroupSettingsPatchPreservesTemplateWhenFieldIsOmitted(t *testing.T) {

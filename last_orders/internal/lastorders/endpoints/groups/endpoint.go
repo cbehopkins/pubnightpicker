@@ -41,6 +41,7 @@ type settingsStore interface {
 	CanManage(context.Context, string, string) (bool, error)
 	Get(context.Context, string) (Settings, error)
 	Patch(context.Context, string, SettingsPatch) (Settings, error)
+	GetDefaultLocation(context.Context, string) (*string, error)
 }
 
 type Endpoint struct {
@@ -59,6 +60,7 @@ type group struct {
 func (e *Endpoint) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/groups", firebaseauth.OptionalMiddleware(e.Auth, http.HandlerFunc(e.list)))
 	mux.Handle("PUT /api/groups/{group_id}/members/{user_id}", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.join)))
+	mux.Handle("GET /api/groups/{group_id}/default-location", http.HandlerFunc(e.getDefaultLocation))
 	mux.Handle("GET /api/groups/{group_id}/settings", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.getSettings)))
 	mux.Handle("PATCH /api/groups/{group_id}/settings", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.patchSettings)))
 }
@@ -115,6 +117,28 @@ func (e *Endpoint) authoriseSettings(w http.ResponseWriter, r *http.Request) (st
 		return "", false
 	}
 	return groupID, true
+}
+
+func (e *Endpoint) getDefaultLocation(w http.ResponseWriter, r *http.Request) {
+	if e.Settings == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "settings_unavailable", "Group settings are temporarily unavailable.")
+		return
+	}
+	locationID, err := e.Settings.GetDefaultLocation(r.Context(), r.PathValue("group_id"))
+	if errors.Is(err, ErrSettingsNotFound) {
+		firebaseauth.WriteError(w, http.StatusNotFound, "group_not_found", "Group not found.")
+		return
+	}
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to read the default Location.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(struct {
+		LocationID *string `json:"location_id"`
+	}{LocationID: locationID})
 }
 
 func (e *Endpoint) getSettings(w http.ResponseWriter, r *http.Request) {
