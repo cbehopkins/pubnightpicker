@@ -289,7 +289,7 @@ Then("Bob's existing session rejoins after its local membership cache is cleared
 
 When("the admin grants {word} the following permissions:", async function (name, table) {
     const admin = this.actors.get("admin");
-    await admin.getByRole("link", { name: "Admin", exact: true }).click();
+    await admin.goto(new URL("/admin/users", BASE_URL).toString(), { waitUntil: "domcontentloaded" });
     await admin.getByRole("heading", { name: "Manage Users", exact: true, level: 1 }).waitFor();
     await admin.getByText(this.actorEmails.get(name), { exact: true }).waitFor();
     await admin.getByRole("row").filter({ hasText: this.actorEmails.get(name) })

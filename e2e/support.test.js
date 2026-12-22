@@ -9,6 +9,55 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { setTimeout } from "node:timers/promises";
 import { waitForStandingResponse } from "./features/support/poll-editor.js";
+import { loginJourneyAdmin } from "./features/support/admin-session.js";
+
+test("admin login waits for sign-in before a protected-page navigation", async () => {
+    const browser = await chromium.launch({ headless: true });
+    let releaseSignIn;
+    const signInAllowed = new Promise((resolve) => { releaseSignIn = resolve; });
+    let observeSignIn;
+    const signInObserved = new Promise((resolve) => { observeSignIn = resolve; });
+    let signedIn = false;
+    const server = createServer(async (request, response) => {
+        if (request.url === "/sign-in") {
+            observeSignIn();
+            await signInAllowed;
+            signedIn = true;
+            response.end("{}");
+            return;
+        }
+        response.setHeader("Content-Type", "text/html");
+        if (request.url === "/login") {
+            response.end('<label>Email Address<input id="email"></label><label>Password<input type="password"></label><button onclick="fetch(\'/sign-in\').then(() => location.assign(\'/\'))">Login</button>');
+        } else if (request.url === "/admin/users" && signedIn) {
+            response.end("<h1>Manage Users</h1>");
+        } else {
+            response.end(signedIn
+                ? '<a href="/preferences">My Preferences</a><a href="/admin/users">Admin</a>'
+                : '<a href="/login">Login</a>');
+        }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(2_000);
+        const baseURL = `http://127.0.0.1:${server.address().port}`;
+        const login = loginJourneyAdmin(page, baseURL, "admin@test.local", "fixture-password");
+        const outcome = login.then(() => "ready", (error) => error);
+        await signInObserved;
+        const beforeSignIn = await Promise.race([outcome, setTimeout(100, "pending")]);
+        if (beforeSignIn instanceof Error) throw beforeSignIn;
+        assert.equal(beforeSignIn, "pending", "the next step must not navigate while sign-in is pending");
+        releaseSignIn();
+        await login;
+        await page.goto(`${baseURL}/admin/users`);
+        await page.getByRole("heading", { name: "Manage Users", exact: true, level: 1 }).waitFor();
+    } finally {
+        releaseSignIn();
+        await browser.close();
+        await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+});
 
 test("standing response waits for the streamed pressed state, not just a visible button", async () => {
     const browser = await chromium.launch({ headless: true });
