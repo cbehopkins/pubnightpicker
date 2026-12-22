@@ -1,6 +1,7 @@
 // @ts-check
 
 import { useCallback, useEffect, useState } from "react";
+import { useSelector } from "react-redux";
 import { Modal } from "react-bootstrap";
 import PollVote from "./PollVote";
 import VenueOptions from "./VenueOptions";
@@ -107,6 +108,10 @@ function filterVenueList(venues, currentVenues, venueFilters, venueAntiFilters, 
  * }} props
  */
 function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
+    const groupId = useSelector(
+        /** @param {import("../../store").RootState} state */
+        (state) => state.group.groupId,
+    );
     const canDeletePoll = useRole("canCreatePoll");
     const canAddVenue = useRole("canAddPubToPoll");
     const canCompletePoll = useRole("canCompletePoll");
@@ -129,13 +134,23 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
     useEffect(() => {
         if (!isAddVenueOpen || activeMode !== "edit") return;
         const controller = new AbortController();
-        requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal })
-            .then((payload) => setLocations(Array.isArray(payload?.locations) ? payload.locations : []))
-            .catch(() => {
-                if (!controller.signal.aborted) setLocations([]);
-            });
+        Promise.all([
+            requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal }),
+            groupId ? requestLastOrders(`api/groups/${encodeURIComponent(groupId)}/default-location`, { method: "GET", allowAnonymous: true, signal: controller.signal }) : Promise.resolve({ location_id: null }),
+        ]).then(([locationsPayload, defaultPayload]) => {
+            if (controller.signal.aborted) return;
+            const activeLocations = Array.isArray(locationsPayload?.locations) ? locationsPayload.locations : [];
+            setLocations(activeLocations);
+            const defaultLocationID = typeof defaultPayload?.location_id === "string" ? defaultPayload.location_id : null;
+            setLocationFilter(defaultLocationID && activeLocations.some((location) => location.id === defaultLocationID) ? defaultLocationID : "all");
+        }).catch(() => {
+            if (!controller.signal.aborted) {
+                setLocations([]);
+                setLocationFilter("all");
+            }
+        });
         return () => controller.abort();
-    }, [isAddVenueOpen, activeMode]);
+    }, [isAddVenueOpen, activeMode, groupId]);
 
     const [selectedVenue, setSelectedVenue] = useState("");
     const [manualAddWarning, setManualAddWarning] = useState("");

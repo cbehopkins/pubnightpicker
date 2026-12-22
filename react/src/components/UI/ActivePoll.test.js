@@ -13,11 +13,15 @@ const { useRoleMock, useOnlineStatusMock, autopopulateActionMock, pollVotePropsM
 }));
 
 let discoveryVenues = {};
+let defaultLocationID = null;
 
 vi.mock("../../utils/lastOrdersApi", () => ({
     requestLastOrders: vi.fn(async (path, { query } = {}) => {
         if (path === "api/locations") {
             return { locations: [{ id: "location-a", name: "Cambridge" }, { id: "location-b", name: "London" }] };
+        }
+        if (path === "api/groups/group-a/default-location") {
+            return { location_id: defaultLocationID };
         }
         const fields = { dog_friendly: "dogFriendly", beer_garden: "beerGarden", out_of_town: "outOfTown" };
         return {
@@ -37,6 +41,10 @@ vi.mock("../../utils/lastOrdersApi", () => ({
 vi.mock("../../dbtools/polls", () => ({
     addVenueToMeet: vi.fn(async () => undefined),
     deleteMeet: vi.fn(async () => undefined),
+}));
+
+vi.mock("react-redux", () => ({
+    useSelector: (selector) => selector({ group: { groupId: "group-a" } }),
 }));
 
 vi.mock("../../hooks/useRole", () => ({
@@ -101,6 +109,7 @@ function renderComponent(overrides = {}) {
 describe("ActivePoll autopopulate", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        defaultLocationID = null;
 
         useRoleMock.mockImplementation((role) => {
             if (role === "canAddPubToPoll") return true;
@@ -185,6 +194,26 @@ describe("ActivePoll autopopulate", () => {
         expect(screen.queryByRole("option", { name: "Out of town event" })).toBeNull();
         expect(screen.queryByRole("option", { name: "Indoor pub" })).toBeNull();
         expect(screen.queryByRole("option", { name: "No dogs pub" })).toBeNull();
+    });
+
+    it("selects the active Group default and falls back to All", async () => {
+        defaultLocationID = "location-a";
+        renderComponent({
+            venueParameters: {
+                v1: { name: "Cambridge Pub", venueType: "pub" },
+                v2: { name: "London Pub", venueType: "pub" },
+            },
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
+        const locationSelect = await screen.findByLabelText("Filter by location:");
+        await waitFor(() => expect(locationSelect).toHaveValue("location-a"));
+        expect(await screen.findByRole("option", { name: "Cambridge Pub" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "London Pub" })).toBeNull();
+
+        defaultLocationID = null;
+        fireEvent.change(locationSelect, { target: { value: "all" } });
+        expect(locationSelect).toHaveValue("all");
     });
 
     it("filters Poll Venues by the selected Location and preserves All", async () => {

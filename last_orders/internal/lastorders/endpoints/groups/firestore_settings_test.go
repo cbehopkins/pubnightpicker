@@ -79,6 +79,17 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	if updated.DefaultLocationID == nil || *updated.DefaultLocationID != "location-active" {
 		t.Fatalf("default location = %#v", updated.DefaultLocationID)
 	}
+	resolved, err := store.GetDefaultLocation(ctx, "group-a")
+	if err != nil || resolved == nil || *resolved != "location-active" {
+		t.Fatalf("resolved default=%v err=%v, want location-active", resolved, err)
+	}
+	if _, err := group.Update(ctx, []firestore.Update{{Path: defaultLocationField, Value: "location-tombstone"}}); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err = store.GetDefaultLocation(ctx, "group-a")
+	if err != nil || resolved != nil {
+		t.Fatalf("tombstoned default=%v err=%v, want fallback nil", resolved, err)
+	}
 	for _, invalidID := range []string{"location-tombstone", "location-unknown"} {
 		if _, err := store.Patch(ctx, "group-a", SettingsPatch{DefaultLocationID: ptr(invalidID)}); err != ErrInvalidLocationReference {
 			t.Fatalf("invalid Location %q error=%v, want %v", invalidID, err, ErrInvalidLocationReference)

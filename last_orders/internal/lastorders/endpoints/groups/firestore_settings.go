@@ -47,6 +47,31 @@ func (store *FirestoreSettingsStore) CanManage(ctx context.Context, uid, groupID
 	return admins[uid] == true, nil
 }
 
+func (store *FirestoreSettingsStore) GetDefaultLocation(ctx context.Context, groupID string) (*string, error) {
+	groupSnapshot, err := store.client.Collection("groups").Doc(groupID).Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return nil, ErrSettingsNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	locationID, ok := groupSnapshot.Data()[defaultLocationField].(string)
+	if !ok || locationID == "" {
+		return nil, nil
+	}
+	locationSnapshot, err := store.client.Collection("locations").Doc(locationID).Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, tombstoned := locationSnapshot.Data()["deleted_on"]; tombstoned {
+		return nil, nil
+	}
+	return &locationID, nil
+}
+
 func (store *FirestoreSettingsStore) Get(ctx context.Context, groupID string) (Settings, error) {
 	snapshot, err := store.client.Collection("groups").Doc(groupID).Get(ctx)
 	if status.Code(err) == codes.NotFound {

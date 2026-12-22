@@ -1393,6 +1393,29 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /groups/{group_id}/default-location:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Group settings]
+      operationId: getGroupDefaultLocation
+      summary: Get a Poll setup default Location
+      description: Public purpose-limited read for Poll setup. Returns null for unset, unknown or tombstoned defaults.
+      responses:
+        '200':
+          description: The active default Location ID, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [location_id]
+                properties:
+                  location_id:
+                    type: [string, 'null']
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /groups/{group_id}/settings:
     parameters:
       - $ref: '#/components/parameters/GroupId'
