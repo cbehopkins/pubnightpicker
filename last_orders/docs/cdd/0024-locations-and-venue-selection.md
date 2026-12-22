@@ -56,10 +56,14 @@ The Venue list endpoint accepts `location_id` and combines it with Venue type,
 name, boolean flags and pagination. Unknown or tombstoned Location IDs produce
 an empty result consistently with the Location-aware contract.
 
-An admin-only Group properties API allows site administrators to rename a
-Group and set or clear its default Location. Rename preserves the Group ID and
-updates the existing Group-name uniqueness constraint atomically. A configured
-default must identify an active Location.
+The Group properties API allows authorised Group administrators and global
+administrators to set or clear a Group's default Location. The settings
+resource uses merge-patch semantics, so omitted properties remain unchanged and
+`null` clears the optional default. A configured default must identify an active
+Location.
+
+Group rename is outside this feature. The Group ID remains stable and this CDD
+does not introduce rename API or persistence behavior.
 
 ## 5. Poll selection
 
@@ -89,8 +93,8 @@ classification.
 
 1. Location collection, CRUD/tombstone API, permission, management UI and E2E.
 2. Venue-to-Location association and editing UI.
-3. Admin Group property editing for Group name and default Location, with API
-   and E2E coverage.
+3. Admin Group property editing for the default Location, with API and E2E
+   coverage. Group rename is not implemented.
 4. Manual Cambridge Location backfill script.
 5. Confirm/update Venue list filtering by `location_id`.
 6. Poll Location selector and location-specific candidate lists, with E2E.

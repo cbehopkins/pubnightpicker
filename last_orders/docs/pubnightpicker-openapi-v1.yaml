@@ -3315,6 +3315,13 @@ components:
       properties:
         default_location_id:
           type: [string, 'null']
+        domain_aliases:
+          type: array
+          description: Reserved future routing aliases for this Group. Routing and precedence rules are defined by later features.
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
         automation:
           $ref: '#/components/schemas/AutomationSettings'
         notifications:
@@ -3325,6 +3332,12 @@ components:
       properties:
         default_location_id:
           type: [string, 'null']
+        domain_aliases:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
         automation:
           $ref: '#/components/schemas/AutomationSettingsPatch'
         notifications:
@@ -3364,19 +3377,32 @@ components:
         schedule:
           type: string
       additionalProperties: false
+    MailingListAddress:
+      type: object
+      required: [display_name, address]
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+        address:
+          type: string
+          format: email
+      additionalProperties: false
     NotificationSettings:
       type: object
       required: [mailing_list]
       properties:
         mailing_list:
-          type: [string, 'null']
-          format: email
+          oneOf:
+            - $ref: '#/components/schemas/MailingListAddress'
+            - type: 'null'
     NotificationSettingsPatch:
       type: object
       properties:
         mailing_list:
-          type: [string, 'null']
-          format: email
+          oneOf:
+            - $ref: '#/components/schemas/MailingListAddress'
+            - type: 'null'
       additionalProperties: false
     Location:
       type: object

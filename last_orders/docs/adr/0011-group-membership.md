@@ -211,12 +211,46 @@ The full legacy permission inventory and mapping must be verified against the ex
 Location defaults and the Group property editing scope are detailed in
 [CDD-0024](../cdd/0024-locations-and-venue-selection.md).
 
-V1 supports exactly four Group configuration settings:
+### 7.1 API and update shape
+
+Operational Group properties are managed through
+`PATCH /groups/{group_id}/settings`. Identity and discovery properties remain on
+the Group resource. Updates use merge-patch semantics: omitted properties remain
+unchanged and `null` clears an optional property. Optional properties absent in
+existing persisted records may be omitted from API responses.
+
+The settings resource is restricted to authorised Group administrators and
+global administrators that inherit Group-admin authority. It must not grant
+Poll users management access. Poll setup gets purpose-built or purpose-limited
+read access; the public Group resource can expose `default_location_id` so Poll
+setup can preselect the configured Location.
+
+### 7.2 Current and foreseeable properties
+
+V1 implementation surfaces are:
 
 1. `default_location_id`
 2. Automatic Meet creation schedule
 3. Automatic Meet completion schedule
-4. Group mailing-list address for notifications
+4. Mailing-list address for notifications
+
+The future-facing property inventory is extensible rather than fully implemented:
+
+- Domain aliases for routing a caller to a Group
+- A mailing-list display name plus address
+- Separate Poll-open and Poll-complete templates for mailing lists, push notifications and per-user email
+- Group-specific welcome email, welcome message and rules content
+- Group-maintainer/owner identity, currently reserved as UID-shaped rather than defined
+- Group-aware permission editing through the existing permission subresource pattern
+
+Future templates are separate resources, not fields in the main settings object.
+A missing or `null` template disables the corresponding action. Template formats,
+generation and email sending are outside this configuration ticket. Domain alias
+routing and permission migration remain feature-specific decisions. Per-property
+optionality and existing-Group representation are also decided with each feature.
+
+Group rename and owner-transfer behavior are outside this design's implementation
+scope; the opaque Group ID remains the stable identity.
 
 These are typed, validated settings—not an arbitrary JSON settings bag.
 
@@ -241,13 +275,12 @@ selection; it does not restrict the Group's available Venues.
 
 ## 8. Group deletion and renaming
 
-V1 has no Group deletion endpoint. Site administrators may rename a Group
-through an admin-only API operation. A rename preserves the Group ID and updates
-the Group name and its uniqueness constraint atomically.
+V1 has no Group deletion endpoint and no Group rename endpoint. The renamed
+scope is explicitly outside the Group properties implementation. A future rename
+operation must preserve the opaque Group ID and update the name uniqueness
+constraint atomically.
 
 Soft deletion is a high-priority V2 feature. It should preserve historical Meets and other records that refer to the Group while hiding the deleted Group from ordinary discovery and operational workflows.
-
-A future rename operation must preserve the Group ID and update the name uniqueness constraint atomically.
 
 ## 9. Authorisation principles
 
