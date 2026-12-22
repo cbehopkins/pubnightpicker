@@ -1452,30 +1452,10 @@ paths:
       tags: [Locations]
       operationId: listLocations
       summary: List locations
-      description: Lists locations available to the caller. Results exclude soft-deleted locations.
+      description: Public discovery. Results exclude tombstoned locations; a supplied invalid bearer token is rejected.
       security:
         - bearerAuth: []
         - {}
-      parameters:
-        - name: name
-          in: query
-          required: false
-          schema:
-            type: string
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          description: Opaque pagination cursor returned by the previous response.
-          schema:
-            type: string
       responses:
         '200':
           description: Locations page.
@@ -1491,7 +1471,7 @@ paths:
       tags: [Locations]
       operationId: createLocation
       summary: Create a location
-      description: Requires the appropriate global administrative permission.
+      description: Requires canEditLocations or implicit global administrator authority.
       security:
         - bearerAuth: []
       requestBody:
@@ -1528,6 +1508,7 @@ paths:
       tags: [Locations]
       operationId: getLocation
       summary: Get a location
+      description: Public lookup by ID includes tombstoned Locations for historical references.
       security:
         - bearerAuth: []
         - {}
@@ -1548,7 +1529,7 @@ paths:
       tags: [Locations]
       operationId: updateLocation
       summary: Update a location
-      description: Requires the appropriate global administrative permission.
+      description: Requires canEditLocations or implicit global administrator authority. A null map_url clears the field.
       security:
         - bearerAuth: []
       requestBody:
@@ -1580,7 +1561,7 @@ paths:
       tags: [Locations]
       operationId: deleteLocation
       summary: Soft-delete a location
-      description: Requires the appropriate global administrative permission. The location is marked deleted rather than physically removed.
+      description: Requires canEditLocations or implicit global administrator authority. The Location is tombstoned and remains available by ID for historical references.
       security:
         - bearerAuth: []
       responses:
@@ -3398,23 +3379,29 @@ components:
       additionalProperties: false
     Location:
       type: object
-      required: [id, name, notes]
+      required: [id, name]
       properties:
         id:
           type: string
         name:
           type: string
-        notes:
+        map_url:
           type: string
+          format: uri
+        deleted_at:
+          type: string
+          format: date-time
     LocationWrite:
       type: object
-      required: [name, notes]
+      required: [name]
       properties:
         name:
           type: string
           minLength: 1
-        notes:
-          type: string
+        map_url:
+          type: [string, 'null']
+          format: uri
+      additionalProperties: false
     LocationPatch:
       type: object
       minProperties: 1
@@ -3422,19 +3409,18 @@ components:
         name:
           type: string
           minLength: 1
-        notes:
-          type: string
+        map_url:
+          type: [string, 'null']
+          format: uri
       additionalProperties: false
     LocationList:
       type: object
-      required: [locations, next_cursor]
+      required: [locations]
       properties:
         locations:
           type: array
           items:
             $ref: '#/components/schemas/Location'
-        next_cursor:
-          type: [string, 'null']
     VenueType:
       type: string
       enum: [pub, restaurant, event]

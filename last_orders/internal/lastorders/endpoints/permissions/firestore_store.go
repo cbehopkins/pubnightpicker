@@ -75,6 +75,7 @@ func effectivePermissions(uid string, roleGrants map[string]map[string]any) Perm
 		"canAddPubToPoll": false, "canCreatePoll": false,
 		"canCompletePoll": false, "canManagePubs": false,
 		"canShowVoters": false, "canDeleteAnyMessage": false,
+		"canEditLocations": false,
 	}
 	for role, grants := range roleGrants {
 		permissions[role] = grants[uid] == true

@@ -106,6 +106,26 @@ Fields commonly used:
 Compatibility rule:
 - If venueType is missing, the frontend treats it as pub (see src/utils/venueModel.js).
 
+### locations collection
+Document id: stable Location id.
+
+Last Orders owns this collection; clients use the public Locations API rather
+than writing these documents directly.
+
+Fields:
+- `name`: trimmed display name, required
+- `map_url`: optional absolute map URL
+- `deleted_on`: optional Firestore timestamp; presence marks a tombstone
+
+The public list omits tombstones. Public lookup by Location id retains the
+name, map URL and deletion status for historical Venue and Group references.
+Names are unique after trimming and Unicode case folding, including names held
+by tombstoned Locations; the normalized name `all` is reserved. Last Orders
+maintains `location_name_keys/{sha256(normalized_name)}` reservations
+transactionally with Location create and rename operations. Tombstoning keeps
+the reservation, preventing a deleted name from being reused. The API exposes
+`deleted_on` as `deleted_at` and omits that field for active Locations.
+
 ### polls collection
 Document id: poll id.
 

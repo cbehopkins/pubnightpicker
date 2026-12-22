@@ -28,7 +28,7 @@ func TestEffectivePermissionsRequireTrueAndGlobalAdminsInheritEveryRole(t *testi
 	}
 
 	administrator := effectivePermissions("administrator", roleGrants).Permissions
-	for _, permission := range []string{"admin", "canChat", "canVote", "groupScopedPermission", "futurePermission"} {
+	for _, permission := range []string{"admin", "canChat", "canVote", "canEditLocations", "groupScopedPermission", "futurePermission"} {
 		if !administrator[permission] {
 			t.Errorf("administrator permission %q = false, want inherited true", permission)
 		}

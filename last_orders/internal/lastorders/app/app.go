@@ -66,6 +66,7 @@ import (
 	logendpoint "last_orders/internal/lastorders/endpoints/log"
 	meetauditendpoint "last_orders/internal/lastorders/endpoints/meetaudit"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
+	locationsendpoint "last_orders/internal/lastorders/endpoints/locations"
 	permissionsendpoint "last_orders/internal/lastorders/endpoints/permissions"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
 	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
@@ -1382,6 +1383,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 			Store: roleStore, Grants: roleStore,
 			Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
 		}).Register(apiMux, cfg.AuthVerifier)
+		locationStore, err := locationsendpoint.NewFirestoreStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init Locations store: %w", err)
+		}
+		(&locationsendpoint.Endpoint{Store: locationStore, Auth: cfg.AuthVerifier}).Register(apiMux)
 		chatAuthorizer, err := chatendpoint.NewFirestoreAuthorizer(application.firestoreClient)
 		if err != nil {
 			return err
