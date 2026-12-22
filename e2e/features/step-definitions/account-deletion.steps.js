@@ -91,7 +91,7 @@ When("the admin deletes the account for {word}", async function (name) {
     const email = memberEmail(this, name);
     const targetUid = await registeredUid(this, name);
     const admin = this.actors.get("admin");
-    await admin.getByRole("link", { name: "Admin", exact: true }).click();
+    await admin.goto(new URL("/admin/users", BASE_URL).toString(), { waitUntil: "domcontentloaded" });
     await admin.getByRole("heading", { name: "Manage Users", exact: true, level: 1 }).waitFor();
     const userRow = admin.locator("tr").filter({ hasText: email });
     await userRow.getByRole("link", { name, exact: true }).click();
