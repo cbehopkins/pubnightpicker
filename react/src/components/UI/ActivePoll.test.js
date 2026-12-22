@@ -15,12 +15,18 @@ const { useRoleMock, useOnlineStatusMock, autopopulateActionMock, pollVotePropsM
 let discoveryVenues = {};
 
 vi.mock("../../utils/lastOrdersApi", () => ({
-    requestLastOrders: vi.fn(async (_path, { query }) => {
+    requestLastOrders: vi.fn(async (path, { query } = {}) => {
+        if (path === "api/locations") {
+            return { locations: [{ id: "location-a", name: "Cambridge" }, { id: "location-b", name: "London" }] };
+        }
         const fields = { dog_friendly: "dogFriendly", beer_garden: "beerGarden", out_of_town: "outOfTown" };
         return {
             venues: Object.entries(discoveryVenues)
                 .filter(([, venue]) => Object.entries(fields).every(([apiField, field]) =>
                     query[apiField] === undefined || Boolean(venue[field]) === (query[apiField] === "true")
+                ))
+                .filter(([id]) => query.location_id === undefined || (
+                    id === "v1" ? query.location_id === "location-a" : id === "v2" ? query.location_id === "location-b" : true
                 ))
                 .map(([id, venue]) => ({ id, ...venue })),
             next_cursor: null,
@@ -179,6 +185,28 @@ describe("ActivePoll autopopulate", () => {
         expect(screen.queryByRole("option", { name: "Out of town event" })).toBeNull();
         expect(screen.queryByRole("option", { name: "Indoor pub" })).toBeNull();
         expect(screen.queryByRole("option", { name: "No dogs pub" })).toBeNull();
+    });
+
+    it("filters Poll Venues by the selected Location and preserves All", async () => {
+        renderComponent({
+            venueParameters: {
+                v1: { name: "Cambridge Pub", venueType: "pub" },
+                v2: { name: "London Pub", venueType: "pub" },
+            },
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
+        const locationSelect = await screen.findByLabelText("Filter by location:");
+        expect(locationSelect).toHaveValue("all");
+        expect(await screen.findByRole("option", { name: "Cambridge Pub" })).toBeTruthy();
+        expect(screen.getByRole("option", { name: "London Pub" })).toBeTruthy();
+
+        fireEvent.change(locationSelect, { target: { value: "location-a" } });
+        expect(await screen.findByRole("option", { name: "Cambridge Pub" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "London Pub" })).toBeNull();
+
+        fireEvent.change(locationSelect, { target: { value: "all" } });
+        expect(await screen.findByRole("option", { name: "London Pub" })).toBeTruthy();
     });
 
     it("uses the exclusion label to filter out of town venues", async () => {
