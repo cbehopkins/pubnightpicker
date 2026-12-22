@@ -23,14 +23,18 @@ type membershipWriter interface {
 
 type Settings struct {
 	MeetCompleteTemplate *string `json:"meet_complete_template,omitempty"`
+	DefaultLocationID    *string `json:"default_location_id,omitempty"`
 }
 
 var ErrSettingsNotFound = errors.New("group settings not found")
+var ErrInvalidLocationReference = errors.New("default Location reference is unknown or tombstoned")
 var ErrInvalidSettingsPatch = errors.New("Group settings patch must contain a supported field")
 
 type SettingsPatch struct {
 	MeetCompleteTemplate      *string
 	ClearMeetCompleteTemplate bool
+	DefaultLocationID         *string
+	ClearDefaultLocation      bool
 }
 
 type settingsStore interface {
@@ -141,6 +145,10 @@ func (e *Endpoint) patchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings, err := e.Settings.Patch(r.Context(), groupID, patch)
+	if errors.Is(err, ErrInvalidLocationReference) {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "invalid_location_reference", "The default Location must identify an active Location.")
+		return
+	}
 	if errors.Is(err, ErrSettingsNotFound) {
 		firebaseauth.WriteError(w, http.StatusNotFound, "group_not_found", "Group not found.")
 		return
@@ -166,7 +174,7 @@ func decodeSettingsPatch(r *http.Request) (SettingsPatch, error) {
 		return SettingsPatch{}, ErrInvalidSettingsPatch
 	}
 	for field := range input {
-		if field != "meet_complete_template" {
+		if field != "meet_complete_template" && field != "default_location_id" {
 			return SettingsPatch{}, ErrInvalidSettingsPatch
 		}
 	}
@@ -174,13 +182,25 @@ func decodeSettingsPatch(r *http.Request) (SettingsPatch, error) {
 	if raw, exists := input["meet_complete_template"]; exists {
 		if string(raw) == "null" {
 			patch.ClearMeetCompleteTemplate = true
-			return patch, nil
+		} else {
+			var template string
+			if err := json.Unmarshal(raw, &template); err != nil {
+				return SettingsPatch{}, errors.New("meet_complete_template must be a string or null")
+			}
+			patch.MeetCompleteTemplate = &template
 		}
-		var template string
-		if err := json.Unmarshal(raw, &template); err != nil {
-			return SettingsPatch{}, errors.New("meet_complete_template must be a string or null")
+	}
+	if raw, exists := input["default_location_id"]; exists {
+		if string(raw) == "null" {
+			patch.ClearDefaultLocation = true
+		} else {
+			var locationID string
+			if err := json.Unmarshal(raw, &locationID); err != nil || strings.TrimSpace(locationID) == "" {
+				return SettingsPatch{}, errors.New("default_location_id must be a non-empty string or null")
+			}
+			locationID = strings.TrimSpace(locationID)
+			patch.DefaultLocationID = &locationID
 		}
-		patch.MeetCompleteTemplate = &template
 	}
 	return patch, nil
 }

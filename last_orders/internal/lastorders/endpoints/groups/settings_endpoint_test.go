@@ -28,6 +28,15 @@ func (store *settingsTestStore) Patch(_ context.Context, _ string, patch Setting
 	if patch.MeetCompleteTemplate != nil {
 		store.settings.MeetCompleteTemplate = patch.MeetCompleteTemplate
 	}
+	if patch.DefaultLocationID != nil {
+		store.settings.DefaultLocationID = patch.DefaultLocationID
+	}
+	if patch.ClearMeetCompleteTemplate {
+		store.settings.MeetCompleteTemplate = nil
+	}
+	if patch.ClearDefaultLocation {
+		store.settings.DefaultLocationID = nil
+	}
 	return store.settings, nil
 }
 
@@ -57,6 +66,32 @@ func TestGroupSettingsPatchPreservesTemplateWhenFieldIsOmitted(t *testing.T) {
 	}
 	if got.MeetCompleteTemplate == nil || *got.MeetCompleteTemplate != "Updated template" {
 		t.Fatalf("template = %#v, want updated template", got.MeetCompleteTemplate)
+	}
+}
+
+func TestGroupSettingsPatchSetsDefaultLocationAndPreservesTemplate(t *testing.T) {
+	store := &settingsTestStore{allowed: true, settings: Settings{MeetCompleteTemplate: ptr("Existing template")}}
+	mux := http.NewServeMux()
+	(&Endpoint{Settings: store, Auth: settingsTestVerifier{}}).Register(mux)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/groups/group-a/settings", strings.NewReader(`{"default_location_id":"location-a"}`))
+	request.Header.Set("Authorization", "Bearer test-token")
+	request.Header.Set("Content-Type", "application/merge-patch+json")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	var got Settings
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultLocationID == nil || *got.DefaultLocationID != "location-a" {
+		t.Fatalf("default location = %#v, want location-a", got.DefaultLocationID)
+	}
+	if got.MeetCompleteTemplate == nil || *got.MeetCompleteTemplate != "Existing template" {
+		t.Fatalf("template = %#v, want preserved template", got.MeetCompleteTemplate)
 	}
 }
 

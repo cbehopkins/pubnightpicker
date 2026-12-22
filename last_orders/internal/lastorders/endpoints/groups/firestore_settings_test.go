@@ -49,6 +49,12 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	if _, err := client.Collection("roles").Doc("admin").Set(ctx, map[string]any{"global-admin": true}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := client.Collection("locations").Doc("location-active").Set(ctx, map[string]any{"name": "Active"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Collection("locations").Doc("location-tombstone").Set(ctx, map[string]any{"name": "Retired", "deleted_on": time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
 
 	store, err := NewFirestoreSettingsStore(client)
 	if err != nil {
@@ -63,19 +69,30 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 		t.Fatalf("global admin allowed=%v err=%v", allowed, err)
 	}
 
-	updated, err := store.Patch(ctx, "group-a", SettingsPatch{MeetCompleteTemplate: ptr("New template")})
+	updated, err := store.Patch(ctx, "group-a", SettingsPatch{MeetCompleteTemplate: ptr("New template"), DefaultLocationID: ptr("location-active")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if updated.MeetCompleteTemplate == nil || *updated.MeetCompleteTemplate != "New template" {
 		t.Fatalf("updated template = %#v", updated.MeetCompleteTemplate)
 	}
-	cleared, err := store.Patch(ctx, "group-a", SettingsPatch{ClearMeetCompleteTemplate: true})
+	if updated.DefaultLocationID == nil || *updated.DefaultLocationID != "location-active" {
+		t.Fatalf("default location = %#v", updated.DefaultLocationID)
+	}
+	for _, invalidID := range []string{"location-tombstone", "location-unknown"} {
+		if _, err := store.Patch(ctx, "group-a", SettingsPatch{DefaultLocationID: ptr(invalidID)}); err != ErrInvalidLocationReference {
+			t.Fatalf("invalid Location %q error=%v, want %v", invalidID, err, ErrInvalidLocationReference)
+		}
+	}
+	cleared, err := store.Patch(ctx, "group-a", SettingsPatch{ClearMeetCompleteTemplate: true, ClearDefaultLocation: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cleared.MeetCompleteTemplate != nil {
 		t.Fatalf("cleared template = %#v, want omitted", cleared.MeetCompleteTemplate)
+	}
+	if cleared.DefaultLocationID != nil {
+		t.Fatalf("cleared default = %#v, want omitted", cleared.DefaultLocationID)
 	}
 
 	data, err := group.Get(ctx)

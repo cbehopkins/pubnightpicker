@@ -10,6 +10,7 @@ import (
 )
 
 const meetCompleteTemplateField = "meet_complete_template"
+const defaultLocationField = "default_location_id"
 
 type FirestoreSettingsStore struct {
 	client *firestore.Client
@@ -69,12 +70,27 @@ func (store *FirestoreSettingsStore) Patch(ctx context.Context, groupID string, 
 			return err
 		}
 		updates := []firestore.Update{}
-		switch {
-		case patch.ClearMeetCompleteTemplate:
+		if patch.ClearMeetCompleteTemplate {
 			updates = append(updates, firestore.Update{Path: meetCompleteTemplateField, Value: firestore.Delete})
-		case patch.MeetCompleteTemplate != nil:
+		} else if patch.MeetCompleteTemplate != nil {
 			updates = append(updates, firestore.Update{Path: meetCompleteTemplateField, Value: *patch.MeetCompleteTemplate})
-		default:
+		}
+		if patch.ClearDefaultLocation {
+			updates = append(updates, firestore.Update{Path: defaultLocationField, Value: firestore.Delete})
+		} else if patch.DefaultLocationID != nil {
+			location, err := transaction.Get(store.client.Collection("locations").Doc(*patch.DefaultLocationID))
+			if status.Code(err) == codes.NotFound {
+				return ErrInvalidLocationReference
+			}
+			if err != nil {
+				return err
+			}
+			if _, tombstoned := location.Data()["deleted_on"]; tombstoned {
+				return ErrInvalidLocationReference
+			}
+			updates = append(updates, firestore.Update{Path: defaultLocationField, Value: *patch.DefaultLocationID})
+		}
+		if len(updates) == 0 {
 			return ErrInvalidSettingsPatch
 		}
 		if err := transaction.Update(reference, updates); err != nil {
@@ -83,8 +99,13 @@ func (store *FirestoreSettingsStore) Patch(ctx context.Context, groupID string, 
 		data := snapshot.Data()
 		if patch.ClearMeetCompleteTemplate {
 			delete(data, meetCompleteTemplateField)
-		} else {
+		} else if patch.MeetCompleteTemplate != nil {
 			data[meetCompleteTemplateField] = *patch.MeetCompleteTemplate
+		}
+		if patch.ClearDefaultLocation {
+			delete(data, defaultLocationField)
+		} else if patch.DefaultLocationID != nil {
+			data[defaultLocationField] = *patch.DefaultLocationID
 		}
 		result = settingsFromData(data)
 		return nil
@@ -96,9 +117,12 @@ func (store *FirestoreSettingsStore) Patch(ctx context.Context, groupID string, 
 }
 
 func settingsFromData(data map[string]any) Settings {
-	value, ok := data[meetCompleteTemplateField].(string)
-	if !ok {
-		return Settings{}
+	settings := Settings{}
+	if value, ok := data[meetCompleteTemplateField].(string); ok {
+		settings.MeetCompleteTemplate = &value
 	}
-	return Settings{MeetCompleteTemplate: &value}
+	if value, ok := data[defaultLocationField].(string); ok {
+		settings.DefaultLocationID = &value
+	}
+	return settings
 }
