@@ -45,8 +45,7 @@ When("the journey admin logs in through a separate browser context", async funct
 
 Then("the admin sees Alice on the Manage Users page", async function () {
     const admin = this.actors.get("admin");
-    await admin.getByRole("link", { name: "Admin", exact: true }).click();
-    await admin.getByRole("button", { name: "Manage Users", exact: true }).click();
+    await admin.goto(new URL("/admin/users", BASE_URL).toString(), { waitUntil: "domcontentloaded" });
     await admin.getByRole("heading", { name: "Manage Users", exact: true, level: 1 }).waitFor();
     await admin.getByText(this.actorEmails.get("Alice"), { exact: true }).waitFor();
     await admin.getByRole("link", { name: "Alice", exact: true }).click();
