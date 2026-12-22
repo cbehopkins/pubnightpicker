@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { When, Then } from "@cucumber/cucumber";
+import { loginJourneyAdmin } from "../support/admin-session.js";
 
 const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:3000";
 
@@ -36,11 +37,7 @@ When("the journey admin logs in through a separate browser context", async funct
             assert.notEqual(admin.context(), page.context());
         }
     }
-    await admin.goto(BASE_URL, { waitUntil: "domcontentloaded" });
-    await admin.getByRole("link", { name: "Login", exact: true }).click();
-    await admin.getByLabel("Email Address").fill(process.env.E2E_ADMIN_EMAIL);
-    await admin.getByLabel("Password").fill(process.env.E2E_ADMIN_PASSWORD);
-    await admin.getByRole("button", { name: "Login", exact: true }).click();
+    await loginJourneyAdmin(admin, BASE_URL, process.env.E2E_ADMIN_EMAIL, process.env.E2E_ADMIN_PASSWORD);
 });
 
 Then("the admin sees Alice on the Manage Users page", async function () {
