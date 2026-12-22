@@ -541,6 +541,27 @@ databases; old requests default to no exception. No Firestore backfill, initial
 configuration document or new index is required. Completed suppressed work is
 never replayed by enabling an exception.
 
+## Manual Venue Location backfill
+
+The temporary `backfill-venue-locations` command is not run automatically. Deploy
+the Location-aware Venue editor and stop or coordinate legacy Venue writers before
+planning a backfill. Verify the Cambridge Location ID in the Firebase console or
+through the Location API; the command never creates or guesses a Location.
+
+Run a dry-run and review planned and refused Venue assignments:
+
+```powershell
+cd last_orders
+go run ./cmd/backfill-venue-locations -project demo-pubnightpicker -location-id <active-location-id>
+```
+
+The command refuses unknown or tombstoned target Locations, active Venues already
+assigned to another Location, reserved names, and active-name duplicates within
+the target Location. Only after reviewing and resolving conflicts, and coordinating
+Venue writes for the operation, run it with `-execute`. This writes only
+`location_id` on planned unassigned Venue documents; it does not overwrite
+existing assignments or Tombstoned Venues.
+
 ## Delivery rate limits
 
 Poll emails share `email.send`, defaulting to 100 recipient attempts per day.

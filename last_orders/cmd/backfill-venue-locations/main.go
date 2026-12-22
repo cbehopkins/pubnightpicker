@@ -5,6 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+
+	"golang.org/x/text/cases"
 
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
@@ -13,26 +16,64 @@ import (
 
 type venueAssignment struct {
 	ID         string
+	Name       string
 	LocationID string
 	Tombstoned bool
+}
+
+func normalizeVenueName(name string) string {
+	return cases.Fold().String(strings.TrimSpace(name))
 }
 
 func planVenueAssignments(entries []venueAssignment, targetLocationID string) ([]string, []string) {
 	var assignments []string
 	var conflicts []string
+	targetNames := make(map[string]string)
+	for _, entry := range entries {
+		if entry.Tombstoned || entry.LocationID != targetLocationID {
+			continue
+		}
+		normalized := normalizeVenueName(entry.Name)
+		if normalized == "" {
+			continue
+		}
+		if existingID, exists := targetNames[normalized]; exists && existingID != entry.ID {
+			conflicts = append(conflicts, fmt.Sprintf(`%s=duplicate active name "%s" at Location %s`, entry.ID, normalized, targetLocationID))
+			continue
+		}
+		targetNames[normalized] = entry.ID
+	}
+
 	for _, entry := range entries {
 		if entry.Tombstoned {
 			continue
 		}
-		if entry.LocationID == "" {
-			assignments = append(assignments, entry.ID)
+		if entry.LocationID != "" && entry.LocationID != targetLocationID {
+			conflicts = append(conflicts, fmt.Sprintf("%s=%s", entry.ID, entry.LocationID))
 			continue
 		}
-		if entry.LocationID != targetLocationID {
-			conflicts = append(conflicts, fmt.Sprintf("%s=%s", entry.ID, entry.LocationID))
+		if entry.LocationID == "" {
+			normalized := normalizeVenueName(entry.Name)
+			if normalized == "all" {
+				conflicts = append(conflicts, fmt.Sprintf(`%s=reserved name "all"`, entry.ID))
+				continue
+			}
+			if existingID, exists := targetNames[normalized]; exists && existingID != entry.ID {
+				conflicts = append(conflicts, fmt.Sprintf(`%s=duplicate active name "%s" at Location %s`, entry.ID, normalized, targetLocationID))
+				continue
+			}
+			if previousID, exists := targetNames[normalized]; exists && previousID != entry.ID {
+				conflicts = append(conflicts, fmt.Sprintf(`%s=duplicate active name "%s" at Location %s`, entry.ID, normalized, targetLocationID))
+				continue
+			}
+			targetNames[normalized] = entry.ID
+			assignments = append(assignments, entry.ID)
 		}
 	}
-	return assignments, conflicts
+	if len(conflicts) > 0 {
+		return nil, conflicts
+	}
+	return assignments, nil
 }
 
 func main() {
@@ -82,7 +123,8 @@ func main() {
 		data := document.Data()
 		_, tombstoned := data["deleted_on"]
 		locationIDValue, _ := data["location_id"].(string)
-		entries = append(entries, venueAssignment{ID: document.Ref.ID, LocationID: locationIDValue, Tombstoned: tombstoned})
+		nameValue, _ := data["name"].(string)
+		entries = append(entries, venueAssignment{ID: document.Ref.ID, Name: nameValue, LocationID: locationIDValue, Tombstoned: tombstoned})
 	}
 
 	assignments, conflicts := planVenueAssignments(entries, *locationID)
