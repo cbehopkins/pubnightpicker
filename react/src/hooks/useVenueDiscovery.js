@@ -11,7 +11,7 @@ const positiveApiParams = {
     banned: "banned",
 };
 
-export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negativeFilters = {}, venueType = "all", excludeIds = [] } = {}) {
+export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negativeFilters = {}, venueType = "all", excludeIds = [], loadAll = false } = {}) {
     const [options, setOptions] = useState([]);
     const [nextCursor, setNextCursor] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
@@ -28,7 +28,7 @@ export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negat
         setErrorMessage(null);
 
         /** @type {Record<string, string>} */
-        const query = { limit: "20", ...(cursor ? { cursor } : {}) };
+        const query = { limit: "20" };
         if (venueType !== "all") query.venue_type = venueType;
         for (const [key, selected] of Object.entries(positiveFilters)) {
             if (selected && positiveApiParams[key]) query[positiveApiParams[key]] = "true";
@@ -38,35 +38,45 @@ export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negat
         }
 
         try {
-            const page = await requestLastOrders("api/venues", {
-                method: "GET",
-                allowAnonymous: true,
-                query,
-                signal: controller.signal,
-            });
-            if (!page || !Array.isArray(page.venues) ||
-                !(page.next_cursor === null || (typeof page.next_cursor === "string" && page.next_cursor.length > 0))) {
-                throw new Error("Last Orders returned an invalid Venue page.");
-            }
+            let currentCursor = cursor;
+            let shouldAppend = append;
+            const seenCursors = new Set();
+            do {
+                const page = await requestLastOrders("api/venues", {
+                    method: "GET",
+                    allowAnonymous: true,
+                    query: { ...query, ...(currentCursor ? { cursor: currentCursor } : {}) },
+                    signal: controller.signal,
+                });
+                if (!page || !Array.isArray(page.venues) ||
+                    !(page.next_cursor === null || (typeof page.next_cursor === "string" && page.next_cursor.length > 0)) ||
+                    (page.next_cursor && seenCursors.has(page.next_cursor))) {
+                    throw new Error("Last Orders returned an invalid Venue page.");
+                }
 
-            const loaded = page.venues
-                .filter((venue) => venue && typeof venue.id === "string" && !excludeIds.includes(venue.id))
-                .map((venue) => {
-                    const normalized = normalizeVenue(venue);
-                    return normalized ? { ...normalized, id: venue.id, name: normalized.name || venue.id } : null;
-                })
-                .filter(Boolean);
+                const loaded = page.venues
+                    .filter((venue) => venue && typeof venue.id === "string" && !excludeIds.includes(venue.id))
+                    .map((venue) => {
+                        const normalized = normalizeVenue(venue);
+                        return normalized ? { ...normalized, id: venue.id, name: normalized.name || venue.id } : null;
+                    })
+                    .filter(Boolean);
 
-            if (controllerRef.current !== controller || controller.signal.aborted) return;
-            setOptions((current) => append ? [...current, ...loaded] : loaded);
-            setNextCursor(page.next_cursor);
+                if (controllerRef.current !== controller || controller.signal.aborted) return;
+                const appendPage = shouldAppend;
+                setOptions((current) => appendPage ? [...current, ...loaded] : loaded);
+                setNextCursor(page.next_cursor);
+                shouldAppend = true;
+                currentCursor = page.next_cursor;
+                if (currentCursor) seenCursors.add(currentCursor);
+            } while (loadAll && currentCursor);
             setIsLoading(false);
         } catch (error) {
             if (controllerRef.current !== controller || controller.signal.aborted) return;
             setIsLoading(false);
             setErrorMessage(error instanceof Error ? error.message : "Unable to load Venue options.");
         }
-    }, [filterKey]);
+    }, [filterKey, loadAll]);
 
     useEffect(() => {
         if (!enabled) return undefined;

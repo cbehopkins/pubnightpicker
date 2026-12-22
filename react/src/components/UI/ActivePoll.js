@@ -131,6 +131,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         negativeFilters: venueAntiFilters,
         venueType: venueTypeFilter,
         excludeIds: Object.keys(poll_data.venues || {}),
+        loadAll: true,
     });
     const filteredVenueOptions = Object.fromEntries(
         venueDiscovery.options.map((venue) => [venue.id, venue])
@@ -276,7 +277,6 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                     {venueDiscovery.errorMessage && <div className="alert alert-warning py-2" role="alert">{venueDiscovery.errorMessage} <Button type="button" variant="outline-secondary" className="btn-sm ms-2" onClick={venueDiscovery.retry}>Retry</Button></div>}
                     {venueDiscovery.isLoading && <p role="status">Loading Venues...</p>}
                     <label>Venue <VenueOptions venues={filteredVenueOptions} selectVenueHandler={selectVenueHandler} /></label>
-                    {venueDiscovery.nextCursor && <Button type="button" variant="outline-secondary" className="mt-2" onClick={venueDiscovery.loadMore} disabled={venueDiscovery.isLoading}>Load more venues</Button>}
                 </Modal.Body>
                 <Modal.Footer><Button type="button" variant="secondary" onClick={closeAddVenue}>Cancel</Button><Button type="button" onClick={addNewVenueToPoll} disabled={!Object.hasOwn(filteredVenueOptions, selectedVenue)}>Add venue</Button></Modal.Footer>
             </Modal>
