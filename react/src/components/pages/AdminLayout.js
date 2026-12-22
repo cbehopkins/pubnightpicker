@@ -4,6 +4,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useRoleStatus } from "../../hooks/useRole";
 
 const locationSection = { path: "/admin/locations", label: "Locations" };
+const groupPropertiesSection = { path: "/admin/group-properties", label: "Group properties" };
 
 const adminSections = [
     { path: "/admin/users", label: "Manage Users" },
@@ -18,7 +19,7 @@ function AdminLayout() {
     const isAdmin = adminStatus.hasPermission;
     const canEditLocations = locationStatus.hasPermission;
     const sections = [
-        ...(isAdmin ? adminSections : []),
+        ...(isAdmin ? [...adminSections, groupPropertiesSection] : []),
         ...(isAdmin || canEditLocations ? [locationSection] : []),
     ];
     const location = useLocation();
