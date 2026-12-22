@@ -8,6 +8,10 @@ export default function GroupProperties() {
     const [groupId, setGroupId] = useState("");
     const [template, setTemplate] = useState("");
     const [savedTemplate, setSavedTemplate] = useState("");
+    const [locations, setLocations] = useState([]);
+    const [historicalLocation, setHistoricalLocation] = useState(null);
+    const [defaultLocationID, setDefaultLocationID] = useState("");
+    const [savedDefaultLocationID, setSavedDefaultLocationID] = useState("");
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
@@ -30,6 +34,15 @@ export default function GroupProperties() {
 
     useEffect(() => {
         void loadGroups();
+        const loadLocations = async () => {
+            try {
+                const payload = await requestLastOrders("api/locations", { method: "GET", allowAnonymous: true });
+                setLocations(Array.isArray(payload?.locations) ? payload.locations : []);
+            } catch (loadError) {
+                setError(getUserFacingErrorMessage(loadError, "Unable to load Locations."));
+            }
+        };
+        void loadLocations();
     }, []);
 
     useEffect(() => {
@@ -46,12 +59,17 @@ export default function GroupProperties() {
                 const payload = await requestLastOrders(`api/groups/${encodeURIComponent(groupId)}/settings`, { method: "GET" });
                 if (!active) return;
                 const value = typeof payload?.meet_complete_template === "string" ? payload.meet_complete_template : "";
+                const defaultID = typeof payload?.default_location_id === "string" ? payload.default_location_id : "";
                 setTemplate(value);
                 setSavedTemplate(value);
+                setDefaultLocationID(defaultID);
+                setSavedDefaultLocationID(defaultID);
             } catch (loadError) {
                 if (!active) return;
                 setTemplate("");
                 setSavedTemplate("");
+                setDefaultLocationID("");
+                setSavedDefaultLocationID("");
                 setError(getUserFacingErrorMessage(loadError, "Unable to load this Group's properties."));
             } finally {
                 if (active) setLoading(false);
@@ -61,11 +79,31 @@ export default function GroupProperties() {
         return () => { active = false; };
     }, [groupId]);
 
-    const dirty = template !== savedTemplate;
+    useEffect(() => {
+        if (!defaultLocationID || locations.some((location) => location.id === defaultLocationID)) {
+            setHistoricalLocation(null);
+            return;
+        }
+        let active = true;
+        const loadHistoricalLocation = async () => {
+            try {
+                const payload = await requestLastOrders(`api/locations/${encodeURIComponent(defaultLocationID)}`, { method: "GET", allowAnonymous: true });
+                if (active && payload?.deleted_at) setHistoricalLocation(payload);
+                else if (active) setHistoricalLocation(null);
+            } catch {
+                if (active) setHistoricalLocation(null);
+            }
+        };
+        void loadHistoricalLocation();
+        return () => { active = false; };
+    }, [defaultLocationID, locations]);
+
+    const dirty = template !== savedTemplate || defaultLocationID !== savedDefaultLocationID;
 
     const discard = () => {
         if (dirty && !window.confirm("Discard unsaved changes?")) return;
         setTemplate(savedTemplate);
+        setDefaultLocationID(savedDefaultLocationID);
         setError("");
     };
 
@@ -75,13 +113,19 @@ export default function GroupProperties() {
         setSaving(true);
         setError("");
         try {
+            const body = {};
+            if (template !== savedTemplate) body.meet_complete_template = template;
+            if (defaultLocationID !== savedDefaultLocationID) body.default_location_id = defaultLocationID || null;
             const payload = await requestLastOrders(`api/groups/${encodeURIComponent(groupId)}/settings`, {
                 method: "PATCH",
-                body: { meet_complete_template: template },
+                body,
             });
             const value = typeof payload?.meet_complete_template === "string" ? payload.meet_complete_template : template;
+            const defaultValue = typeof payload?.default_location_id === "string" ? payload.default_location_id : (payload?.default_location_id === null ? "" : defaultLocationID);
             setTemplate(value);
             setSavedTemplate(value);
+            setDefaultLocationID(defaultValue);
+            setSavedDefaultLocationID(defaultValue);
         } catch (saveError) {
             setError(getUserFacingErrorMessage(saveError, "Unable to save Group properties."));
         } finally {
@@ -100,6 +144,14 @@ export default function GroupProperties() {
                             <Form.Label>Group</Form.Label>
                             <Form.Select value={groupId} onChange={(event) => setGroupId(event.target.value)} disabled={loading || saving}>
                                 {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+                            </Form.Select>
+                        </Form.Group>
+                        <Form.Group className="mb-3" controlId="group-properties-location">
+                            <Form.Label>Default Location</Form.Label>
+                            <Form.Select value={defaultLocationID} onChange={(event) => setDefaultLocationID(event.target.value)} disabled={loading || saving || !groupId}>
+                                <option value="">None</option>
+                                {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                                {historicalLocation && <option value={historicalLocation.id}>{historicalLocation.name} (deleted)</option>}
                             </Form.Select>
                         </Form.Group>
                         <Form.Group className="mb-3" controlId="group-properties-template">
