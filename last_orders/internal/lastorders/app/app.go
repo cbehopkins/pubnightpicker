@@ -63,10 +63,10 @@ import (
 	emailhistoryendpoint "last_orders/internal/lastorders/endpoints/emailhistory"
 	groupsendpoint "last_orders/internal/lastorders/endpoints/groups"
 	landlordinternal "last_orders/internal/lastorders/endpoints/landlordinternal"
+	locationsendpoint "last_orders/internal/lastorders/endpoints/locations"
 	logendpoint "last_orders/internal/lastorders/endpoints/log"
 	meetauditendpoint "last_orders/internal/lastorders/endpoints/meetaudit"
 	meetsendpoint "last_orders/internal/lastorders/endpoints/meets"
-	locationsendpoint "last_orders/internal/lastorders/endpoints/locations"
 	permissionsendpoint "last_orders/internal/lastorders/endpoints/permissions"
 	pingendpoint "last_orders/internal/lastorders/endpoints/ping"
 	pushdiagnosticendpoint "last_orders/internal/lastorders/endpoints/pushdiagnostic"
@@ -1373,6 +1373,13 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 	}).Register(apiMux, cfg.AuthVerifier)
 	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
+	if application.firestoreClient != nil {
+		settingsStore, err := groupsendpoint.NewFirestoreSettingsStore(application.firestoreClient)
+		if err != nil {
+			return fmt.Errorf("init Group settings store: %w", err)
+		}
+		groupEndpoint.Settings = settingsStore
+	}
 	groupEndpoint.Register(apiMux)
 	if application.firestoreClient != nil {
 		roleStore, err := permissionsendpoint.NewFirestoreStore(application.firestoreClient)

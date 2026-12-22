@@ -3313,6 +3313,9 @@ components:
       type: object
       required: [default_location_id, automation, notifications]
       properties:
+        meet_complete_template:
+          type: string
+          description: Optional UTF-8 template stored for Meet completion. Omitted when unset.
         default_location_id:
           type: [string, 'null']
         domain_aliases:
@@ -3330,6 +3333,9 @@ components:
       type: object
       minProperties: 1
       properties:
+        meet_complete_template:
+          type: [string, 'null']
+          description: UTF-8 Meet completion template; null clears the optional value.
         default_location_id:
           type: [string, 'null']
         domain_aliases:

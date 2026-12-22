@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -20,10 +21,29 @@ type membershipWriter interface {
 	EnsureMember(context.Context, string, string) error
 }
 
+type Settings struct {
+	MeetCompleteTemplate *string `json:"meet_complete_template,omitempty"`
+}
+
+var ErrSettingsNotFound = errors.New("group settings not found")
+var ErrInvalidSettingsPatch = errors.New("Group settings patch must contain a supported field")
+
+type SettingsPatch struct {
+	MeetCompleteTemplate      *string
+	ClearMeetCompleteTemplate bool
+}
+
+type settingsStore interface {
+	CanManage(context.Context, string, string) (bool, error)
+	Get(context.Context, string) (Settings, error)
+	Patch(context.Context, string, SettingsPatch) (Settings, error)
+}
+
 type Endpoint struct {
 	Reader     reader
 	Auth       firebaseauth.Verifier
 	Membership membershipWriter
+	Settings   settingsStore
 }
 
 type group struct {
@@ -35,6 +55,8 @@ type group struct {
 func (e *Endpoint) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/groups", firebaseauth.OptionalMiddleware(e.Auth, http.HandlerFunc(e.list)))
 	mux.Handle("PUT /api/groups/{group_id}/members/{user_id}", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.join)))
+	mux.Handle("GET /api/groups/{group_id}/settings", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.getSettings)))
+	mux.Handle("PATCH /api/groups/{group_id}/settings", firebaseauth.Middleware(e.Auth, http.HandlerFunc(e.patchSettings)))
 }
 
 func (e *Endpoint) join(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +88,108 @@ func (e *Endpoint) join(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+func (e *Endpoint) authoriseSettings(w http.ResponseWriter, r *http.Request) (string, bool) {
+	principal, ok := firebaseauth.FromContext(r.Context())
+	if !ok {
+		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
+		return "", false
+	}
+	if e.Settings == nil {
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "settings_unavailable", "Group settings are temporarily unavailable.")
+		return "", false
+	}
+	groupID := r.PathValue("group_id")
+	allowed, err := e.Settings.CanManage(r.Context(), principal.UID, groupID)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "permission_unavailable", "Unable to verify Group settings permission.")
+		return "", false
+	}
+	if !allowed {
+		firebaseauth.WriteError(w, http.StatusForbidden, "forbidden", "Group administrator authority is required.")
+		return "", false
+	}
+	return groupID, true
+}
+
+func (e *Endpoint) getSettings(w http.ResponseWriter, r *http.Request) {
+	groupID, ok := e.authoriseSettings(w, r)
+	if !ok {
+		return
+	}
+	settings, err := e.Settings.Get(r.Context(), groupID)
+	if errors.Is(err, ErrSettingsNotFound) {
+		firebaseauth.WriteError(w, http.StatusNotFound, "group_not_found", "Group not found.")
+		return
+	}
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to read Group settings.")
+		return
+	}
+	writeSettingsJSON(w, http.StatusOK, settings)
+}
+
+func (e *Endpoint) patchSettings(w http.ResponseWriter, r *http.Request) {
+	groupID, ok := e.authoriseSettings(w, r)
+	if !ok {
+		return
+	}
+	patch, err := decodeSettingsPatch(r)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusBadRequest, "invalid_settings", err.Error())
+		return
+	}
+	settings, err := e.Settings.Patch(r.Context(), groupID, patch)
+	if errors.Is(err, ErrSettingsNotFound) {
+		firebaseauth.WriteError(w, http.StatusNotFound, "group_not_found", "Group not found.")
+		return
+	}
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to update Group settings.")
+		return
+	}
+	writeSettingsJSON(w, http.StatusOK, settings)
+}
+
+func decodeSettingsPatch(r *http.Request) (SettingsPatch, error) {
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+	var input map[string]json.RawMessage
+	if err := decoder.Decode(&input); err != nil || input == nil {
+		return SettingsPatch{}, errors.New("request body must be a JSON object")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return SettingsPatch{}, errors.New("request body must contain one JSON value")
+	}
+	if len(input) == 0 {
+		return SettingsPatch{}, ErrInvalidSettingsPatch
+	}
+	for field := range input {
+		if field != "meet_complete_template" {
+			return SettingsPatch{}, ErrInvalidSettingsPatch
+		}
+	}
+	var patch SettingsPatch
+	if raw, exists := input["meet_complete_template"]; exists {
+		if string(raw) == "null" {
+			patch.ClearMeetCompleteTemplate = true
+			return patch, nil
+		}
+		var template string
+		if err := json.Unmarshal(raw, &template); err != nil {
+			return SettingsPatch{}, errors.New("meet_complete_template must be a string or null")
+		}
+		patch.MeetCompleteTemplate = &template
+	}
+	return patch, nil
+}
+
+func writeSettingsJSON(w http.ResponseWriter, status int, settings Settings) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(settings)
 }
 
 func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {

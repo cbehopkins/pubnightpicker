@@ -59,8 +59,14 @@ an empty result consistently with the Location-aware contract.
 The Group properties API allows authorised Group administrators and global
 administrators to set or clear a Group's default Location. The settings
 resource uses merge-patch semantics, so omitted properties remain unchanged and
-`null` clears the optional default. A configured default must identify an active
+`null` clears an optional value. A configured default must identify an active
 Location.
+
+The Meet Complete Template is a separate optional `meet_complete_template`
+string on `groups/{group_id}`. It is UTF-8 text, is omitted from settings
+responses when unset, and is deleted from Firestore when a patch sends `null`.
+Patches preserve unrelated Group fields and email generation remains outside this
+feature.
 
 Group rename is outside this feature. The Group ID remains stable and this CDD
 does not introduce rename API or persistence behavior.
