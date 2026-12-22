@@ -175,6 +175,14 @@ func TestFirestoreVenueLocationAndNameValidation(t *testing.T) {
 		t.Fatalf("trimmed venue name = %q, want %q", first.Data["name"], "The Red Lion")
 	}
 
+	unchanged, err := source.Patch(ctx, first.ID, map[string]any{"name": "  THE RED LION  ", "location_id": "cambridge"})
+	if err != nil {
+		t.Fatalf("unchanged Venue edit: %v", err)
+	}
+	if unchanged.Data["name"] != "THE RED LION" {
+		t.Fatalf("unchanged edit name = %q, want trimmed name", unchanged.Data["name"])
+	}
+
 	duplicate := cloneVenueFields(base)
 	duplicate["name"] = "THE RED LION"
 	duplicate["location_id"] = "cambridge"
@@ -214,6 +222,23 @@ func TestFirestoreVenueLocationAndNameValidation(t *testing.T) {
 	legacy["name"] = "Legacy Venue"
 	if _, err := source.Create(ctx, legacy); err != nil {
 		t.Fatalf("legacy unassigned create: %v", err)
+	}
+
+	retiredVenue := cloneVenueFields(base)
+	retiredVenue["name"] = "Retired Venue Name"
+	retiredVenue["location_id"] = "cambridge"
+	retiredDocument, err := source.Create(ctx, retiredVenue)
+	if err != nil {
+		t.Fatalf("create Venue to tombstone: %v", err)
+	}
+	if _, err := source.SoftDeleteIfUnchanged(ctx, retiredDocument.ID, retiredDocument.UpdateTime); err != nil {
+		t.Fatalf("tombstone Venue: %v", err)
+	}
+	replacement := cloneVenueFields(base)
+	replacement["name"] = "Retired Venue Name"
+	replacement["location_id"] = "cambridge"
+	if _, err := source.Create(ctx, replacement); err != nil {
+		t.Fatalf("tombstoned Venue name reuse: %v", err)
 	}
 }
 
