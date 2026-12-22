@@ -606,6 +606,7 @@ function VenueForm({ method, venueObject }) {
   const [dismissedConflict, setDismissedConflict] = useState(null);
   const [venueType, setVenueType] = useState(venue ? venue.venueType || "pub" : "pub");
   const [locations, setLocations] = useState([]);
+  const [historicalLocation, setHistoricalLocation] = useState(null);
   const [nameDraft, setNameDraft] = useState(venueObject?.name || "");
   const [locationDraft, setLocationDraft] = useState(venueObject?.locationId || "");
   const { venues = {} } = useVenuesState();
@@ -649,8 +650,10 @@ function VenueForm({ method, venueObject }) {
     const controller = new AbortController();
     setLocationLoading(true);
     requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal })
-      .then((payload) => setLocations(Array.isArray(payload?.locations) ? payload.locations : []))
-      .catch((error) => {
+      .then((payload) => {
+        setLocations(Array.isArray(payload?.locations) ? payload.locations : []);
+      })
+      .catch(() => {
         if (!controller.signal.aborted) setLocations([]);
       })
       .finally(() => {
@@ -658,6 +661,22 @@ function VenueForm({ method, venueObject }) {
       });
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!locationDraft || locations.some((location) => location.id === locationDraft)) {
+      setHistoricalLocation(null);
+      return;
+    }
+    const controller = new AbortController();
+    requestLastOrders(`api/locations/${encodeURIComponent(locationDraft)}`, { method: "GET", allowAnonymous: true, signal: controller.signal })
+      .then((historical) => {
+        if (!controller.signal.aborted && historical?.deleted_at) setHistoricalLocation(historical);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoricalLocation(null);
+      });
+    return () => controller.abort();
+  }, [locationDraft, locations]);
 
   useEffect(() => {
     setVenueType(venue?.venueType || "pub");
@@ -772,6 +791,7 @@ function VenueForm({ method, venueObject }) {
                     disabled={locationLoading}
                   >
                     {method === "patch" && <option value="">Unassigned (legacy)</option>}
+                    {historicalLocation && <option value={historicalLocation.id}>{historicalLocation.name} (deleted)</option>}
                     {locations.map((location) => (
                       <option key={location.id} value={location.id}>{location.name}</option>
                     ))}

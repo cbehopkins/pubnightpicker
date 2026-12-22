@@ -3,11 +3,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { venuesStateMock, roleMock, deleteVenueMock, notifyErrorMock } = vi.hoisted(() => ({
+const { venuesStateMock, roleMock, deleteVenueMock, notifyErrorMock, requestLastOrdersMock } = vi.hoisted(() => ({
     venuesStateMock: vi.fn(),
     roleMock: vi.fn(),
     deleteVenueMock: vi.fn(),
     notifyErrorMock: vi.fn(),
+    requestLastOrdersMock: vi.fn(),
 }));
 
 vi.mock("react-router-dom", () => ({
@@ -17,6 +18,7 @@ vi.mock("../../hooks/useVenues", () => ({ useVenuesState: venuesStateMock }));
 vi.mock("../../hooks/useRole", () => ({ default: roleMock }));
 vi.mock("../../dbtools/venues", () => ({ deleteVenue: deleteVenueMock }));
 vi.mock("../../utils/notify", () => ({ notifyError: notifyErrorMock }));
+vi.mock("../../utils/lastOrdersApi", () => ({ requestLastOrders: requestLastOrdersMock }));
 
 import ManageVenues from "./ManageVenues";
 
@@ -39,6 +41,37 @@ describe("ManageVenues stale deletion recovery", () => {
         roleMock.mockReturnValue(true);
         deleteVenueMock.mockReset();
         notifyErrorMock.mockReset();
+        requestLastOrdersMock.mockResolvedValue({ locations: [
+            { id: "location-a", name: "Cambridge" },
+            { id: "location-b", name: "London" },
+        ] });
+    });
+
+    it("defaults to All locations and combines the Location and Venue type filters", async () => {
+        venuesStateMock.mockReturnValue({
+            venues: {
+                "venue-a": { name: "Anchor", venueType: "pub", locationId: "location-a" },
+                "venue-b": { name: "Lion", venueType: "pub", locationId: "location-b" },
+                "venue-c": { name: "Gallery", venueType: "restaurant", locationId: "location-a" },
+            },
+            isLoading: false,
+            isStale: false,
+            errorMessage: null,
+            retry: vi.fn(),
+        });
+
+        render(<ManageVenues />);
+
+        expect(await screen.findByText("Cambridge")).toBeTruthy();
+        expect(screen.getByText("Cambridge")).toBeTruthy();
+        expect(screen.getByText("London")).toBeTruthy();
+
+        fireEvent.change(screen.getByLabelText("Filter by venue type:"), { target: { value: "restaurant" } });
+        expect(screen.queryByText("Anchor")).toBeNull();
+        expect(screen.getByText("Gallery")).toBeTruthy();
+
+        fireEvent.click(screen.getByRole("tab", { name: "Edit locations" }));
+        expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
     });
 
     it("shows the authoritative venue and requires a deliberate retry with its fresh token", async () => {

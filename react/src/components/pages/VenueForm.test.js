@@ -4,16 +4,17 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import VenueForm from "./VenueForm";
 
-const { navigateMock, navigationStateMock, actionDataMock } = vi.hoisted(() => {
+const { navigateMock, navigationStateMock, actionDataMock, requestLastOrdersMock } = vi.hoisted(() => {
     return {
         navigateMock: vi.fn(),
         navigationStateMock: { state: "idle" },
         actionDataMock: { current: null },
+        requestLastOrdersMock: vi.fn(),
     };
 });
 
 vi.mock("../../utils/lastOrdersApi", () => ({
-    requestLastOrders: vi.fn(async () => ({ locations: [] })),
+    requestLastOrders: requestLastOrdersMock,
 }));
 
 vi.mock("../../hooks/useVenues", () => ({
@@ -34,6 +35,19 @@ describe("VenueForm", () => {
     beforeEach(() => {
         navigateMock.mockReset();
         actionDataMock.current = null;
+        requestLastOrdersMock.mockReset();
+        requestLastOrdersMock.mockImplementation(async (path) => {
+            if (path === "api/locations") return { locations: [] };
+            if (path === "api/locations/location-old") return { id: "location-old", name: "Retired Cambridge", deleted_at: "2026-12-22T12:00:00Z" };
+            return {};
+        });
+    });
+
+    it("shows a historical tombstoned Location without presenting it as an active assignment", async () => {
+        render(<VenueForm method="patch" venueObject={{ id: "venue-1", name: "The Maypole", locationId: "location-old", venueType: "pub" }} />);
+
+        expect(await screen.findByRole("option", { name: "Retired Cambridge (deleted)" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "Retired Cambridge", exact: true })).toBeNull();
     });
 
     it("loads domain-named venue details and attributes into the editor", () => {

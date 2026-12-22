@@ -34,3 +34,33 @@
 .navlink a.active {
   color: #0d6efd;
 }
+
+.groupGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.75rem;
+}
+
+.group {
+  border: 1px solid var(--bs-border-color);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  min-width: 0;
+}
+
+.groupHeading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.groupHeading h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.groupHeading span {
+  color: var(--bs-secondary-color);
+}
