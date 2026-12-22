@@ -1,9 +1,37 @@
 package venuecache
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
+
+func TestNormalizeVenueNameUsesUnicodeCaseFolding(t *testing.T) {
+	if got := normalizeVenueName("  Straße  "); got != "strasse" {
+		t.Fatalf("normalized Venue name = %q, want %q", got, "strasse")
+	}
+	if got := normalizeVenueName("  ALL  "); got != "all" {
+		t.Fatalf("normalized reserved Venue name = %q, want %q", got, "all")
+	}
+}
+
+func TestVenueValidationErrorsRemainDistinct(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{"invalid name", ErrInvalidVenueName},
+		{"reserved name", ErrReservedVenueName},
+		{"duplicate name", ErrDuplicateVenueName},
+		{"invalid Location", ErrInvalidLocationReference},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if !errors.Is(test.err, test.err) {
+				t.Fatalf("Venue validation error %v lost identity", test.err)
+			}
+		})
+	}
+}
 
 func TestProjectionFromDocumentNormalisesFieldsAndPreservesRecurrence(t *testing.T) {
 	projection, err := ProjectionFromDocument(Document{

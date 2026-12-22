@@ -273,7 +273,7 @@ func (e *Endpoint) create(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err := e.Reader.Create(r.Context(), decoded.Fields)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Unable to create venue.")
+		writeVenueValidationError(w, err)
 		return
 	}
 	e.publishVenueChange(r.Context(), item.ID)
@@ -345,7 +345,7 @@ func (e *Endpoint) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "Unable to update venue.")
+		writeVenueValidationError(w, err)
 		return
 	}
 	e.publishVenueChange(r.Context(), item.ID)
@@ -709,6 +709,21 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeVenueValidationError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, venuecache.ErrReservedVenueName):
+		writeError(w, http.StatusBadRequest, "venue_name_reserved", "The venue name \"all\" is reserved.")
+	case errors.Is(err, venuecache.ErrInvalidVenueName):
+		writeError(w, http.StatusBadRequest, "invalid_venue_name", "Venue name must be a non-empty string.")
+	case errors.Is(err, venuecache.ErrDuplicateVenueName):
+		writeError(w, http.StatusConflict, "venue_name_in_use", "A venue with this name already exists at the selected Location.")
+	case errors.Is(err, venuecache.ErrInvalidLocationReference):
+		writeError(w, http.StatusBadRequest, "invalid_location_reference", "The supplied location_id must identify an active Location.")
+	default:
+		writeError(w, http.StatusInternalServerError, "internal_error", "Unable to persist venue.")
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

@@ -12,6 +12,14 @@ const { navigateMock, navigationStateMock, actionDataMock } = vi.hoisted(() => {
     };
 });
 
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: vi.fn(async () => ({ locations: [] })),
+}));
+
+vi.mock("../../hooks/useVenues", () => ({
+    useVenuesState: () => ({ venues: {} }),
+}));
+
 vi.mock("react-router-dom", async () => {
     const React = await import("react");
     return {

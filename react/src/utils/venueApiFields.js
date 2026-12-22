@@ -4,6 +4,7 @@ export const domainVenueApiFieldNames = {
     website: "website_url",
     map: "map_url",
     address: "address",
+    locationId: "location_id",
     notes: "notes",
     image: "image_url",
     recurrence: "recurrence",

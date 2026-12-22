@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Accordion } from "react-bootstrap";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import ProtectedRoute from "../ProtectedRoute";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useRoleStatus } from "../../hooks/useRole";
 
-const sections = [
+const locationSection = { path: "/admin/locations", label: "Locations" };
+
+const adminSections = [
     { path: "/admin/users", label: "Manage Users" },
     { path: "/admin/diagnostics", label: "Diagnostics" },
     { path: "/admin/logs", label: "Logs" },
@@ -11,6 +13,14 @@ const sections = [
 ];
 
 function AdminLayout() {
+    const adminStatus = useRoleStatus("admin");
+    const locationStatus = useRoleStatus("canEditLocations");
+    const isAdmin = adminStatus.hasPermission;
+    const canEditLocations = locationStatus.hasPermission;
+    const sections = [
+        ...(isAdmin ? adminSections : []),
+        ...(isAdmin || canEditLocations ? [locationSection] : []),
+    ];
     const location = useLocation();
     const { pathname } = location;
     const navigate = useNavigate();
@@ -47,4 +57,14 @@ function AdminLayout() {
     );
 }
 
-export default ProtectedRoute(AdminLayout, "admin", "/");
+export default function ProtectedAdminLayout() {
+    const adminStatus = useRoleStatus("admin");
+    const locationStatus = useRoleStatus("canEditLocations");
+    if (adminStatus.loading || locationStatus.loading) {
+        return <div role="status">Loading permissions...</div>;
+    }
+    if (!adminStatus.hasPermission && !locationStatus.hasPermission) {
+        return <Navigate to="/" replace />;
+    }
+    return <AdminLayout />;
+}

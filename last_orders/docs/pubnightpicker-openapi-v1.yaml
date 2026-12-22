@@ -1593,6 +1593,7 @@ paths:
         - name: location_id
           in: query
           required: false
+          description: Return only active, non-deleted Venues assigned to this Location ID. Unknown or tombstoned IDs return an empty page; this filter combines with venue_type, name, boolean flags and pagination.
           schema:
             type: string
         - name: venue_type
@@ -3430,6 +3431,7 @@ components:
       additionalProperties: true
     Venue:
       type: object
+      description: Public Venue representation. location_id is an active or historical Location reference; legacy unassigned Venues use null or omit it.
       required: [id, name, venue_type, address, food, banned, visible_group_ids, previous_venue_ids, edit_tokens, delete_token]
       properties:
         id:
@@ -3472,6 +3474,7 @@ components:
           type: boolean
         location_id:
           type: [string, 'null']
+          description: Active or historical Location reference. Historical tombstones remain readable here; legacy unassigned data uses null or omission.
         visible_group_ids:
           type: array
           items:
@@ -3490,6 +3493,7 @@ components:
           description: Signed whole-document version token for a conditional DELETE request.
     VenueWrite:
       type: object
+      description: Legacy writes may omit location_id. A newly supplied location_id must identify an active Location.
       required: [name, venue_type, address]
       properties:
         name:
@@ -3538,6 +3542,7 @@ components:
       additionalProperties: false
     VenuePatch:
       type: object
+      description: A newly supplied location_id must identify an active Location. Omitted location_id preserves the existing assignment; null clears it for legacy compatibility.
       required: [edit_tokens]
       minProperties: 2
       properties:

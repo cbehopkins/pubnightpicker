@@ -2,6 +2,7 @@ package venuecache
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -131,6 +132,97 @@ func TestFirestoreSoftDeleteReturnsUpdatedDocument(t *testing.T) {
 	if updated.ID != venue.ID || !ok || deletedOn.IsZero() || !updated.UpdateTime.After(before.UpdateTime) {
 		t.Fatalf("soft-delete result=%+v; want updated document with deleted_on", updated)
 	}
+}
+
+func TestFirestoreVenueLocationAndNameValidation(t *testing.T) {
+	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	project := "demo-venue-location-validation-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	client, err := firestore.NewClient(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	locations := client.Collection(locationsCollection)
+	if _, err := locations.Doc("cambridge").Set(ctx, map[string]any{"name": "Cambridge"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locations.Doc("london").Set(ctx, map[string]any{"name": "London"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := locations.Doc("retired").Set(ctx, map[string]any{"name": "Retired", "deleted_on": time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	source, err := NewFirestoreSource(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := map[string]any{"venueType": "pub", "address": "1 High Street"}
+
+	cambridge := cloneVenueFields(base)
+	cambridge["name"] = "  The Red Lion  "
+	cambridge["location_id"] = "cambridge"
+	first, err := source.Create(ctx, cambridge)
+	if err != nil {
+		t.Fatalf("create first Location venue: %v", err)
+	}
+	if first.Data["name"] != "The Red Lion" {
+		t.Fatalf("trimmed venue name = %q, want %q", first.Data["name"], "The Red Lion")
+	}
+
+	duplicate := cloneVenueFields(base)
+	duplicate["name"] = "THE RED LION"
+	duplicate["location_id"] = "cambridge"
+	if _, err := source.Create(ctx, duplicate); !errors.Is(err, ErrDuplicateVenueName) {
+		t.Fatalf("duplicate create error = %v, want ErrDuplicateVenueName", err)
+	}
+
+	crossLocation := cloneVenueFields(base)
+	crossLocation["name"] = "The Red Lion"
+	crossLocation["location_id"] = "london"
+	if _, err := source.Create(ctx, crossLocation); err != nil {
+		t.Fatalf("same name in different Location: %v", err)
+	}
+
+	reserved := cloneVenueFields(base)
+	reserved["name"] = " ALL "
+	reserved["location_id"] = "cambridge"
+	if _, err := source.Create(ctx, reserved); !errors.Is(err, ErrReservedVenueName) {
+		t.Fatalf("reserved create error = %v, want ErrReservedVenueName", err)
+	}
+
+	invalid := cloneVenueFields(base)
+	invalid["name"] = "Missing Location"
+	invalid["location_id"] = "missing"
+	if _, err := source.Create(ctx, invalid); !errors.Is(err, ErrInvalidLocationReference) {
+		t.Fatalf("missing Location error = %v, want ErrInvalidLocationReference", err)
+	}
+
+	tombstoned := cloneVenueFields(base)
+	tombstoned["name"] = "Retired Location Venue"
+	tombstoned["location_id"] = "retired"
+	if _, err := source.Create(ctx, tombstoned); !errors.Is(err, ErrInvalidLocationReference) {
+		t.Fatalf("tombstoned Location error = %v, want ErrInvalidLocationReference", err)
+	}
+
+	legacy := cloneVenueFields(base)
+	legacy["name"] = "Legacy Venue"
+	if _, err := source.Create(ctx, legacy); err != nil {
+		t.Fatalf("legacy unassigned create: %v", err)
+	}
+}
+
+func cloneVenueFields(fields map[string]any) map[string]any {
+	cloned := make(map[string]any, len(fields))
+	for key, value := range fields {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func assertFirestoreBaseline(t *testing.T, stream ChangeStream, want map[string]string) {

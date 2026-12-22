@@ -46,11 +46,15 @@ tombstoning Locations. E2E coverage exercises all three operations.
 ## 4. Venue and Group behavior
 
 The Venue contract uses `location_id` as the Location reference. Venue create
-and edit flows select from active Locations. The current Last Orders Venue
-contract already contains `location_id`, and the Venue list endpoint already
-accepts it as a filter; implementation must verify that existing semantics match
-the Location reference and retain the filter when combining it with Venue type
-and other supported filters.
+and edit flows require an active Location for newly supplied assignments. A
+legacy omitted or null assignment remains readable and creatable during rollout;
+omitted PATCH fields do not erase an existing assignment. Venue names are
+trimmed and Unicode-casefolded, `all` is reserved, and active names are unique
+within an active Location. A tombstoned Venue does not reserve a name.
+
+The Venue list endpoint accepts `location_id` and combines it with Venue type,
+name, boolean flags and pagination. Unknown or tombstoned Location IDs produce
+an empty result consistently with the Location-aware contract.
 
 An admin-only Group properties API allows site administrators to rename a
 Group and set or clear its default Location. Rename preserves the Group ID and
