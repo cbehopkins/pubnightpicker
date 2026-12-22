@@ -57,11 +57,11 @@ beforeEach(() => {
 });
 
 describe("MainNavigation", () => {
-    it("routes administrators directly to Manage Users", () => {
+    it("routes administrators to the collapsed Admin entry point", () => {
         state.admin = true;
         render(<MemoryRouter><MainNavigation /></MemoryRouter>);
 
-        expect(screen.getByRole("link", { name: "Admin", exact: true })).toHaveAttribute("href", "/admin/users");
+        expect(screen.getByRole("link", { name: "Admin", exact: true })).toHaveAttribute("href", "/admin");
     });
 
     it("offers cleanup retry when browser endpoint deactivation fails", async () => {
