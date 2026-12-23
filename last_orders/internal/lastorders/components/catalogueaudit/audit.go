@@ -4,8 +4,9 @@ import (
 	"context"
 	"sort"
 
-	"cloud.google.com/go/firestore"
 	"last_orders/internal/lastorders/components/firebaseauth"
+
+	"cloud.google.com/go/firestore"
 )
 
 const Collection = "catalogue_action_audit"

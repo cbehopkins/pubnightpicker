@@ -76,7 +76,7 @@ describe("useVenues", () => {
   });
 
   it("keeps consumers in sync through stream errors and retry", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => { });
     const domain = renderHook(() => useVenuesState());
     const second = renderHook(() => useVenuesState());
     expect(domain.result.current).toMatchObject({ venues: {}, isLoading: true, isStale: false, errorMessage: null });

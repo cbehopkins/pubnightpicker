@@ -310,13 +310,17 @@ it("shows Venue and Location changes in Admin Logs", async () => {
     streamLastOrdersMock.mockImplementation((path, options) => {
         options.onopen({ ok: true, headers: { get: () => "text/event-stream" } });
         if (path === "/api/admin/catalogue-action-audit/stream") {
-            options.onmessage({ event: "catalogue_action_audit", data: JSON.stringify({ entries: [{
-                id: "audit-1", at: "2026-12-23T12:00:00Z", action_type: "update",
-                resource_type: "venue", resource_id: "venue-1", resource_name: "The Anchor",
-                actor_uid: "user-a", changed_fields: ["location_id"],
-            }] }) });
+            options.onmessage({
+                event: "catalogue_action_audit", data: JSON.stringify({
+                    entries: [{
+                        id: "audit-1", at: "2026-12-23T12:00:00Z", action_type: "update",
+                        resource_type: "venue", resource_id: "venue-1", resource_name: "The Anchor",
+                        actor_uid: "user-a", changed_fields: ["location_id"],
+                    }]
+                })
+            });
         }
-        return new Promise(() => {});
+        return new Promise(() => { });
     });
     render(<AdminLogsPage />);
     expect(await screen.findByText("The Anchor")).toBeInTheDocument();
@@ -328,7 +332,7 @@ it("shows Venue and Location changes in Admin Logs", async () => {
 it("reports a signed-out catalogue audit stream", async () => {
     streamLastOrdersMock.mockImplementation((path) => {
         if (path === "/api/admin/catalogue-action-audit/stream") throw new LastOrdersApiError("signed_out", "Sign in required");
-        return new Promise(() => {});
+        return new Promise(() => { });
     });
     render(<AdminLogsPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Venue and Location audit records are unavailable");
@@ -509,14 +513,16 @@ describe("PollActionAuditPanel", () => {
             options.onopen({ ok: true, headers: { get: () => "text/event-stream" } });
             options.onmessage({
                 event: "meet_action_audit",
-                data: JSON.stringify({ entries: [{
-                    id: "live-1",
-                    at: "2026-05-15T12:00:00.000Z",
-                    action_type: "create",
-                    meet_id: "meet-1",
-                    meet_date: "2026-05-16",
-                    actor_uid: "user-a",
-                }] }),
+                data: JSON.stringify({
+                    entries: [{
+                        id: "live-1",
+                        at: "2026-05-15T12:00:00.000Z",
+                        action_type: "create",
+                        meet_id: "meet-1",
+                        meet_date: "2026-05-16",
+                        actor_uid: "user-a",
+                    }]
+                }),
             });
             return new Promise(() => { });
         });

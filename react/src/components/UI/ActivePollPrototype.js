@@ -56,7 +56,7 @@ export function PrototypeSwitcher() {
 export default function ActivePollPrototype({ poll_id, poll_data, venues, sample = false }) {
   const [params] = useSearchParams();
   const variant = variants.includes(params.get("variant")) ? params.get("variant") : "list";
-  const actualUserId = useSelector((state) => /** @type {import("../../store").RootState} */ (state).auth?.uid || "");
+  const actualUserId = useSelector((state) => /** @type {import("../../store").RootState} */(state).auth?.uid || "");
   const votePermission = useRole("canVote");
   const editPermission = useRole("canAddPubToPoll");
   const completePermission = useRole("canCompletePoll");

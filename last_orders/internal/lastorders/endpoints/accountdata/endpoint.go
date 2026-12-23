@@ -6,11 +6,12 @@ import (
 	"net/http"
 	"time"
 
+	"last_orders/internal/lastorders/components/catalogueaudit"
+	"last_orders/internal/lastorders/components/firebaseauth"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/catalogueaudit"
-	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
 // Endpoint assembles caller-scoped user data from authoritative Firestore documents.
