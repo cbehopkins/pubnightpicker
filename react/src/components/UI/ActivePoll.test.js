@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ActivePoll from "./ActivePoll";
 import { addVenueToMeet } from "../../dbtools/polls";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 
 const { useRoleMock, useOnlineStatusMock, autopopulateActionMock, pollVotePropsMock } = vi.hoisted(() => ({
     useRoleMock: vi.fn(),
@@ -23,12 +24,8 @@ vi.mock("../../utils/lastOrdersApi", () => ({
         if (path === "api/groups/group-a/default-location") {
             return { location_id: defaultLocationID };
         }
-        const fields = { dog_friendly: "dogFriendly", beer_garden: "beerGarden", out_of_town: "outOfTown" };
         return {
             venues: Object.entries(discoveryVenues)
-                .filter(([, venue]) => Object.entries(fields).every(([apiField, field]) =>
-                    query[apiField] === undefined || Boolean(venue[field]) === (query[apiField] === "true")
-                ))
                 .filter(([id]) => query.location_id === undefined || (
                     id === "v1" ? query.location_id === "location-a" : id === "v2" ? query.location_id === "location-b" : true
                 ))
@@ -251,6 +248,29 @@ describe("ActivePoll autopopulate", () => {
 
         expect(await screen.findByRole("option", { name: "In town" })).toBeTruthy();
         expect(screen.queryByRole("option", { name: "Out of town" })).toBeNull();
+    });
+
+    it.each([
+        ["Food", "food"],
+        ["Parking", "parking"],
+        ["Out Of Town (Cambridge)", "outOfTown"],
+        ["Banned", "banned"],
+    ])("filters available venues by %s", async (label, field) => {
+        renderComponent({
+            venueParameters: {
+                v1: { name: "Matching venue", [field]: true },
+                v2: { name: "Other venue", [field]: false },
+            },
+        });
+
+        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
+        await screen.findByRole("option", { name: "Other venue" });
+        const venueRequests = requestLastOrders.mock.calls.filter(([path]) => path === "api/venues").length;
+        fireEvent.click(screen.getAllByRole("checkbox", { name: label })[0]);
+
+        await waitFor(() => expect(screen.queryByRole("option", { name: "Other venue" })).toBeNull());
+        expect(await screen.findByRole("option", { name: "Matching venue" })).toBeTruthy();
+        expect(requestLastOrders.mock.calls.filter(([path]) => path === "api/venues")).toHaveLength(venueRequests);
     });
 
     it("filters domain venues and excludes choices already on the meet", async () => {

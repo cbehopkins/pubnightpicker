@@ -156,15 +156,17 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
     const [manualAddWarning, setManualAddWarning] = useState("");
     const venueDiscovery = useVenueDiscovery({
         enabled: isAddVenueOpen && activeMode === "edit",
-        positiveFilters: venueFilters,
-        negativeFilters: venueAntiFilters,
         venueType: venueTypeFilter,
         locationId: locationFilter,
         excludeIds: Object.keys(poll_data.venues || {}),
         loadAll: true,
     });
-    const filteredVenueOptions = Object.fromEntries(
-        venueDiscovery.options.map((venue) => [venue.id, venue])
+    const filteredVenueOptions = filterVenueList(
+        Object.fromEntries(venueDiscovery.options.map((venue) => [venue.id, venue])),
+        poll_data.venues,
+        venueFilters,
+        venueAntiFilters,
+        venueTypeFilter,
     );
     const closeAddVenue = useCallback(() => {
         setIsAddVenueOpen(false);

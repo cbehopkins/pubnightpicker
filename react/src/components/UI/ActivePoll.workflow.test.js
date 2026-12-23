@@ -31,10 +31,10 @@ describe("Active Poll workflow", () => {
     store.dispatch(setRoles({ canVote: true, canAddPubToPoll: true }));
     store.dispatch(setRolesStatus({ status: "ready" }));
     store.dispatch(setGroupId("group-1"));
-    requestMock.mockImplementation(async (path, options) => {
+    requestMock.mockImplementation(async (path) => {
       if (path.endsWith("/votes")) return { options: [], selected_option_ids: [] };
       if (path.endsWith("/attendance")) return { meet_id: "meet-1", cursor: "cursor", entries: {}, participants: {} };
-      if (path === "api/venues") return { venues: options.query.food === "true" ? [] : [{ id: "anchor", name: "The Anchor" }, { id: "mill", name: "The Mill", food: false }], next_cursor: null };
+      if (path === "api/venues") return { venues: [{ id: "anchor", name: "The Anchor" }, { id: "mill", name: "The Mill", food: false }], next_cursor: null };
       return {};
     });
     streamMock.mockImplementation((path, options) => {

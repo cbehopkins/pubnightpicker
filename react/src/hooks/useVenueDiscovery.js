@@ -2,23 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { requestLastOrders } from "../utils/lastOrdersApi";
 import { normalizeVenue } from "../utils/venueModel";
 
-const positiveApiParams = {
-    parking: "parking",
-    food: "food",
-    dogFriendly: "dog_friendly",
-    beerGarden: "beer_garden",
-    outOfTown: "out_of_town",
-    banned: "banned",
-};
-
-export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negativeFilters = {}, venueType = "all", locationId = "all", excludeIds = [], loadAll = false } = {}) {
+export function useVenueDiscovery({ enabled = false, venueType = "all", locationId = "all", excludeIds = [], loadAll = false } = {}) {
     const [options, setOptions] = useState([]);
     const [nextCursor, setNextCursor] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const [errorMessage, setErrorMessage] = useState(null);
     const controllerRef = useRef(null);
 
-    const filterKey = JSON.stringify([positiveFilters, negativeFilters, venueType, locationId, excludeIds]);
+    const filterKey = JSON.stringify([venueType, locationId, excludeIds]);
 
     const load = useCallback(async (cursor = null, append = false) => {
         controllerRef.current?.abort();
@@ -31,13 +22,6 @@ export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negat
         const query = { limit: "20" };
         if (venueType !== "all") query.venue_type = venueType;
         if (locationId !== "all") query.location_id = locationId;
-        for (const [key, selected] of Object.entries(positiveFilters)) {
-            if (selected && positiveApiParams[key]) query[positiveApiParams[key]] = "true";
-        }
-        for (const [key, selected] of Object.entries(negativeFilters)) {
-            if (selected && positiveApiParams[key]) query[positiveApiParams[key]] = "false";
-        }
-
         try {
             let currentCursor = cursor;
             let shouldAppend = append;

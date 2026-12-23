@@ -64,6 +64,26 @@ describe("VenueForm", () => {
         expect(screen.queryByText("A Venue with this name already exists at this Location.")).toBeNull();
     });
 
+    it("disables saving when another venue has the same name and Location", async () => {
+        useVenuesStateMock.mockReturnValue({
+            venues: {
+                "venue-1": { name: "The Maypole", locationId: "location-a" },
+                "venue-2": { name: "The Anchor", locationId: "location-a" },
+            },
+        });
+        requestLastOrdersMock.mockResolvedValue({ locations: [{ id: "location-a", name: "Cambridge" }] });
+        render(<VenueForm method="patch" venueObject={{ id: "venue-1", name: "The Maypole", locationId: "location-a" }} />);
+
+        expect(await screen.findByRole("option", { name: "Cambridge" })).toBeTruthy();
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "The Anchor" } });
+        expect(screen.getByText("A Venue with this name already exists at this Location.")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "The Maypole" } });
+        expect(screen.queryByText("A Venue with this name already exists at this Location.")).toBeNull();
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
     it("loads domain-named venue details and attributes into the editor", () => {
         render(<VenueForm method="patch" venueObject={{
             id: "venue-1",
