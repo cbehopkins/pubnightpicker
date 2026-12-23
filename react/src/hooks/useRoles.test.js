@@ -139,6 +139,25 @@ describe("useRoles", () => {
         expect(result.current).toMatchObject({ roles: {}, status: "stale" });
     });
 
+    it.each(Object.keys(completePermissions))("fails closed when a snapshot omits %s", (missingPermission) => {
+        const { result } = renderHook(() => useRoles({ uid: "caller-1" }, false));
+        const permissions = Object.fromEntries(
+            Object.entries(completePermissions).filter(([permission]) => permission !== missingPermission),
+        );
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions: completePermissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: completePermissions, status: "ready" });
+
+        act(() => streams[0].onmessage({
+            event: "permissions",
+            data: JSON.stringify({ permissions }),
+        }));
+        expect(result.current).toMatchObject({ roles: {}, status: "stale" });
+    });
+
     it("keeps confirmed permissions through a 15-second interruption, then fails closed", () => {
         vi.useFakeTimers();
         const errorHandler = vi.fn();
