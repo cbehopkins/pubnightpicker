@@ -43,6 +43,7 @@ vi.mock("./VenueForm", () => {
     default: ({ method, venueObject }) => (
       <div data-testid="venue-form">
         <span>{method}</span>
+        <span>{venueObject.id}</span>
         <span>{venueObject.name}</span>
         <span>{venueObject.venueType}</span>
         <span>{venueObject.website}</span>
@@ -110,6 +111,7 @@ describe("EditVenuePage", () => {
     expect(screen.queryByText("Loading venue...")).toBeNull();
     expect(screen.getByTestId("venue-form")).toBeTruthy();
     expect(screen.getByText("patch")).toBeTruthy();
+    expect(screen.getByText("venue-1")).toBeTruthy();
     expect(screen.getByText("Cambridge Beer Festival")).toBeTruthy();
     expect(screen.getByText("event")).toBeTruthy();
     expect(screen.getByText("https://festival.example")).toBeTruthy();

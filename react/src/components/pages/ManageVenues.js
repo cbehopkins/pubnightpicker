@@ -23,6 +23,7 @@ const ManageVenues = () => {
   const { venues, isLoading, isStale, errorMessage, retry } = useVenuesState();
 
   useEffect(() => {
+    if (tab !== "venues") return;
     const controller = new AbortController();
     requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal })
       .then((payload) => setLocations(Array.isArray(payload?.locations) ? payload.locations : []))
@@ -30,7 +31,7 @@ const ManageVenues = () => {
         if (!controller.signal.aborted) setLocations([]);
       });
     return () => controller.abort();
-  }, []);
+  }, [tab]);
 
   const canManagePubs = useRole("canManagePubs");
   const locationName = (locationID) => locations.find((location) => location.id === locationID)?.name || (locationID ? "Unavailable Location" : "Unassigned");

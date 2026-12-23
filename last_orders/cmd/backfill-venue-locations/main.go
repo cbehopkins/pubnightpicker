@@ -151,11 +151,15 @@ func main() {
 		if end > len(assignments) {
 			end = len(assignments)
 		}
-		batch := client.Batch()
-		for _, venueID := range assignments[start:end] {
-			batch.Update(client.Collection("pubs").Doc(venueID), []firestore.Update{{Path: "location_id", Value: *locationID}})
-		}
-		if _, err := batch.Commit(ctx); err != nil {
+		err := client.RunTransaction(ctx, func(ctx context.Context, transaction *firestore.Transaction) error {
+			for _, venueID := range assignments[start:end] {
+				if err := transaction.Update(client.Collection("pubs").Doc(venueID), []firestore.Update{{Path: "location_id", Value: *locationID}}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "commit Venue assignments: %v\n", err)
 			os.Exit(1)
 		}

@@ -41,10 +41,12 @@ describe("ManageVenues stale deletion recovery", () => {
         roleMock.mockReturnValue(true);
         deleteVenueMock.mockReset();
         notifyErrorMock.mockReset();
-        requestLastOrdersMock.mockResolvedValue({ locations: [
-            { id: "location-a", name: "Cambridge" },
-            { id: "location-b", name: "London" },
-        ] });
+        requestLastOrdersMock.mockResolvedValue({
+            locations: [
+                { id: "location-a", name: "Cambridge" },
+                { id: "location-b", name: "London" },
+            ]
+        });
     });
 
     it("defaults to All locations and combines the Location and Venue type filters", async () => {
@@ -72,6 +74,33 @@ describe("ManageVenues stale deletion recovery", () => {
 
         fireEvent.click(screen.getByRole("tab", { name: "Edit locations" }));
         expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
+    });
+
+    it("offers a newly created Location in the venue filter without a refresh", async () => {
+        let locations = [{ id: "location-a", name: "Cambridge" }];
+        const createdLocation = { id: "location-c", name: "Manchester" };
+        requestLastOrdersMock.mockImplementation(async (_path, options) => {
+            if (options.method === "POST") {
+                locations = [...locations, createdLocation];
+                return createdLocation;
+            }
+            return { locations };
+        });
+
+        render(<ManageVenues />);
+        await screen.findByRole("heading", { name: "Cambridge" });
+
+        fireEvent.click(screen.getByRole("tab", { name: "Edit locations" }));
+        await screen.findByRole("cell", { name: "Cambridge" });
+        fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Manchester" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create", exact: true }));
+        await screen.findByRole("cell", { name: "Manchester" });
+
+        fireEvent.click(screen.getByRole("tab", { name: "Edit venues" }));
+        fireEvent.click(screen.getByRole("button", { name: "Filter by location:" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Search locations" }), { target: { value: "manchester" } });
+
+        expect(await screen.findByRole("button", { name: "Manchester", exact: true })).toBeInTheDocument();
     });
 
     it("shows the authoritative venue and requires a deliberate retry with its fresh token", async () => {

@@ -28,7 +28,7 @@ type Settings struct {
 
 var ErrSettingsNotFound = errors.New("group settings not found")
 var ErrInvalidLocationReference = errors.New("default Location reference is unknown or tombstoned")
-var ErrInvalidSettingsPatch = errors.New("Group settings patch must contain a supported field")
+var ErrInvalidSettingsPatch = errors.New("group settings patch must contain a supported field")
 
 type SettingsPatch struct {
 	MeetCompleteTemplate      *string

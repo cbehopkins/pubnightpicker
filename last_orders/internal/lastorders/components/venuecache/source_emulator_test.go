@@ -10,6 +10,8 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestFirestoreWatchCompleteBaselineBeforeDeltas(t *testing.T) {
@@ -239,6 +241,99 @@ func TestFirestoreVenueLocationAndNameValidation(t *testing.T) {
 	replacement["location_id"] = "cambridge"
 	if _, err := source.Create(ctx, replacement); err != nil {
 		t.Fatalf("tombstoned Venue name reuse: %v", err)
+	}
+}
+
+func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
+	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	project := "demo-venue-location-patch-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	client, err := firestore.NewClient(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	location := client.Collection(locationsCollection).Doc("cambridge")
+	otherLocation := client.Collection(locationsCollection).Doc("london")
+	venue := client.Collection(collection).Doc("legacy-venue")
+	reservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("cambridge", normalizeVenueName("The Alex")))
+	otherReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("london", normalizeVenueName("The Alex")))
+	renamedReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("london", normalizeVenueName("Renamed Venue")))
+	createdReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("cambridge", normalizeVenueName("New Venue")))
+	refs := []*firestore.DocumentRef{location, otherLocation, venue, reservation, otherReservation, renamedReservation, createdReservation}
+	t.Cleanup(func() {
+		cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+		defer finish()
+		for _, ref := range refs {
+			if _, err := ref.Delete(cleanup); err != nil {
+				t.Errorf("delete test document: %v", err)
+			}
+		}
+	})
+	if _, err := location.Set(ctx, map[string]any{"name": "Cambridge"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otherLocation.Set(ctx, map[string]any{"name": "London"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := venue.Set(ctx, map[string]any{"name": "The Alex", "venueType": "pub"}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewFirestoreSource(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := []FieldUpdate{{APIField: "location_id", FirestoreField: "location_id", Value: "cambridge"}}
+	updated, _, err := source.PatchWithBaseline(ctx, venue.ID, fields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	})
+	if err != nil {
+		t.Fatalf("assign Location to legacy Venue: %v", err)
+	}
+	if updated.Data["location_id"] != "cambridge" {
+		t.Fatalf("updated Location = %v, want cambridge", updated.Data["location_id"])
+	}
+	if _, err := reservation.Get(ctx); err != nil {
+		t.Fatalf("read Venue name reservation: %v", err)
+	}
+
+	fields[0].Value = "london"
+	updated, _, err = source.PatchWithBaseline(ctx, venue.ID, fields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	})
+	if err != nil || updated.Data["location_id"] != "london" {
+		t.Fatalf("move Venue to London: location=%v err=%v", updated.Data["location_id"], err)
+	}
+	if _, err := reservation.Get(ctx); status.Code(err) != codes.NotFound {
+		t.Fatalf("old reservation error = %v, want not found", err)
+	}
+	if _, err := otherReservation.Get(ctx); err != nil {
+		t.Fatalf("read new Location reservation: %v", err)
+	}
+
+	if _, err := source.Patch(ctx, venue.ID, map[string]any{"name": "Renamed Venue"}); err != nil {
+		t.Fatalf("rename Venue: %v", err)
+	}
+	if _, err := otherReservation.Get(ctx); status.Code(err) != codes.NotFound {
+		t.Fatalf("old name reservation error = %v, want not found", err)
+	}
+	if _, err := renamedReservation.Get(ctx); err != nil {
+		t.Fatalf("read renamed Venue reservation: %v", err)
+	}
+
+	created, err := source.Create(ctx, map[string]any{"name": "New Venue", "venueType": "pub", "location_id": "cambridge"})
+	if err != nil {
+		t.Fatalf("create assigned Venue: %v", err)
+	}
+	refs = append(refs, client.Collection(collection).Doc(created.ID))
+	if _, err := createdReservation.Get(ctx); err != nil {
+		t.Fatalf("read created Venue reservation: %v", err)
+	}
+	if _, err := source.Create(ctx, map[string]any{"name": " NEW VENUE ", "venueType": "pub", "location_id": "cambridge"}); !errors.Is(err, ErrDuplicateVenueName) {
+		t.Fatalf("duplicate Venue create error = %v, want ErrDuplicateVenueName", err)
 	}
 }
 

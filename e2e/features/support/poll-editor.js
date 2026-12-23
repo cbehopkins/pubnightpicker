@@ -12,5 +12,5 @@ export async function openAddVenueDialog(page, poll) {
 }
 
 export function venuePicker(dialog) {
-    return dialog.getByRole("combobox").nth(1);
+    return dialog.getByRole("combobox", { name: /^Venue\b/ });
 }

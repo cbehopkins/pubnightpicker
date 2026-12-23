@@ -139,8 +139,27 @@ Then("{word} sees the public venue without management actions", async function (
     assert.equal(await page.getByRole("link", { name: this.publicVenueName, exact: true }).count(), 0);
 });
 
+export async function createJourneyLocation() {
+    return withEmulatorAdmin(async (_db, auth) => {
+        const response = await fetch(new URL("api/locations", process.env.VITE_LAST_ORDERS_API_BASE_URL), {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${await auth.currentUser.getIdToken()}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ name: `Journey Location ${randomUUID()}` }),
+        });
+        const body = await response.text();
+        assert.equal(response.status, 201, body);
+        return JSON.parse(body);
+    });
+}
+
 export async function fillVenue(page, details) {
     await page.getByLabel("Venue Type", { exact: true }).selectOption({ label: details["Venue Type"] });
+    if (details.Location) {
+        await page.getByLabel("Location", { exact: true }).selectOption({ label: details.Location });
+    }
     for (const field of TEXT_FIELDS) {
         await page.getByLabel(field, { exact: true }).fill(details[field] ?? "");
     }
@@ -161,6 +180,7 @@ export async function saveVenue(page, expectedPatchStatus = null) {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     if (!isEditing) {
         await page.waitForURL(`${BASE_URL}/venues`);
+        await page.getByLabel("Filter by venue type:", { exact: true }).selectOption("all");
         return;
     }
     const response = await patchResponse;
@@ -171,6 +191,7 @@ export async function saveVenue(page, expectedPatchStatus = null) {
     }
     if (response.status() === 200) {
         await page.waitForURL(`${BASE_URL}/venues`);
+        await page.getByLabel("Filter by venue type:", { exact: true }).selectOption("all");
     } else {
         assert.equal(page.url(), url, "A conflicting venue update should keep the editor open");
     }
@@ -188,6 +209,7 @@ async function waitForVenueFieldValue(page, field, value) {
 
 When("{word} opens Manage Venues", async function (name) {
     const page = this.actors.get(name);
+    this.journeyLocation ??= await createJourneyLocation();
     await page.getByRole("link", { name: "Manage Venues", exact: true }).click();
     await page.getByRole("link", { name: "New Venue", exact: true }).waitFor();
     await page.getByLabel("Filter by venue type:", { exact: true }).selectOption("all");
@@ -198,6 +220,8 @@ When("{word} creates a {string} venue with these details:", async function (name
     this.venueSuffix = randomUUID();
     this.venueDetails = { ...table.rowsHash(), "Venue Type": type };
     this.venueDetails.Name = `${this.venueDetails.Name} ${this.venueSuffix}`;
+    this.journeyLocation ??= await createJourneyLocation();
+    this.venueDetails.Location = this.journeyLocation.name;
     await page.getByRole("link", { name: "Manage Venues", exact: true }).click();
     await page.getByRole("link", { name: "New Venue", exact: true }).click();
     await fillVenue(page, this.venueDetails);
@@ -364,6 +388,7 @@ Then("{word} can select the edited journey venue in the poll picker", async func
 When("{word} deletes the journey venue", async function (name) {
     const page = this.actors.get(name);
     await page.getByRole("link", { name: "Manage Venues", exact: true }).click();
+    await page.getByLabel("Filter by venue type:", { exact: true }).selectOption("all");
     const venueLink = page.getByRole("link", { name: this.venueDetails.Name, exact: true });
     await venueLink.waitFor();
     await venueLink.locator("..").getByRole("button", { name: "Delete", exact: true }).click();

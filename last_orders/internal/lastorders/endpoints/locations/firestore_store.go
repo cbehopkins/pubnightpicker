@@ -22,9 +22,9 @@ import (
 var ErrInvalidName = errors.New("Location name must be non-empty")
 
 const (
-	locationsCollection     = "locations"
+	locationsCollection        = "locations"
 	locationNameKeysCollection = "location_name_keys"
-	locationEditPermission  = "canEditLocations"
+	locationEditPermission     = "canEditLocations"
 )
 
 type FirestoreStore struct {
@@ -33,7 +33,7 @@ type FirestoreStore struct {
 
 func NewFirestoreStore(client *firestore.Client) (*FirestoreStore, error) {
 	if client == nil {
-		return nil, errors.New("Firestore client is required")
+		return nil, errors.New("firestore client is required")
 	}
 	return &FirestoreStore{client: client}, nil
 }
