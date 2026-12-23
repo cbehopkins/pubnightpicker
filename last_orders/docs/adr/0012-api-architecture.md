@@ -587,8 +587,9 @@ The precise query parameter inventory should be defined in OpenAPI.
 
 Venue feature filters are not part of the list API. The Add Venue dialog is the
 only current consumer; it loads all pages and filters their feature attributes
-locally. Location classification uses `location_id` instead of the retired
-`out_of_town` attribute. A future paginated client
+locally. This avoids a separate backend contract for a single selection aid.
+Location classification uses `location_id` instead of the retired `out_of_town`
+attribute. A future paginated client
 needing these filters would require an explicit API design. Requests using the
 retired feature-filter parameters are rejected rather than silently ignored.
 Deploy the frontend change before removing backend support; older open clients
