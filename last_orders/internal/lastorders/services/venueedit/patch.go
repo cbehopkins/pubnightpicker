@@ -53,7 +53,6 @@ func CanonicalAPIValues(venue venuecache.VenueProjection) map[string]any {
 		"food":                 boolOrFalse(venue.Food),
 		"dog_friendly":         boolOrFalse(venue.DogFriendly),
 		"beer_garden":          boolOrFalse(venue.BeerGarden),
-		"out_of_town":          boolOrFalse(venue.OutOfTown),
 		"banned":               boolOrFalse(venue.Banned),
 		"visible_group_ids":    nonNilStrings(venue.VisibleGroupIDs),
 		"previous_venue_ids":   nonNilStrings(venue.PreviousVenueIDs),

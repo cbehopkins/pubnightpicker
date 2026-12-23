@@ -30,7 +30,6 @@ Feature: Authorised members create and edit venues
       | Parking        | false                                 |
       | Dog Friendly   | true                                  |
       | Beer Garden    | false                                 |
-      | Out Of Town (Cambridge) | true                           |
       | Banned         | true                                  |
       | Food           | <initial food>                        |
     Then <editor> sees the journey venue listed as "<type>"
@@ -46,7 +45,6 @@ Feature: Authorised members create and edit venues
       | Parking        | true                                 |
       | Dog Friendly   | false                                |
       | Beer Garden    | true                                 |
-      | Out Of Town (Cambridge) | false                         |
       | Banned         | true                                 |
       | Food           | true                                 |
     Then <creator> sees the renamed journey venue without reloading
@@ -96,7 +94,6 @@ Feature: Authorised members create and edit venues
       | Parking                 | false                     |
       | Dog Friendly            | false                     |
       | Beer Garden             | false                     |
-      | Out Of Town (Cambridge) | false                     |
       | Banned                  | false                     |
       | Food                    | false                     |
     Then Beth sees the journey venue listed as "Pub"

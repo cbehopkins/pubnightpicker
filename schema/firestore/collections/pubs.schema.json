@@ -29,6 +29,10 @@
         "address": {
             "type": "string"
         },
+        "location_id": {
+            "type": "string",
+            "description": "Stable Location ID used for Venue classification and discovery."
+        },
         "notes": {
             "type": "string"
         },
@@ -105,9 +109,6 @@
             "type": "boolean"
         },
         "beer_gerden": {
-            "type": "boolean"
-        },
-        "out_of_town": {
             "type": "boolean"
         },
         "banned": {

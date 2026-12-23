@@ -247,6 +247,18 @@ func TestListFiltersCollection(t *testing.T) {
 	if len(page.Venues) != 1 || page.Venues[0].ID != "pub-1" {
 		t.Fatalf("filtered venues=%+v, want only pub-1", page.Venues)
 	}
+	var payload struct {
+		Venues []map[string]any `json:"venues"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Venues[0]["location_id"] != "north" {
+		t.Fatalf("location_id = %v, want north", payload.Venues[0]["location_id"])
+	}
+	if _, exists := payload.Venues[0]["out_of_town"]; exists {
+		t.Fatal("venue response contains legacy out_of_town field")
+	}
 
 	for _, locationID := range []string{"unknown", "tombstoned"} {
 		t.Run("empty-"+locationID, func(t *testing.T) {
@@ -1055,6 +1067,7 @@ func eventCursor(codec *sse.CursorCodec, token string) (sse.CursorClaims, error)
 func TestDecodeWriteRejectsInvalidVenueFields(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"Pub","venue_type":"pub","address":"Road","unknown":true}`,
+		`{"name":"Pub","venue_type":"pub","address":"Road","out_of_town":true}`,
 		`{"name":"Pub","venue_type":"pub","address":"Road","food":"yes"}`,
 		`{"name":"Pub","venue_type":"pub","address":"Road","website_url":"/relative"}`,
 		`{"name":"Pub","venue_type":"pub","address":"Road","next_occurrence_date":"27/10/2026"}`,
@@ -1072,7 +1085,7 @@ func TestDecodeWriteRejectsInvalidVenueFields(t *testing.T) {
 
 func TestDecodeWritePreservesVenueAttributes(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPatch, "/api/venues/venue-1", strings.NewReader(
-		`{"dog_friendly":true,"beer_garden":false,"out_of_town":true}`,
+		`{"dog_friendly":true,"beer_garden":false}`,
 	))
 	decoded, err := decodeWrite(request, true)
 	if err != nil {
@@ -1081,7 +1094,6 @@ func TestDecodeWritePreservesVenueAttributes(t *testing.T) {
 	for field, want := range map[string]bool{
 		"dog_friend":  true,
 		"beer_gerden": false,
-		"out_of_town": true,
 	} {
 		if got, ok := decoded.Fields[field].(bool); !ok || got != want {
 			t.Errorf("field %q = %v, want %v", field, decoded.Fields[field], want)

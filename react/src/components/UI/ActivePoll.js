@@ -5,7 +5,7 @@ import { useSelector } from "react-redux";
 import { Modal } from "react-bootstrap";
 import PollVote from "./PollVote";
 import VenueOptions from "./VenueOptions";
-import VenueFilter, { antiVenueParams } from "./VenueFilter";
+import VenueFilter from "./VenueFilter";
 import Button from "./Button";
 import AutopopulateButton from "./AutopopulateButton";
 import styles from "./ActivePoll.module.css";
@@ -29,29 +29,13 @@ import { requestLastOrders } from "../../utils/lastOrdersApi";
 /** @typedef {{ venues?: Record<string, unknown>, date?: string }} MeetData */
 
 /**
- * @param {FilterMap} anObject
- * @returns {boolean}
- */
-function anyEntryTrue(anObject) {
-    for (const [, value] of Object.entries(anObject)) {
-        if (value) {
-            return true;
-        }
-        return false;
-    }
-
-    return false;
-}
-
-/**
  * @param {VenueParametersMap} venues
  * @param {Record<string, unknown> | null | undefined} currentVenues
  * @param {FilterMap} venueFilters
- * @param {FilterMap} venueAntiFilters
  * @param {string} venueTypeFilter
  * @returns {VenueParametersMap}
  */
-function filterVenueList(venues, currentVenues, venueFilters, venueAntiFilters, venueTypeFilter) {
+function filterVenueList(venues, currentVenues, venueFilters, venueTypeFilter) {
     const allAvailableVenues = new Set(Object.keys(venues || {}));
     const currentlySelectedVenues = new Set(Object.keys(currentVenues || {}));
     const availableVenues = [...allAvailableVenues].filter((venueId) => {
@@ -70,18 +54,6 @@ function filterVenueList(venues, currentVenues, venueFilters, venueAntiFilters, 
         for (const [key, value] of Object.entries(venueFilters)) {
             if (value) {
                 if (!(Object.hasOwn(venueParams, key) && venueParams[key])) {
-                    return false;
-                }
-            }
-        }
-
-        if (!anyEntryTrue(venueAntiFilters)) {
-            return true;
-        }
-
-        for (const [key, value] of Object.entries(venueAntiFilters)) {
-            if (value) {
-                if (Object.hasOwn(venueParams, key) && venueParams[key]) {
                     return false;
                 }
             }
@@ -124,8 +96,6 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
 
     /** @type {[FilterMap, import("react").Dispatch<import("react").SetStateAction<FilterMap>>]} */
     const [venueFilters, setVenueFilters] = useState({});
-    /** @type {[FilterMap, import("react").Dispatch<import("react").SetStateAction<FilterMap>>]} */
-    const [venueAntiFilters, setVenueAntiFilters] = useState({});
     /** @type {[VenueType, import("react").Dispatch<import("react").SetStateAction<VenueType>>]} */
     const [venueTypeFilter, setVenueTypeFilter] = useState("all");
     const [locations, setLocations] = useState([]);
@@ -165,14 +135,12 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         Object.fromEntries(venueDiscovery.options.map((venue) => [venue.id, venue])),
         poll_data.venues,
         venueFilters,
-        venueAntiFilters,
         venueTypeFilter,
     );
     const closeAddVenue = useCallback(() => {
         setIsAddVenueOpen(false);
         setSelectedVenue("");
         setVenueFilters({});
-        setVenueAntiFilters({});
         setVenueTypeFilter("all");
         setLocationFilter("all");
     }, []);
@@ -300,7 +268,6 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                 <Modal.Header closeButton><Modal.Title id={`add-venue-title-${poll_id}`}>Add a venue</Modal.Title></Modal.Header>
                 <Modal.Body>
                     <VenueFilter title="Filter venue list to contain only items that have:" setVenueFilters={setVenueFilters} />
-                    <VenueFilter title="Filter venue list to contain only items that do not have:" setVenueFilters={setVenueAntiFilters} venueParams={antiVenueParams} />
                     <div className={styles.filterRow}>
                         <label htmlFor={`location-filter-${poll_id}`}>Filter by location:</label>
                         <select id={`location-filter-${poll_id}`} value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}>

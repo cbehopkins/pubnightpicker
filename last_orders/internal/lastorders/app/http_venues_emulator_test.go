@@ -37,6 +37,11 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	venueCollection := firestoreClient.Collection("pubs")
 	groupCollection := firestoreClient.Collection("groups")
 	roleCollection := firestoreClient.Collection("roles")
+	for _, locationID := range []string{"north", "south"} {
+		if _, err := firestoreClient.Collection("locations").Doc(locationID).Set(ctx, map[string]any{"name": locationID}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for id, data := range map[string]map[string]any{
 		"seed-venue": {"name": "Seed Pub", "venueType": "pub", "address": "Seed Street", "location_id": "north", "food": true, "visible_group_ids": []string{"group-a"}, "previous_venue_ids": []string{"old-pub"}},
 	} {
@@ -48,6 +53,9 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := roleCollection.Doc("canManagePubs").Set(ctx, map[string]any{"verified-user": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roleCollection.Doc("admin").Set(ctx, map[string]any{"verified-user": true}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -180,7 +188,11 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if createdVenue.ID == "" {
 		t.Fatal("create response did not include a Firestore venue ID")
 	}
-	createdFrame := readVenueSSEFrame(t, streamReader)
+	createAudits, err := firestoreClient.Collection("catalogue_action_audit").Where("resourceId", "==", createdVenue.ID).Documents(ctx).GetAll()
+	if err != nil || len(createAudits) != 1 || createAudits[0].Data()["actionType"] != "create" {
+		t.Fatalf("Venue creation audit count=%d err=%v, want one create entry", len(createAudits), err)
+	}
+	createdFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, createdVenue.ID) })
 	if !strings.Contains(createdFrame.data, createdVenue.ID) || !strings.Contains(createdFrame.data, "New Pub") {
 		t.Fatalf("stream did not include Firestore-created venue: %+v", createdFrame)
 	}
@@ -214,7 +226,7 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 		body := readVenueResponseBody(t, addressResponse)
 		t.Fatalf("first independent patch status=%d body=%s", addressResponse.StatusCode, body)
 	}
-	addressFrame := readVenueSSEFrame(t, streamReader)
+	addressFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, "Concurrent Road") })
 	if !strings.Contains(addressFrame.data, "Concurrent Road") {
 		t.Fatalf("venue stream omitted first independent edit: %+v", addressFrame)
 	}
@@ -228,7 +240,7 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if mergedVenue.Address != "Concurrent Road" || mergedVenue.Notes != "Kept independent note" {
 		t.Fatalf("disjoint edits were not both retained: %+v", mergedVenue)
 	}
-	mergedFrame := readVenueSSEFrame(t, streamReader)
+	mergedFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, "Kept independent note") })
 	if !strings.Contains(mergedFrame.data, "Kept independent note") || !strings.Contains(mergedFrame.data, "Concurrent Road") {
 		t.Fatalf("venue stream omitted merged venue: %+v", mergedFrame)
 	}
@@ -243,7 +255,7 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if winnerVenue.Name != "Manager One Name" {
 		t.Fatalf("first same-field patch returned venue=%+v", winnerVenue)
 	}
-	winnerFrame := readVenueSSEFrame(t, streamReader)
+	winnerFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, "Manager One Name") })
 	if !strings.Contains(winnerFrame.data, "Manager One Name") {
 		t.Fatalf("venue stream omitted first same-field edit: %+v", winnerFrame)
 	}
@@ -291,6 +303,15 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if convergedVenue.Name != "Manager One Name" || convergedVenue.Address != "Concurrent Road" || convergedVenue.Notes != "Kept independent note" {
 		t.Fatalf("already-converged patch did not return full current venue: %+v", convergedVenue)
 	}
+	locationResponse := patchVenue(map[string]any{"location_id": "south"}, map[string]string{"location_id": convergedVenue.EditTokens["location_id"]})
+	if locationResponse.StatusCode != http.StatusOK {
+		t.Fatalf("Location patch status=%d body=%s", locationResponse.StatusCode, readVenueResponseBody(t, locationResponse))
+	}
+	convergedVenue = decodeVenue(locationResponse)
+	locationFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, `"location_id":"south"`) })
+	if !strings.Contains(locationFrame.data, `"location_id":"south"`) {
+		t.Fatalf("venue stream omitted Location change: %+v", locationFrame)
+	}
 
 	staleDeleteToken := convergedVenue.DeleteToken
 	if staleDeleteToken == "" {
@@ -299,7 +320,7 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	if _, err := venueCollection.Doc(createdVenue.ID).Update(ctx, []firestore.Update{{Path: "notes", Value: "Updated after delete token"}}); err != nil {
 		t.Fatal(err)
 	}
-	updatedAfterTokenFrame := readVenueSSEFrame(t, streamReader)
+	updatedAfterTokenFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return strings.Contains(frame.data, "Updated after delete token") })
 	if !strings.Contains(updatedAfterTokenFrame.data, "Updated after delete token") {
 		t.Fatalf("venue stream omitted post-token update: %+v", updatedAfterTokenFrame)
 	}
@@ -336,7 +357,7 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 		t.Fatalf("current-version delete status=%d body=%s", deleted.StatusCode, body)
 	}
 	deleted.Body.Close()
-	deletedFrame := readVenueSSEFrame(t, streamReader)
+	deletedFrame := readVenueSSEFrameUntil(t, streamReader, func(frame venueSSEFrame) bool { return !strings.Contains(frame.data, createdVenue.ID) })
 	if strings.Contains(deletedFrame.data, createdVenue.ID) {
 		t.Fatalf("stream still contains soft-deleted Firestore venue: %+v", deletedFrame)
 	}
@@ -346,6 +367,82 @@ func TestVenueCollectionHTTPAgainstFirestoreEmulator(t *testing.T) {
 	}
 	if _, ok := stored.Data()["deleted_on"]; !ok {
 		t.Fatalf("Firestore document has no deleted_on tombstone: %v", stored.Data())
+	}
+	audits, err := firestoreClient.Collection("catalogue_action_audit").Where("resourceId", "==", createdVenue.ID).Documents(ctx).GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]int{}
+	locationAudited := false
+	for _, audit := range audits {
+		data := audit.Data()
+		if data["actorUid"] != "verified-user" || data["resourceType"] != "venue" {
+			t.Fatalf("unexpected Venue audit: %v", data)
+		}
+		action, _ := data["actionType"].(string)
+		actions[action]++
+		for _, field := range data["changedFields"].([]any) {
+			if field == "location_id" {
+				locationAudited = true
+			}
+		}
+	}
+	if actions["create"] != 1 || actions["update"] != 4 || actions["delete"] != 1 || len(audits) != 6 || !locationAudited {
+		t.Fatalf("Venue audit actions=%v locationAudited=%t, want one per committed change", actions, locationAudited)
+	}
+	auditRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/admin/catalogue-action-audit/stream?window=entries:10", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditRequest.Header.Set("Authorization", "Bearer valid-token")
+	auditResponse, err := client.Do(auditRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer auditResponse.Body.Close()
+	if auditResponse.StatusCode != http.StatusOK {
+		t.Fatalf("catalogue audit stream status=%d", auditResponse.StatusCode)
+	}
+	auditFrame := readVenueSSEFrame(t, bufio.NewReader(auditResponse.Body))
+	if auditFrame.event != "catalogue_action_audit" || !strings.Contains(auditFrame.data, `"resource_type":"venue"`) ||
+		!strings.Contains(auditFrame.data, `"actor_uid":"verified-user"`) || !strings.Contains(auditFrame.data, `"changed_fields":["location_id"]`) {
+		t.Fatalf("catalogue audit stream omitted Venue Location change: %+v", auditFrame)
+	}
+	if _, err := firestoreClient.Collection("catalogue_action_audit").Doc("other-actor").Set(ctx, map[string]any{
+		"at": time.Now(), "actorUid": "other-user", "actionType": "create", "resourceType": "location", "resourceId": "other-location",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exported := doVenueRequest(t, client, http.MethodGet, baseURL+"/api/account/export", "Bearer valid-token", "")
+	if exported.StatusCode != http.StatusOK {
+		t.Fatalf("account export status=%d body=%s", exported.StatusCode, readVenueResponseBody(t, exported))
+	}
+	var accountExport struct {
+		Activity []struct {
+			ResourceType  string   `json:"resource_type"`
+			ResourceID    string   `json:"resource_id"`
+			ChangedFields []string `json:"changed_fields"`
+		} `json:"administrative_activity"`
+	}
+	if err := json.NewDecoder(exported.Body).Decode(&accountExport); err != nil {
+		t.Fatal(err)
+	}
+	exported.Body.Close()
+	foundLocationChange := false
+	for _, entry := range accountExport.Activity {
+		if entry.ResourceID == "other-location" {
+			t.Fatal("account export included another actor's audit record")
+		}
+		if entry.ResourceType == "venue" && entry.ResourceID == createdVenue.ID {
+			for _, field := range entry.ChangedFields {
+				if field == "location_id" {
+					foundLocationChange = true
+				}
+			}
+		}
+	}
+	if !foundLocationChange {
+		t.Fatalf("account export omitted Venue Location audit: %+v", accountExport.Activity)
 	}
 
 	listAfterDelete := doVenueRequest(t, client, http.MethodGet, baseURL+"/api/venues", "", "")
@@ -418,6 +515,16 @@ type venueSSEFrame struct {
 	id    string
 	event string
 	data  string
+}
+
+func readVenueSSEFrameUntil(t *testing.T, reader *bufio.Reader, matches func(venueSSEFrame) bool) venueSSEFrame {
+	t.Helper()
+	for {
+		frame := readVenueSSEFrame(t, reader)
+		if matches(frame) {
+			return frame
+		}
+	}
 }
 
 func readVenueSSEFrame(t *testing.T, reader *bufio.Reader) venueSSEFrame {

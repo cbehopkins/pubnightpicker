@@ -14,6 +14,7 @@ When("the admin creates Location {string}", async function (name) {
     const admin = this.actors.get("admin");
     const uniqueName = `${name} ${randomUUID().slice(0, 8)}`;
     this.locationName = uniqueName;
+    this.createdLocationName = uniqueName;
     await admin.getByLabel("Name", { exact: true }).fill(uniqueName);
     await admin.getByRole("button", { name: "Create", exact: true }).click();
 });
@@ -43,4 +44,15 @@ When("the admin tombstones Location {string}", async function (_name) {
     admin.once("dialog", (dialog) => dialog.accept());
     const row = admin.getByRole("row").filter({ hasText: this.locationName });
     await row.getByRole("button", { name: "Tombstone", exact: true }).click();
+});
+
+Then("the admin sees the Location changes in the audit", async function () {
+    const admin = this.actors.get("admin");
+    await admin.getByRole("link", { name: "Admin", exact: true }).click();
+    await admin.getByRole("button", { name: "Logs", exact: true }).click();
+    const section = admin.locator("section").filter({ has: admin.getByRole("heading", { name: "Venue and Location Audit" }) });
+    for (const [action, name] of [["create", this.createdLocationName], ["update", this.locationName], ["delete", this.locationName]]) {
+        const row = section.getByRole("row").filter({ has: admin.getByText(name, { exact: true }) });
+        await row.filter({ has: admin.getByRole("cell", { name: action, exact: true }) }).waitFor();
+    }
 });

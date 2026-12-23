@@ -29,7 +29,6 @@ type VenueProjection struct {
 	Food               *bool
 	DogFriendly        *bool
 	BeerGarden         *bool
-	OutOfTown          *bool
 	Banned             *bool
 	DeletedOn          string
 	VisibleGroupIDs    []string
@@ -53,7 +52,6 @@ func (projection VenueProjection) Equal(other VenueProjection) bool {
 		equalOptional(projection.Food, other.Food) &&
 		equalOptional(projection.DogFriendly, other.DogFriendly) &&
 		equalOptional(projection.BeerGarden, other.BeerGarden) &&
-		equalOptional(projection.OutOfTown, other.OutOfTown) &&
 		equalOptional(projection.Banned, other.Banned) &&
 		projection.DeletedOn == other.DeletedOn &&
 		slices.Equal(projection.VisibleGroupIDs, other.VisibleGroupIDs) &&
@@ -120,7 +118,6 @@ func ProjectionFromDocument(doc Document) (VenueProjection, error) {
 		{"food", &projection.Food},
 		{"dog_friend", &projection.DogFriendly},
 		{"beer_gerden", &projection.BeerGarden},
-		{"out_of_town", &projection.OutOfTown},
 		{"banned", &projection.Banned},
 	} {
 		*field.target, err = optionalField[bool](doc.Data, field.name)

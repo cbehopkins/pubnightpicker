@@ -69,7 +69,7 @@ func TestProjectionFromDocumentPreservesOptionalFields(t *testing.T) {
 		ID: "venue-1",
 		Data: map[string]any{
 			"name": "The Crown", "notes": "", "parking": false, "food": true,
-			"dog_friend": true, "beer_gerden": false, "out_of_town": true, "banned": false,
+			"dog_friend": true, "beer_gerden": false, "banned": false,
 		},
 	})
 	if err != nil {
@@ -87,7 +87,6 @@ func TestProjectionFromDocumentPreservesOptionalFields(t *testing.T) {
 		{"food", projection.Food, true},
 		{"dog_friend", projection.DogFriendly, true},
 		{"beer_gerden", projection.BeerGarden, false},
-		{"out_of_town", projection.OutOfTown, true},
 		{"banned", projection.Banned, false},
 	} {
 		if field.value == nil || *field.value != field.want {
@@ -99,7 +98,7 @@ func TestProjectionFromDocumentPreservesOptionalFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	if absent.Notes != nil || absent.Parking != nil || absent.Food != nil || absent.DogFriendly != nil ||
-		absent.BeerGarden != nil || absent.OutOfTown != nil || absent.Banned != nil {
+		absent.BeerGarden != nil || absent.Banned != nil {
 		t.Fatalf("absent optional fields acquired defaults: %+v", absent)
 	}
 }
@@ -119,7 +118,7 @@ func TestProjectionFromDocumentMapsVenueRelationships(t *testing.T) {
 }
 
 func TestProjectionFromDocumentRejectsInvalidOptionalFields(t *testing.T) {
-	for _, field := range []string{"notes", "parking", "food", "dog_friend", "beer_gerden", "out_of_town", "banned"} {
+	for _, field := range []string{"notes", "parking", "food", "dog_friend", "beer_gerden", "banned"} {
 		t.Run(field, func(t *testing.T) {
 			for _, invalid := range []any{nil, int64(1), []string{"invalid"}} {
 				if _, err := ProjectionFromDocument(Document{
@@ -134,7 +133,7 @@ func TestProjectionFromDocumentRejectsInvalidOptionalFields(t *testing.T) {
 
 func TestProjectionNormalisesRecurrenceAndIgnoresUndeclaredFields(t *testing.T) {
 	first := Document{ID: "venue-1", Data: map[string]any{
-		"name": "The Crown", "uid": "legacy", "untracked": "first",
+		"name": "The Crown", "uid": "legacy", "untracked": "first", "out_of_town": "legacy value",
 		"recurrence": map[string]any{"frequency": "weekly", "interval": int64(1), "weekdays": []any{int64(4), int64(1), int64(4)}},
 	}}
 	second := Document{ID: "venue-1", Data: map[string]any{
@@ -169,12 +168,12 @@ func TestVenueProjectionEqual(t *testing.T) {
 		ID: "venue-1", Name: "The Crown", VenueType: "pub", Website: "website",
 		Map: "map", Address: "address", PhotoURL: "photo", RecurrenceJSON: `{}`,
 		NextOccurrenceDate: "2026-10-23", Notes: &notes, Parking: &flag, Food: &flag,
-		DogFriendly: &flag, BeerGarden: &flag, OutOfTown: &flag, Banned: &flag,
+		DogFriendly: &flag, BeerGarden: &flag, Banned: &flag,
 	}
 	other := baseline
 	other.Notes = &otherNotes
 	other.Parking, other.Food, other.DogFriendly = &otherFlag, &otherFlag, &otherFlag
-	other.BeerGarden, other.OutOfTown, other.Banned = &otherFlag, &otherFlag, &otherFlag
+	other.BeerGarden, other.Banned = &otherFlag, &otherFlag
 	if !baseline.Equal(other) || !other.Equal(baseline) {
 		t.Fatal("equal optional values at different addresses must compare equal")
 	}
@@ -199,7 +198,6 @@ func TestVenueProjectionEqual(t *testing.T) {
 		{"Food", func(value *VenueProjection) { value.Food = nil }},
 		{"DogFriendly", func(value *VenueProjection) { value.DogFriendly = nil }},
 		{"BeerGarden", func(value *VenueProjection) { value.BeerGarden = nil }},
-		{"OutOfTown", func(value *VenueProjection) { value.OutOfTown = nil }},
 		{"Banned", func(value *VenueProjection) { value.Banned = nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {

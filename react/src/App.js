@@ -48,7 +48,6 @@ const AdminLayout = lazy(() => import("./components/pages/AdminLayout"));
 const AdminLogsPage = lazy(() =>
   import("./components/pages/DiagnosticsPage").then((module) => ({ default: module.AdminLogsPage })),
 );
-const ManageLocations = lazy(() => import("./components/pages/ManageLocations"));
 const GroupProperties = lazy(() => import("./components/pages/GroupProperties"));
 const AdminConfigPage = lazy(() =>
   import("./components/pages/DiagnosticsPage").then((module) => ({ default: module.AdminConfigPage })),
@@ -268,7 +267,7 @@ function ResolvedApplication({ groupId }) {
             { path: "users", element: <LazyRoute><ManageUsers /></LazyRoute> },
             { path: "users/:userId", element: <LazyRoute><ManageUserDetail /></LazyRoute> },
             { path: "diagnostics", element: <LazyRoute><DiagnosticsPage /></LazyRoute> },
-            { path: "locations", element: <LazyRoute><ManageLocations /></LazyRoute> },
+            { path: "locations", element: <Navigate to="/venues" replace /> },
             { path: "group-properties", element: <LazyRoute><GroupProperties /></LazyRoute> },
             { path: "logs", element: <LazyRoute><AdminLogsPage /></LazyRoute> },
             { path: "config", element: <LazyRoute><AdminConfigPage /></LazyRoute> },

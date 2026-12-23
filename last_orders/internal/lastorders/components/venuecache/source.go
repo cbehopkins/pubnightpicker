@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"last_orders/internal/lastorders/components/catalogueaudit"
+
 	"cloud.google.com/go/firestore"
 	"golang.org/x/text/cases"
 	"google.golang.org/api/iterator"
@@ -228,7 +230,11 @@ func (s *FirestoreSource) Create(ctx context.Context, fields map[string]any) (Do
 		if err := s.reserveVenueName(ctx, tx, ref.ID, validated, nil); err != nil {
 			return err
 		}
-		return tx.Create(ref, validated)
+		if err := tx.Create(ref, validated); err != nil {
+			return err
+		}
+		name, _ := validated["name"].(string)
+		return catalogueaudit.Record(ctx, s.client, tx, "venue", ref.ID, name, "create", nil)
 	})
 	if err != nil {
 		return Document{}, err
@@ -279,7 +285,15 @@ func (s *FirestoreSource) Patch(ctx context.Context, venueID string, fields map[
 		if err := s.reserveVenueName(ctx, tx, venueID, merged, current); err != nil {
 			return err
 		}
-		return tx.Update(ref, updates)
+		if err := tx.Update(ref, updates); err != nil {
+			return err
+		}
+		fieldsChanged := make([]string, 0, len(fields))
+		for field := range fields {
+			fieldsChanged = append(fieldsChanged, field)
+		}
+		name, _ := validated["name"].(string)
+		return catalogueaudit.Record(ctx, s.client, tx, "venue", venueID, name, "update", fieldsChanged)
 	})
 	if err != nil {
 		return Document{}, err
@@ -350,7 +364,15 @@ func (s *FirestoreSource) PatchWithBaseline(ctx context.Context, venueID string,
 		if err := s.reserveVenueName(ctx, tx, venueID, resultData, data); err != nil {
 			return err
 		}
-		return tx.Update(ref, updates)
+		if err := tx.Update(ref, updates); err != nil {
+			return err
+		}
+		fieldsChanged := make([]string, 0, len(resolvedFields))
+		for _, field := range resolvedFields {
+			fieldsChanged = append(fieldsChanged, field.APIField)
+		}
+		name, _ := resultData["name"].(string)
+		return catalogueaudit.Record(ctx, s.client, tx, "venue", venueID, name, "update", fieldsChanged)
 	})
 	if status.Code(err) == codes.NotFound {
 		return Document{}, nil, ErrNotFound
@@ -395,7 +417,10 @@ func (s *FirestoreSource) SoftDeleteIfUnchanged(ctx context.Context, venueID str
 				return fmt.Errorf("release Venue name reservation: %w", err)
 			}
 		}
-		return tx.Update(ref, []firestore.Update{{Path: "deleted_on", Value: firestore.ServerTimestamp}})
+		if err := tx.Update(ref, []firestore.Update{{Path: "deleted_on", Value: firestore.ServerTimestamp}}); err != nil {
+			return err
+		}
+		return catalogueaudit.Record(ctx, s.client, tx, "venue", venueID, name, "delete", nil)
 	})
 	if status.Code(err) == codes.NotFound {
 		return Document{}, ErrNotFound

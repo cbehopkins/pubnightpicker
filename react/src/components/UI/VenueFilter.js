@@ -10,10 +10,8 @@ const venueParams = {
     food: "Food",
     dogFriendly: "Dog Friendly",
     beerGarden: "Beer Garden",
-    outOfTown: "Out Of Town (Cambridge)",
     banned: "Banned",
 };
-export const antiVenueParams = { outOfTown: venueParams.outOfTown };
 
 /** @typedef {Record<string, string>} VenueFilterParamsMap */
 

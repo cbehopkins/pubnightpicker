@@ -1371,6 +1371,11 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		Admins: pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
 		Store:  meetauditendpoint.FirestoreStore{Client: application.firestoreClient},
 	}).Register(apiMux, cfg.AuthVerifier)
+	(&meetauditendpoint.Endpoint{
+		Admins:    pushdiagnosticendpoint.FirestoreAdmins{Client: application.firestoreClient},
+		Store:     meetauditendpoint.FirestoreStore{Client: application.firestoreClient, Catalogue: true},
+		Catalogue: true,
+	}).Register(apiMux, cfg.AuthVerifier)
 	apiMux.Handle("GET /api/version", versionendpoint.Endpoint{})
 	groupEndpoint := &groupsendpoint.Endpoint{Reader: application.groupCacheService, Auth: cfg.AuthVerifier}
 	if application.firestoreClient != nil {

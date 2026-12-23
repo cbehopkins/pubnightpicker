@@ -9,6 +9,7 @@ import (
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"last_orders/internal/lastorders/components/catalogueaudit"
 	"last_orders/internal/lastorders/components/firebaseauth"
 )
 
@@ -66,12 +67,16 @@ type messageEntry struct {
 	ScopeID   string `json:"scope_id,omitempty"`
 }
 type auditEntry struct {
-	ID      string `json:"id"`
-	Action  string `json:"action,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
-	At      any    `json:"at,omitempty"`
-	MeetID  string `json:"meet_id,omitempty"`
-	VenueID string `json:"venue_id,omitempty"`
+	ID            string   `json:"id"`
+	Action        string   `json:"action,omitempty"`
+	Outcome       string   `json:"outcome,omitempty"`
+	At            any      `json:"at,omitempty"`
+	MeetID        string   `json:"meet_id,omitempty"`
+	VenueID       string   `json:"venue_id,omitempty"`
+	ResourceType  string   `json:"resource_type,omitempty"`
+	ResourceID    string   `json:"resource_id,omitempty"`
+	ResourceName  string   `json:"resource_name,omitempty"`
+	ChangedFields []string `json:"changed_fields,omitempty"`
 }
 type recordEntry struct {
 	Source string         `json:"source"`
@@ -305,6 +310,26 @@ func (e *Endpoint) build(ctx context.Context, uid string) (export, error) {
 		a.MeetID, _ = data["pollId"].(string)
 		a.VenueID, _ = data["selectedVenueId"].(string)
 		out.Audit = append(out.Audit, a)
+	}
+	catalogueAudits, err := e.Client.Collection(catalogueaudit.Collection).Where("actorUid", "==", uid).Documents(ctx).GetAll()
+	if err != nil {
+		return out, err
+	}
+	for _, document := range catalogueAudits {
+		data := document.Data()
+		entry := auditEntry{ID: document.Ref.ID, At: data["at"]}
+		entry.Action, _ = data["actionType"].(string)
+		entry.ResourceType, _ = data["resourceType"].(string)
+		entry.ResourceID, _ = data["resourceId"].(string)
+		entry.ResourceName, _ = data["resourceName"].(string)
+		if fields, ok := data["changedFields"].([]any); ok {
+			for _, field := range fields {
+				if name, ok := field.(string); ok {
+					entry.ChangedFields = append(entry.ChangedFields, name)
+				}
+			}
+		}
+		out.Audit = append(out.Audit, entry)
 	}
 	deleteAudits, err := e.Client.Collection("admin_delete_request_audit").Where("requestedByUid", "==", uid).Documents(ctx).GetAll()
 	if err != nil {

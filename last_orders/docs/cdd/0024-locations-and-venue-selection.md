@@ -94,10 +94,9 @@ one-off script assigns all existing Venues to the operator-supplied Cambridge
 Location ID. The script must not guess the ID, create the Location, or modify
 unrelated fields. The migration is deliberately a manual release step.
 
-The `out_of_town` field remains during the transition. A final ticket removes it
-from the frontend, API, projections, persistence mapping and data contract once
-the backfill is complete. Location references become the sole location
-classification.
+After the backfill, the `out_of_town` field is retired from the frontend, API,
+projections, persistence mapping and data contract. Historical stored values
+are ignored; Location references are the sole location classification.
 
 ## 7. Implementation sequence
 

@@ -93,7 +93,6 @@ vi.mock("./VenueOptions", () => ({
 
 vi.mock("./VenueFilter", () => ({
     default: () => <div data-testid="venue-filter" />,
-    antiVenueParams: {},
 }));
 
 vi.mock("./AutopopulateButton", () => ({

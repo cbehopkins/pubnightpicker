@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +20,73 @@ func TestNormalizeLocationNameUsesUnicodeCaseFolding(t *testing.T) {
 	}
 	if got := normalizeLocationName(" ALL "); got != "all" {
 		t.Fatalf("reserved name normalized to %q, want %q", got, "all")
+	}
+}
+
+func TestLocationAPIAuditsCommittedChanges(t *testing.T) {
+	host := os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if host == "" {
+		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
+	}
+	hostname, _, err := net.SplitHostPort(host)
+	if err != nil || (hostname != "localhost" && (net.ParseIP(hostname) == nil || !net.ParseIP(hostname).IsLoopback())) {
+		t.Fatalf("unsafe Firestore emulator host %q", host)
+	}
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+	ctx := t.Context()
+	client, err := firestore.NewClient(ctx, fmt.Sprintf("demo-location-audit-%d", time.Now().UnixNano()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Collection("roles").Doc("admin").Set(ctx, map[string]any{"user-1": true}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewFirestoreStore(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	(&Endpoint{Store: store, Auth: testVerifier{}}).Register(mux)
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer valid")
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, req)
+		return response
+	}
+	created := send(http.MethodPost, "/api/locations", `{"name":"Cambridge"}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create status=%d body=%s", created.Code, created.Body)
+	}
+	path := created.Header().Get("Location")
+	if response := send(http.MethodPatch, path, `{"name":"Histon"}`); response.Code != http.StatusOK {
+		t.Fatalf("update status=%d body=%s", response.Code, response.Body)
+	}
+	if response := send(http.MethodPatch, path, `{"name":"Histon"}`); response.Code != http.StatusOK {
+		t.Fatalf("repeat update status=%d body=%s", response.Code, response.Body)
+	}
+	if response := send(http.MethodDelete, path, ""); response.Code != http.StatusNoContent {
+		t.Fatalf("delete status=%d body=%s", response.Code, response.Body)
+	}
+	if response := send(http.MethodDelete, path, ""); response.Code != http.StatusNoContent {
+		t.Fatalf("repeat delete status=%d body=%s", response.Code, response.Body)
+	}
+	documents, err := client.Collection("catalogue_action_audit").Documents(ctx).GetAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := map[string]int{}
+	for _, document := range documents {
+		data := document.Data()
+		if data["actorUid"] != "user-1" || data["resourceType"] != "location" || data["resourceId"] != strings.TrimPrefix(path, "/api/locations/") {
+			t.Fatalf("unexpected audit record: %v", data)
+		}
+		action, _ := data["actionType"].(string)
+		actions[action]++
+	}
+	if len(documents) != 3 || actions["create"] != 1 || actions["update"] != 1 || actions["delete"] != 1 {
+		t.Fatalf("audit actions=%v, want one per committed change", actions)
 	}
 }
 

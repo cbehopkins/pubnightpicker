@@ -424,6 +424,49 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+  /admin/catalogue-action-audit/stream:
+    get:
+      tags: [Diagnostics]
+      operationId: streamCatalogueActionAudit
+      summary: Stream Venue and Location action audit snapshots
+      description: |
+        Requires global-administrator authority. Authenticated Venue and Location
+        creates, updates and deletes produce transactional audit records; rejected
+        changes and no-op updates do not. Snapshots are ordered newest first and
+        include action, actor UID, resource type, ID and name, and changed field
+        names. No historical records are backfilled.
+      parameters:
+        - name: window
+          in: query
+          required: false
+          description: Time range or maximum entry count. Time windows return at most 50 records.
+          schema:
+            type: string
+            enum: [days:1, days:7, days:30, days:90, entries:10, entries:50, entries:100]
+            default: days:7
+      responses:
+        '200':
+          description: Live catalogue audit snapshots.
+          headers:
+            Cache-Control:
+              required: true
+              schema: { type: string, const: no-store }
+            Content-Type:
+              required: true
+              schema: { type: string, const: text/event-stream }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Named catalogue_action_audit events with JSON entries snapshots.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503':
+          description: Administrator authorization, audit storage or streaming is unavailable.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
   /chat/{scope_type}/{scope_id}/messages:
     parameters:
       - $ref: '#/components/parameters/ChatScopeType'
@@ -3473,7 +3516,7 @@ components:
       additionalProperties: true
     Venue:
       type: object
-      description: Public Venue representation. location_id is an active or historical Location reference; legacy unassigned Venues use null or omit it.
+      description: Public Venue representation. location_id is the sole location classification and references an active or historical Location; legacy unassigned Venues use null or omit it.
       required: [id, name, venue_type, address, food, banned, visible_group_ids, previous_venue_ids, edit_tokens, delete_token]
       properties:
         id:
@@ -3509,8 +3552,6 @@ components:
         dog_friendly:
           type: boolean
         beer_garden:
-          type: boolean
-        out_of_town:
           type: boolean
         banned:
           type: boolean
@@ -3571,8 +3612,6 @@ components:
           type: boolean
         beer_garden:
           type: boolean
-        out_of_town:
-          type: boolean
         banned:
           type: boolean
         location_id:
@@ -3620,8 +3659,6 @@ components:
         dog_friendly:
           type: boolean
         beer_garden:
-          type: boolean
-        out_of_town:
           type: boolean
         banned:
           type: boolean

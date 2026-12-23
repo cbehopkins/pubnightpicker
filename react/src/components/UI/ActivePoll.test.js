@@ -175,8 +175,8 @@ describe("ActivePoll autopopulate", () => {
     it("filters domain Venue attributes without excluding other Venue types", async () => {
         renderComponent({
             venueParameters: {
-                v1: { name: "Garden restaurant", venueType: "restaurant", dogFriendly: true, beerGarden: true, outOfTown: false },
-                v2: { name: "Out of town event", venueType: "event", dogFriendly: true, beerGarden: true, outOfTown: true },
+                v1: { name: "Garden restaurant", venueType: "restaurant", dogFriendly: true, beerGarden: true },
+                v2: { name: "Garden event", venueType: "event", dogFriendly: true, beerGarden: true },
                 v3: { name: "Indoor pub", venueType: "pub", dogFriendly: true, beerGarden: false },
                 v4: { name: "No dogs pub", venueType: "pub", dogFriendly: false, beerGarden: true },
             }
@@ -185,10 +185,9 @@ describe("ActivePoll autopopulate", () => {
         fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         fireEvent.click(screen.getByRole("checkbox", { name: "Dog Friendly" }));
         fireEvent.click(screen.getByRole("checkbox", { name: "Beer Garden" }));
-        fireEvent.click(screen.getAllByRole("checkbox", { name: "Out Of Town (Cambridge)" })[1]);
 
         expect(await screen.findByRole("option", { name: "Garden restaurant" })).toBeTruthy();
-        expect(screen.queryByRole("option", { name: "Out of town event" })).toBeNull();
+        expect(screen.getByRole("option", { name: "Garden event" })).toBeTruthy();
         expect(screen.queryByRole("option", { name: "Indoor pub" })).toBeNull();
         expect(screen.queryByRole("option", { name: "No dogs pub" })).toBeNull();
     });
@@ -223,6 +222,7 @@ describe("ActivePoll autopopulate", () => {
 
         fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
         const locationSelect = await screen.findByLabelText("Filter by location:");
+        expect(screen.queryByRole("checkbox", { name: "Out Of Town (Cambridge)" })).toBeNull();
         expect(locationSelect).toHaveValue("all");
         expect(await screen.findByRole("option", { name: "Cambridge Pub" })).toBeTruthy();
         expect(screen.getByRole("option", { name: "London Pub" })).toBeTruthy();
@@ -235,25 +235,9 @@ describe("ActivePoll autopopulate", () => {
         expect(await screen.findByRole("option", { name: "London Pub" })).toBeTruthy();
     });
 
-    it("uses the exclusion label to filter out of town venues", async () => {
-        renderComponent({
-            venueParameters: {
-                v1: { name: "In town", outOfTown: false },
-                v2: { name: "Out of town", outOfTown: true },
-            }
-        });
-
-        fireEvent.click(screen.getByRole("button", { name: "Add venue" }));
-        fireEvent.click(screen.getAllByText("Out Of Town (Cambridge)")[1]);
-
-        expect(await screen.findByRole("option", { name: "In town" })).toBeTruthy();
-        expect(screen.queryByRole("option", { name: "Out of town" })).toBeNull();
-    });
-
     it.each([
         ["Food", "food"],
         ["Parking", "parking"],
-        ["Out Of Town (Cambridge)", "outOfTown"],
         ["Banned", "banned"],
     ])("filters available venues by %s", async (label, field) => {
         renderComponent({

@@ -105,6 +105,20 @@ func TestMeetActionAuditStreamRequiresGlobalAdministrator(t *testing.T) {
 	}
 }
 
+func TestCatalogueAuditStreamRequiresGlobalAdministrator(t *testing.T) {
+	store := &memoryStore{}
+	endpoint := &Endpoint{Admins: testAdmins(false), Store: store, Catalogue: true}
+	mux := http.NewServeMux()
+	endpoint.Register(mux, testVerifier{})
+	request := httptest.NewRequest(http.MethodGet, "/api/admin/catalogue-action-audit/stream", nil)
+	request.Header.Set("Authorization", "Bearer token")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden || len(store.filters) != 0 {
+		t.Fatalf("status=%d watches=%d, want forbidden without watching", response.Code, len(store.filters))
+	}
+}
+
 func TestMeetActionAuditStreamPreservesWindowBoundariesAndLimits(t *testing.T) {
 	now := time.Date(2026, time.December, 4, 12, 0, 0, 0, time.UTC)
 	for _, test := range []struct {

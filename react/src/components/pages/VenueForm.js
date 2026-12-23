@@ -80,7 +80,6 @@ const VenueParams = {
   food: "Food",
   dogFriendly: "Dog Friendly",
   beerGarden: "Beer Garden",
-  outOfTown: "Out Of Town (Cambridge)",
   banned: "Banned",
 };
 
@@ -193,7 +192,6 @@ function createVenueFormBaseline(venue) {
     food: Boolean(venue?.food),
     dogFriendly: Boolean(venue?.dogFriendly),
     beerGarden: Boolean(venue?.beerGarden),
-    outOfTown: Boolean(venue?.outOfTown),
     banned: Boolean(venue?.banned),
     recurrence: createRecurrenceBaseline(venue),
   };
