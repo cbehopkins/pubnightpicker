@@ -88,13 +88,10 @@ type streamResponse struct {
 }
 
 type venueListFilters struct {
-	LocationID  string `json:"location_id"`
-	VenueType   string `json:"venue_type"`
-	Name        string `json:"name"`
-	Food        *bool  `json:"food"`
-	DogFriendly *bool  `json:"dog_friendly"`
-	BeerGarden  *bool  `json:"beer_garden"`
-	Limit       int    `json:"limit"`
+	LocationID string `json:"location_id"`
+	VenueType  string `json:"venue_type"`
+	Name       string `json:"name"`
+	Limit      int    `json:"limit"`
 }
 
 type venuePagePosition struct {
@@ -465,9 +462,6 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 		if filters.Name != "" && !strings.Contains(strings.ToLower(item.Name), strings.ToLower(filters.Name)) {
 			continue
 		}
-		if !matchesOptionalBool(item.Food, filters.Food) || !matchesOptionalBool(item.DogFriendly, filters.DogFriendly) || !matchesOptionalBool(item.BeerGarden, filters.BeerGarden) {
-			continue
-		}
 		filtered = append(filtered, item)
 	}
 	sort.Slice(filtered, func(i, j int) bool { return venueLess(filtered[i], filtered[j]) })
@@ -524,19 +518,10 @@ func parseVenueListFilters(r *http.Request) (venueListFilters, string, error) {
 	if filters.VenueType != "" && filters.VenueType != "pub" && filters.VenueType != "restaurant" && filters.VenueType != "event" {
 		return venueListFilters{}, "", errors.New("venue_type is invalid")
 	}
-	for key, target := range map[string]**bool{"food": &filters.Food, "dog_friendly": &filters.DogFriendly, "beer_garden": &filters.BeerGarden} {
-		values, exists := query[key]
-		if !exists {
-			continue
+	for _, key := range []string{"parking", "food", "dog_friendly", "beer_garden", "out_of_town", "banned"} {
+		if _, exists := query[key]; exists {
+			return venueListFilters{}, "", fmt.Errorf("%s is not a supported venue list filter", key)
 		}
-		if len(values) != 1 {
-			return venueListFilters{}, "", fmt.Errorf("%s may only be supplied once", key)
-		}
-		if values[0] != "true" && values[0] != "false" {
-			return venueListFilters{}, "", fmt.Errorf("%s must be true or false", key)
-		}
-		value := values[0] == "true"
-		*target = &value
 	}
 	if values, exists := query["limit"]; exists {
 		if len(values) != 1 {
@@ -565,14 +550,6 @@ func venueListResource(filters venueListFilters) (string, error) {
 	}
 	sum := sha256.Sum256(encoded)
 	return fmt.Sprintf("filter:%x", sum[:]), nil
-}
-
-func matchesOptionalBool(actual, expected *bool) bool {
-	if expected == nil {
-		return true
-	}
-	value := actual != nil && *actual
-	return value == *expected
 }
 
 func effectiveVenueType(value string) string {

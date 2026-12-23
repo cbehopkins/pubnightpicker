@@ -53,7 +53,7 @@ trimmed and Unicode-casefolded, `all` is reserved, and active names are unique
 within an active Location. A tombstoned Venue does not reserve a name.
 
 The Venue list endpoint accepts `location_id` and combines it with Venue type,
-name, boolean flags and pagination. Unknown or tombstoned Location IDs produce
+name and pagination. Unknown or tombstoned Location IDs produce
 an empty result consistently with the Location-aware contract.
 
 The Group properties API allows authorised Group administrators and global
@@ -77,6 +77,10 @@ Poll setup has a Location selector beside Venue type. It lists active Locations
 by name and has a distinct first option, “All locations,” which is a UI
 sentinel and never a Location ID. Initially this option is selected. Selecting
 a Location filters candidate Venues by its ID through the Venue list API.
+
+The Add Venue dialog loads all matching pages and applies Venue feature filters
+locally. These filters are not part of the Venue list API; see
+[ADR-0012](../adr/0012-api-architecture.md#121-public-discovery).
 
 A later ticket loads the default Group's default Location and preselects it when
 it is active. If the default is unset, missing or tombstoned, Poll setup falls

@@ -580,10 +580,19 @@ Potential filters include:
 
 ```http
 GET /venues?location_id={location_id}
-GET /venues?dog_friendly=true
+GET /venues?venue_type=pub
 ```
 
 The precise query parameter inventory should be defined in OpenAPI.
+
+Venue feature filters are not part of the list API. The Add Venue dialog is the
+only current consumer; it loads all pages and filters their feature attributes
+locally. This avoids a separate backend contract for a single selection aid,
+including the transitional `out_of_town` attribute. A future paginated client
+needing these filters would require an explicit API design. Requests using the
+retired feature-filter parameters are rejected rather than silently ignored.
+Deploy the frontend change before removing backend support; older open clients
+using those parameters must refresh after the backend change.
 
 Public Venue responses should contain descriptive information needed by clients, such as name, address, website/map URLs, image, notes, type, Location, public features and `banned`. Unrelated internal operational metadata should not be exposed by default.
 

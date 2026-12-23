@@ -227,18 +227,14 @@ func TestListPaginatesWithFilterBoundCursor(t *testing.T) {
 }
 
 func TestListFiltersCollection(t *testing.T) {
-	food := true
-	noFood := false
-	dogFriendly := true
-	beerGarden := false
 	endpoint := &Endpoint{Reader: &testReader{snapshot: venuecache.Snapshot{Venues: []venuecache.VenueProjection{
-		{ID: "pub-1", Name: "The Crown", VenueType: "pub", LocationID: "north", Food: &food, DogFriendly: &dogFriendly, BeerGarden: &beerGarden},
-		{ID: "pub-2", Name: "Crown Inn", VenueType: "pub", LocationID: "south", Food: &food, DogFriendly: &dogFriendly},
-		{ID: "restaurant-1", Name: "The Crown Kitchen", VenueType: "restaurant", LocationID: "north", Food: &food, DogFriendly: &dogFriendly},
-		{ID: "default-pub", Name: "Other", LocationID: "north", Food: &noFood},
+		{ID: "pub-1", Name: "The Crown", VenueType: "pub", LocationID: "north"},
+		{ID: "pub-2", Name: "Crown Inn", VenueType: "pub", LocationID: "south"},
+		{ID: "restaurant-1", Name: "The Crown Kitchen", VenueType: "restaurant", LocationID: "north"},
+		{ID: "default-pub", Name: "Other", LocationID: "north"},
 	}}}}
 
-	request := httptest.NewRequest(http.MethodGet, "/api/venues?location_id=north&venue_type=pub&name=CROWN&food=true&dog_friendly=true&beer_garden=false", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/venues?location_id=north&venue_type=pub&name=CROWN", nil)
 	response := httptest.NewRecorder()
 	endpoint.list(response, request)
 	if response.Code != http.StatusOK {
@@ -254,7 +250,7 @@ func TestListFiltersCollection(t *testing.T) {
 
 	for _, locationID := range []string{"unknown", "tombstoned"} {
 		t.Run("empty-"+locationID, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "/api/venues?location_id="+locationID+"&venue_type=pub&food=true", nil)
+			request := httptest.NewRequest(http.MethodGet, "/api/venues?location_id="+locationID+"&venue_type=pub", nil)
 			response := httptest.NewRecorder()
 			endpoint.list(response, request)
 			if response.Code != http.StatusOK {
@@ -275,7 +271,8 @@ func TestListRejectsInvalidQueryParameters(t *testing.T) {
 	endpoint := &Endpoint{Reader: &testReader{}}
 	for _, query := range []string{
 		"limit=0", "limit=101", "limit=1&limit=2", "name=", "name=a&name=b",
-		"venue_type=club", "food=yes", "food=true&food=false", "cursor=",
+		"venue_type=club", "cursor=", "food=true", "dog_friendly=true", "beer_garden=false",
+		"parking=true", "out_of_town=false", "banned=true",
 	} {
 		t.Run(query, func(t *testing.T) {
 			response := httptest.NewRecorder()

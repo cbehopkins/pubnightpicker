@@ -1608,7 +1608,8 @@ paths:
       description: |
         Authentication is optional and does not change the returned data. Lists
         all non-deleted venues, including banned venues. Only pub venues
-        participate in automatic venue selection.
+        participate in automatic venue selection. Venue feature filters are
+        not supported.
       security:
         - bearerAuth: []
         - {}
@@ -1616,7 +1617,7 @@ paths:
         - name: location_id
           in: query
           required: false
-          description: Return only active, non-deleted Venues assigned to this Location ID. Unknown or tombstoned IDs return an empty page; this filter combines with venue_type, name, boolean flags and pagination.
+          description: Return only active, non-deleted Venues assigned to this Location ID. Unknown or tombstoned IDs return an empty page; this filter combines with venue_type, name and pagination.
           schema:
             type: string
         - name: venue_type
@@ -1630,21 +1631,6 @@ paths:
           description: Case-insensitive substring match.
           schema:
             type: string
-        - name: food
-          in: query
-          required: false
-          schema:
-            type: boolean
-        - name: dog_friendly
-          in: query
-          required: false
-          schema:
-            type: boolean
-        - name: beer_garden
-          in: query
-          required: false
-          schema:
-            type: boolean
         - name: limit
           in: query
           required: false
@@ -1666,6 +1652,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VenueList'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
