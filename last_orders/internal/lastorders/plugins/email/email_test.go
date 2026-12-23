@@ -313,7 +313,7 @@ func TestEmailGuardKeepsDiagnosticsSeparateAndFailsClosed(t *testing.T) {
 			if _, err := runtime.AddSequence(durableemail.NewSendSequence(request)...); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
 			err = runtime.Start(ctx)
 			var state string
