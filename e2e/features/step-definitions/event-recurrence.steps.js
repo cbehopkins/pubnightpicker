@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { Given, When, Then } from "@cucumber/cucumber";
 import { collection, doc, getDocFromServer, getDocsFromServer, query, where } from "firebase/firestore";
-import { fillVenue, saveVenue } from "./venue-management.steps.js";
+import { createJourneyLocation, fillVenue, saveVenue } from "./venue-management.steps.js";
 import { displayDate, londonDate, recurrenceDates } from "../support/calendar.js";
 import { waitForValue, withEmulatorAdmin } from "../support/emulator.js";
 
@@ -40,6 +40,8 @@ When("{word} creates the journey Event with {string} recurrence", async function
         Address: "1 Journey Road, Cambridge", "Venue Web Site": "https://venue.example.test",
         Map: "https://maps.example.test/event", Notes: "Synthetic recurring event", Parking: "false", Food: "true",
     };
+    this.journeyLocation ??= await createJourneyLocation();
+    this.venueDetails.Location = this.journeyLocation.name;
     const page = this.actors.get(name);
     await page.getByRole("link", { name: "Manage Venues", exact: true }).click();
     await page.getByRole("link", { name: "New Venue", exact: true }).click();

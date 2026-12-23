@@ -284,7 +284,7 @@ describe("App routes", () => {
     expect(admin.element).toBeTruthy();
     expect(admin.children.find((child) => child.index)).toBeUndefined();
     expect(admin.children.filter((child) => child.path).map((child) => child.path)).toEqual([
-      "users", "users/:userId", "diagnostics", "logs", "config",
+      "users", "users/:userId", "diagnostics", "locations", "group-properties", "logs", "config",
     ]);
     expect(children.find((child) => child.path === "diagnostics").element.props.to).toBe("/admin/diagnostics");
     const legacyUsers = children.find((child) => child.path === "manage_users");

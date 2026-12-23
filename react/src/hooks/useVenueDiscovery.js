@@ -11,14 +11,14 @@ const positiveApiParams = {
     banned: "banned",
 };
 
-export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negativeFilters = {}, venueType = "all", excludeIds = [], loadAll = false } = {}) {
+export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negativeFilters = {}, venueType = "all", locationId = "all", excludeIds = [], loadAll = false } = {}) {
     const [options, setOptions] = useState([]);
     const [nextCursor, setNextCursor] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const [errorMessage, setErrorMessage] = useState(null);
     const controllerRef = useRef(null);
 
-    const filterKey = JSON.stringify([positiveFilters, negativeFilters, venueType, excludeIds]);
+    const filterKey = JSON.stringify([positiveFilters, negativeFilters, venueType, locationId, excludeIds]);
 
     const load = useCallback(async (cursor = null, append = false) => {
         controllerRef.current?.abort();
@@ -30,6 +30,7 @@ export function useVenueDiscovery({ enabled = false, positiveFilters = {}, negat
         /** @type {Record<string, string>} */
         const query = { limit: "20" };
         if (venueType !== "all") query.venue_type = venueType;
+        if (locationId !== "all") query.location_id = locationId;
         for (const [key, selected] of Object.entries(positiveFilters)) {
             if (selected && positiveApiParams[key]) query[positiveApiParams[key]] = "true";
         }

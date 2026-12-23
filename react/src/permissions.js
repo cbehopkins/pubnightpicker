@@ -11,6 +11,7 @@ export const PERMISSIONS = {
     canCreatePoll: "canCreatePoll",
     canCompletePoll: "canCompletePoll",
     canManagePubs: "canManagePubs",
+    canEditLocations: "canEditLocations",
     canShowVoters: "canShowVoters",
     canDeleteAnyMessage: "canDeleteAnyMessage",
 }
@@ -22,6 +23,7 @@ export const CONSOLIDATED_PERMISSION_COLUMNS = [
     { key: PERMISSIONS.canCreatePoll, label: "Can Create/Delete Poll" },
     { key: PERMISSIONS.canCompletePoll, label: "Can Complete/Reschedule" },
     { key: PERMISSIONS.canManagePubs, label: "Can Manage Venues" },
+    { key: PERMISSIONS.canEditLocations, label: "Can Edit Locations" },
     { key: PERMISSIONS.canShowVoters, label: "Can Show Voters" },
     { key: PERMISSIONS.canDeleteAnyMessage, label: "Can Delete Any Message" },
 ]
@@ -33,6 +35,7 @@ export const ADMIN_DEFAULT_PERMISSIONS = [
     PERMISSIONS.canCreatePoll,
     PERMISSIONS.canCompletePoll,
     PERMISSIONS.canManagePubs,
+    PERMISSIONS.canEditLocations,
     PERMISSIONS.canShowVoters,
     PERMISSIONS.canDeleteAnyMessage,
 ]

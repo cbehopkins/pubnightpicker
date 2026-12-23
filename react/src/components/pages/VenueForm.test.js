@@ -4,13 +4,23 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import VenueForm from "./VenueForm";
 
-const { navigateMock, navigationStateMock, actionDataMock } = vi.hoisted(() => {
+const { navigateMock, navigationStateMock, actionDataMock, requestLastOrdersMock, useVenuesStateMock } = vi.hoisted(() => {
     return {
         navigateMock: vi.fn(),
         navigationStateMock: { state: "idle" },
         actionDataMock: { current: null },
+        requestLastOrdersMock: vi.fn(),
+        useVenuesStateMock: vi.fn(),
     };
 });
+
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: requestLastOrdersMock,
+}));
+
+vi.mock("../../hooks/useVenues", () => ({
+    useVenuesState: useVenuesStateMock,
+}));
 
 vi.mock("react-router-dom", async () => {
     const React = await import("react");
@@ -26,6 +36,32 @@ describe("VenueForm", () => {
     beforeEach(() => {
         navigateMock.mockReset();
         actionDataMock.current = null;
+        requestLastOrdersMock.mockReset();
+        useVenuesStateMock.mockReturnValue({ venues: {} });
+        requestLastOrdersMock.mockImplementation(async (path) => {
+            if (path === "api/locations") return { locations: [] };
+            if (path === "api/locations/location-old") return { id: "location-old", name: "Retired Cambridge", deleted_at: "2026-12-22T12:00:00Z" };
+            return {};
+        });
+    });
+
+    it("shows a historical tombstoned Location without presenting it as an active assignment", async () => {
+        render(<VenueForm method="patch" venueObject={{ id: "venue-1", name: "The Maypole", locationId: "location-old", venueType: "pub" }} />);
+
+        expect(await screen.findByRole("option", { name: "Retired Cambridge (deleted)" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "Retired Cambridge", exact: true })).toBeNull();
+    });
+
+    it("does not treat the edited venue as a duplicate of itself", async () => {
+        useVenuesStateMock.mockReturnValue({
+            venues: { "venue-1": { name: "The Maypole", locationId: "location-a" } },
+        });
+        requestLastOrdersMock.mockResolvedValue({ locations: [{ id: "location-a", name: "Cambridge" }] });
+        render(<VenueForm method="patch" venueObject={{ id: "venue-1", name: "The Maypole", locationId: "location-a" }} />);
+
+        expect(await screen.findByRole("option", { name: "Cambridge" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+        expect(screen.queryByText("A Venue with this name already exists at this Location.")).toBeNull();
     });
 
     it("loads domain-named venue details and attributes into the editor", () => {

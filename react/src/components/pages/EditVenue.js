@@ -35,7 +35,7 @@ function EditVenuePage() {
           Showing the last loaded venue details. Updates may be delayed while the connection recovers.
         </p>
       )}
-      <VenueForm method="patch" venueObject={venue} />
+      <VenueForm method="patch" venueObject={{ ...venue, id: venue_id }} />
     </>
   );
 }

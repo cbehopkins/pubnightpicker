@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Card, Col, Form as BsForm, Row, Table } from "react-bootstrap";
 import { Form as RouterForm, useActionData, useNavigate, useNavigation } from "react-router-dom";
 import { domainVenueApiFieldNames } from "../../utils/venueApiFields";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
+import { useVenuesState } from "../../hooks/useVenues";
 
 const VenueTypes = ["pub", "restaurant", "event"];
 const RecurrenceFrequencies = ["none", "once", "weekly", "monthly", "yearly"];
@@ -184,6 +186,7 @@ function createVenueFormBaseline(venue) {
     website: venue?.website || "",
     map: venue?.map || "",
     address: venue?.address || "",
+    locationId: venue?.locationId || "",
     notes: venue?.notes || "",
     image: venue?.image || "",
     parking: Boolean(venue?.parking),
@@ -238,6 +241,7 @@ function getVenueFormValues(form) {
     website: data.get("website") || "",
     map: data.get("map") || "",
     address: data.get("address") || "",
+    locationId: data.get("locationId") || "",
     notes: data.get("notes") || "",
     image: data.get("image") || "",
   };
@@ -585,6 +589,10 @@ function RecurrenceFields({ venueObject, venueType, recurrenceFrequency, setRecu
   );
 }
 
+export function normalizeVenueName(value) {
+  return String(value ?? "").normalize("NFKC").trim().toLocaleUpperCase("und").toLocaleLowerCase("und");
+}
+
 function VenueForm({ method, venueObject }) {
   const navigate = useNavigate();
   const navigation = useNavigation();
@@ -597,11 +605,31 @@ function VenueForm({ method, venueObject }) {
   const [formKey, setFormKey] = useState(0);
   const [dismissedConflict, setDismissedConflict] = useState(null);
   const [venueType, setVenueType] = useState(venue ? venue.venueType || "pub" : "pub");
+  const [locations, setLocations] = useState([]);
+  const [historicalLocation, setHistoricalLocation] = useState(null);
+  const [nameDraft, setNameDraft] = useState(venueObject?.name || "");
+  const [locationDraft, setLocationDraft] = useState(venueObject?.locationId || "");
+  const { venues = {} } = useVenuesState();
+  const [locationLoading, setLocationLoading] = useState(true);
   const [recurrenceFrequency, setRecurrenceFrequency] = useState(
     venue?.recurrence?.frequency || "none"
   );
 
   const isSubmitting = navigation.state === "submitting";
+  const normalizedVenueName = normalizeVenueName(nameDraft);
+  let immediateVenueNameError = "";
+  if (nameDraft.trim()) {
+    if (normalizedVenueName === "all") {
+      immediateVenueNameError = 'The name "all" is reserved.';
+    } else if (locationDraft) {
+      const duplicate = Object.entries(venues).find(([id, candidate]) =>
+        id !== venueObject?.id &&
+        candidate?.locationId === locationDraft &&
+        normalizeVenueName(candidate?.name) === normalizedVenueName
+      );
+      if (duplicate) immediateVenueNameError = "A Venue with this name already exists at this Location.";
+    }
+  }
 
   useEffect(() => {
     if (!venueObject || venueObject === lastSnapshot.current) {
@@ -619,7 +647,41 @@ function VenueForm({ method, venueObject }) {
   }, [venueObject, venue, venueBaseline]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    setLocationLoading(true);
+    requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal })
+      .then((payload) => {
+        setLocations(Array.isArray(payload?.locations) ? payload.locations : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLocations([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLocationLoading(false);
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!locationDraft || locations.some((location) => location.id === locationDraft)) {
+      setHistoricalLocation(null);
+      return;
+    }
+    const controller = new AbortController();
+    requestLastOrders(`api/locations/${encodeURIComponent(locationDraft)}`, { method: "GET", allowAnonymous: true, signal: controller.signal })
+      .then((historical) => {
+        if (!controller.signal.aborted && historical?.deleted_at) setHistoricalLocation(historical);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoricalLocation(null);
+      });
+    return () => controller.abort();
+  }, [locationDraft, locations]);
+
+  useEffect(() => {
     setVenueType(venue?.venueType || "pub");
+    setNameDraft(venue?.name || "");
+    setLocationDraft(venue?.locationId || "");
     setRecurrenceFrequency(venue?.recurrence?.frequency || "none");
   }, [venue]);
 
@@ -718,11 +780,30 @@ function VenueForm({ method, venueObject }) {
                 </BsForm.Group>
               </Col>
 
+              <Col xs={12}>
+                <BsForm.Group controlId="locationId">
+                  <BsForm.Label>Location</BsForm.Label>
+                  <BsForm.Select
+                    name="locationId"
+                    required={method === "post"}
+                    value={locationDraft}
+                    onChange={(event) => setLocationDraft(event.target.value)}
+                    disabled={locationLoading}
+                  >
+                    {method === "patch" && <option value="">Unassigned (legacy)</option>}
+                    {historicalLocation && <option value={historicalLocation.id}>{historicalLocation.name} (deleted)</option>}
+                    {locations.map((location) => (
+                      <option key={location.id} value={location.id}>{location.name}</option>
+                    ))}
+                  </BsForm.Select>
+                </BsForm.Group>
+              </Col>
+
               <Col xs={12} className="d-flex gap-2">
                 <Button type="button" variant="secondary" onClick={cancelHandler} disabled={isSubmitting}>
                   Cancel
                 </Button>
-                <Button type="submit" disabled={isSubmitting}>
+                <Button type="submit" disabled={isSubmitting || Boolean(immediateVenueNameError) || (method === "post" && !locationDraft)}>
                   {isSubmitting ? "Submitting..." : "Save"}
                 </Button>
               </Col>
@@ -734,8 +815,11 @@ function VenueForm({ method, venueObject }) {
                     type="text"
                     name="name"
                     required
-                    defaultValue={venue ? venue.name : ""}
+                    value={nameDraft}
+                    onChange={(event) => setNameDraft(event.target.value)}
+                    isInvalid={Boolean(normalizedVenueName && immediateVenueNameError)}
                   />
+                  <BsForm.Control.Feedback type="invalid">{immediateVenueNameError}</BsForm.Control.Feedback>
                 </BsForm.Group>
               </Col>
 

@@ -1,6 +1,7 @@
 // @ts-check
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useSelector } from "react-redux";
 import { Modal } from "react-bootstrap";
 import PollVote from "./PollVote";
 import VenueOptions from "./VenueOptions";
@@ -18,6 +19,7 @@ import { getUserFacingErrorMessage } from "../../permissions";
 import { notifyError } from "../../utils/notify";
 import MeetChatModal from "../pages/MeetChatModal";
 import { useVenueDiscovery } from "../../hooks/useVenueDiscovery";
+import { requestLastOrders } from "../../utils/lastOrdersApi";
 
 /** @typedef {"all" | "pub" | "restaurant" | "event"} VenueType */
 
@@ -106,6 +108,10 @@ function filterVenueList(venues, currentVenues, venueFilters, venueAntiFilters, 
  * }} props
  */
 function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
+    const groupId = useSelector(
+        /** @param {import("../../store").RootState} state */
+        (state) => state.group.groupId,
+    );
     const canDeletePoll = useRole("canCreatePoll");
     const canAddVenue = useRole("canAddPubToPoll");
     const canCompletePoll = useRole("canCompletePoll");
@@ -122,6 +128,29 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
     const [venueAntiFilters, setVenueAntiFilters] = useState({});
     /** @type {[VenueType, import("react").Dispatch<import("react").SetStateAction<VenueType>>]} */
     const [venueTypeFilter, setVenueTypeFilter] = useState("all");
+    const [locations, setLocations] = useState([]);
+    const [locationFilter, setLocationFilter] = useState("all");
+
+    useEffect(() => {
+        if (!isAddVenueOpen || activeMode !== "edit") return;
+        const controller = new AbortController();
+        Promise.all([
+            requestLastOrders("api/locations", { method: "GET", allowAnonymous: true, signal: controller.signal }),
+            groupId ? requestLastOrders(`api/groups/${encodeURIComponent(groupId)}/default-location`, { method: "GET", allowAnonymous: true, signal: controller.signal }) : Promise.resolve({ location_id: null }),
+        ]).then(([locationsPayload, defaultPayload]) => {
+            if (controller.signal.aborted) return;
+            const activeLocations = Array.isArray(locationsPayload?.locations) ? locationsPayload.locations : [];
+            setLocations(activeLocations);
+            const defaultLocationID = typeof defaultPayload?.location_id === "string" ? defaultPayload.location_id : null;
+            setLocationFilter(defaultLocationID && activeLocations.some((location) => location.id === defaultLocationID) ? defaultLocationID : "all");
+        }).catch(() => {
+            if (!controller.signal.aborted) {
+                setLocations([]);
+                setLocationFilter("all");
+            }
+        });
+        return () => controller.abort();
+    }, [isAddVenueOpen, activeMode, groupId]);
 
     const [selectedVenue, setSelectedVenue] = useState("");
     const [manualAddWarning, setManualAddWarning] = useState("");
@@ -130,6 +159,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         positiveFilters: venueFilters,
         negativeFilters: venueAntiFilters,
         venueType: venueTypeFilter,
+        locationId: locationFilter,
         excludeIds: Object.keys(poll_data.venues || {}),
         loadAll: true,
     });
@@ -142,6 +172,7 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
         setVenueFilters({});
         setVenueAntiFilters({});
         setVenueTypeFilter("all");
+        setLocationFilter("all");
     }, []);
     /** @type {(event: import("react").ChangeEvent<HTMLSelectElement>) => void} */
     const selectVenueHandler = useCallback(
@@ -268,6 +299,13 @@ function ActivePoll({ poll_id, venues, poll_data, on_complete, mobile }) {
                 <Modal.Body>
                     <VenueFilter title="Filter venue list to contain only items that have:" setVenueFilters={setVenueFilters} />
                     <VenueFilter title="Filter venue list to contain only items that do not have:" setVenueFilters={setVenueAntiFilters} venueParams={antiVenueParams} />
+                    <div className={styles.filterRow}>
+                        <label htmlFor={`location-filter-${poll_id}`}>Filter by location:</label>
+                        <select id={`location-filter-${poll_id}`} value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}>
+                            <option value="all">All</option>
+                            {locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
+                        </select>
+                    </div>
                     <div className={styles.filterRow}>
                         <label htmlFor={`venue-type-filter-${poll_id}`}>Filter by venue type:</label>
                         <select id={`venue-type-filter-${poll_id}`} value={venueTypeFilter} onChange={(event) => setVenueTypeFilter(/** @type {VenueType} */(event.target.value))}>

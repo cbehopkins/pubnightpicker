@@ -26,6 +26,10 @@ vi.mock("../../utils/notify", () => {
     };
 });
 
+vi.mock("../../utils/lastOrdersApi", () => ({
+    requestLastOrders: vi.fn(),
+}));
+
 function createRequest(method, formValues) {
     const body = new URLSearchParams();
     for (const [key, value] of Object.entries(formValues)) {

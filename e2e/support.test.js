@@ -8,7 +8,7 @@ import { parseCompleteBackendRecords } from "./features/support/backend-evidence
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { setTimeout } from "node:timers/promises";
-import { waitForStandingResponse } from "./features/support/poll-editor.js";
+import { venuePicker, waitForStandingResponse } from "./features/support/poll-editor.js";
 import { loginJourneyAdmin } from "./features/support/admin-session.js";
 
 test("admin login waits for sign-in before a protected-page navigation", async () => {
@@ -79,6 +79,18 @@ test("standing response waits for the streamed pressed state, not just a visible
         });
         page.setDefaultTimeout(150);
         await assert.rejects(waitForStandingResponse(page.getByRole("row")), { name: "TimeoutError" });
+    } finally {
+        await browser.close();
+    }
+});
+
+test("venue picker targets the Venue control after the Location and type filters", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage();
+        await page.setContent('<div role="dialog"><label>Filter by location:<select><option>All</option></select></label><label>Filter by venue type:<select><option>Pub</option></select></label><label>Venue <select><option>Journey Pub</option></select></label></div>');
+        const picker = venuePicker(page.getByRole("dialog"));
+        assert.equal(await picker.locator("option").textContent(), "Journey Pub");
     } finally {
         await browser.close();
     }

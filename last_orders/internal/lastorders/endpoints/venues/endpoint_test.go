@@ -146,6 +146,35 @@ func (testVerifier) Verify(_ context.Context, token string) (firebaseauth.Princi
 	return firebaseauth.Principal{UID: "user-1"}, nil
 }
 
+func TestWriteVenueValidationError(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{"reserved", venuecache.ErrReservedVenueName, http.StatusBadRequest, "venue_name_reserved"},
+		{"invalid name", venuecache.ErrInvalidVenueName, http.StatusBadRequest, "invalid_venue_name"},
+		{"duplicate", venuecache.ErrDuplicateVenueName, http.StatusConflict, "venue_name_in_use"},
+		{"invalid Location", venuecache.ErrInvalidLocationReference, http.StatusBadRequest, "invalid_location_reference"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			writeVenueValidationError(recorder, test.err)
+			if recorder.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d", recorder.Code, test.wantStatus)
+			}
+			var envelope map[string]map[string]any
+			if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope["error"]["code"] != test.wantCode {
+				t.Fatalf("error code = %v, want %q", envelope["error"]["code"], test.wantCode)
+			}
+		})
+	}
+}
+
 func TestListPaginatesWithFilterBoundCursor(t *testing.T) {
 	codec, err := sse.NewCursorCodec([]byte("test-only-cursor-signing-key-32-bytes"))
 	if err != nil {
@@ -221,6 +250,24 @@ func TestListFiltersCollection(t *testing.T) {
 	}
 	if len(page.Venues) != 1 || page.Venues[0].ID != "pub-1" {
 		t.Fatalf("filtered venues=%+v, want only pub-1", page.Venues)
+	}
+
+	for _, locationID := range []string{"unknown", "tombstoned"} {
+		t.Run("empty-"+locationID, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/api/venues?location_id="+locationID+"&venue_type=pub&food=true", nil)
+			response := httptest.NewRecorder()
+			endpoint.list(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body)
+			}
+			var empty listResponse
+			if err := json.Unmarshal(response.Body.Bytes(), &empty); err != nil {
+				t.Fatal(err)
+			}
+			if len(empty.Venues) != 0 {
+				t.Fatalf("filtered venues=%+v, want empty page", empty.Venues)
+			}
+		})
 	}
 }
 

@@ -3,7 +3,7 @@ import { requestLastOrders } from "../utils/lastOrdersApi";
 import { normalizeVenue } from "../utils/venueModel";
 import { domainVenueApiFieldNames } from "../utils/venueApiFields";
 
-const nullableApiFields = new Set(["website", "map", "image"]);
+const nullableApiFields = new Set(["website", "map", "image", "locationId"]);
 
 function toApiFields(venue) {
     return Object.fromEntries(

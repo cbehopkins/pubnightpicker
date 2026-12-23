@@ -85,6 +85,7 @@ export async function action({ request, params }) {
     website: data.get("website"),
     map: data.get("map"),
     address: data.get("address"),
+    locationId: data.get("locationId") || null,
     notes: data.get("notes"),
     image: data.get("image")
   };

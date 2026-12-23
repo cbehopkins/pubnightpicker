@@ -1393,6 +1393,29 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
+  /groups/{group_id}/default-location:
+    parameters:
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Group settings]
+      operationId: getGroupDefaultLocation
+      summary: Get a Poll setup default Location
+      description: Public purpose-limited read for Poll setup. Returns null for unset, unknown or tombstoned defaults.
+      responses:
+        '200':
+          description: The active default Location ID, or null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [location_id]
+                properties:
+                  location_id:
+                    type: [string, 'null']
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /groups/{group_id}/settings:
     parameters:
       - $ref: '#/components/parameters/GroupId'
@@ -1452,30 +1475,10 @@ paths:
       tags: [Locations]
       operationId: listLocations
       summary: List locations
-      description: Lists locations available to the caller. Results exclude soft-deleted locations.
+      description: Public discovery. Results exclude tombstoned locations; a supplied invalid bearer token is rejected.
       security:
         - bearerAuth: []
         - {}
-      parameters:
-        - name: name
-          in: query
-          required: false
-          schema:
-            type: string
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          required: false
-          description: Opaque pagination cursor returned by the previous response.
-          schema:
-            type: string
       responses:
         '200':
           description: Locations page.
@@ -1491,7 +1494,7 @@ paths:
       tags: [Locations]
       operationId: createLocation
       summary: Create a location
-      description: Requires the appropriate global administrative permission.
+      description: Requires canEditLocations or implicit global administrator authority.
       security:
         - bearerAuth: []
       requestBody:
@@ -1528,6 +1531,7 @@ paths:
       tags: [Locations]
       operationId: getLocation
       summary: Get a location
+      description: Public lookup by ID includes tombstoned Locations for historical references.
       security:
         - bearerAuth: []
         - {}
@@ -1548,7 +1552,7 @@ paths:
       tags: [Locations]
       operationId: updateLocation
       summary: Update a location
-      description: Requires the appropriate global administrative permission.
+      description: Requires canEditLocations or implicit global administrator authority. A null map_url clears the field.
       security:
         - bearerAuth: []
       requestBody:
@@ -1580,7 +1584,7 @@ paths:
       tags: [Locations]
       operationId: deleteLocation
       summary: Soft-delete a location
-      description: Requires the appropriate global administrative permission. The location is marked deleted rather than physically removed.
+      description: Requires canEditLocations or implicit global administrator authority. The Location is tombstoned and remains available by ID for historical references.
       security:
         - bearerAuth: []
       responses:
@@ -1612,6 +1616,7 @@ paths:
         - name: location_id
           in: query
           required: false
+          description: Return only active, non-deleted Venues assigned to this Location ID. Unknown or tombstoned IDs return an empty page; this filter combines with venue_type, name, boolean flags and pagination.
           schema:
             type: string
         - name: venue_type
@@ -3331,8 +3336,18 @@ components:
       type: object
       required: [default_location_id, automation, notifications]
       properties:
+        meet_complete_template:
+          type: string
+          description: Optional UTF-8 template stored for Meet completion. Omitted when unset.
         default_location_id:
           type: [string, 'null']
+        domain_aliases:
+          type: array
+          description: Reserved future routing aliases for this Group. Routing and precedence rules are defined by later features.
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
         automation:
           $ref: '#/components/schemas/AutomationSettings'
         notifications:
@@ -3341,8 +3356,17 @@ components:
       type: object
       minProperties: 1
       properties:
+        meet_complete_template:
+          type: [string, 'null']
+          description: UTF-8 Meet completion template; null clears the optional value.
         default_location_id:
           type: [string, 'null']
+        domain_aliases:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
         automation:
           $ref: '#/components/schemas/AutomationSettingsPatch'
         notifications:
@@ -3382,39 +3406,58 @@ components:
         schedule:
           type: string
       additionalProperties: false
+    MailingListAddress:
+      type: object
+      required: [display_name, address]
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+        address:
+          type: string
+          format: email
+      additionalProperties: false
     NotificationSettings:
       type: object
       required: [mailing_list]
       properties:
         mailing_list:
-          type: [string, 'null']
-          format: email
+          oneOf:
+            - $ref: '#/components/schemas/MailingListAddress'
+            - type: 'null'
     NotificationSettingsPatch:
       type: object
       properties:
         mailing_list:
-          type: [string, 'null']
-          format: email
+          oneOf:
+            - $ref: '#/components/schemas/MailingListAddress'
+            - type: 'null'
       additionalProperties: false
     Location:
       type: object
-      required: [id, name, notes]
+      required: [id, name]
       properties:
         id:
           type: string
         name:
           type: string
-        notes:
+        map_url:
           type: string
+          format: uri
+        deleted_at:
+          type: string
+          format: date-time
     LocationWrite:
       type: object
-      required: [name, notes]
+      required: [name]
       properties:
         name:
           type: string
           minLength: 1
-        notes:
-          type: string
+        map_url:
+          type: [string, 'null']
+          format: uri
+      additionalProperties: false
     LocationPatch:
       type: object
       minProperties: 1
@@ -3422,19 +3465,18 @@ components:
         name:
           type: string
           minLength: 1
-        notes:
-          type: string
+        map_url:
+          type: [string, 'null']
+          format: uri
       additionalProperties: false
     LocationList:
       type: object
-      required: [locations, next_cursor]
+      required: [locations]
       properties:
         locations:
           type: array
           items:
             $ref: '#/components/schemas/Location'
-        next_cursor:
-          type: [string, 'null']
     VenueType:
       type: string
       enum: [pub, restaurant, event]
@@ -3444,6 +3486,7 @@ components:
       additionalProperties: true
     Venue:
       type: object
+      description: Public Venue representation. location_id is an active or historical Location reference; legacy unassigned Venues use null or omit it.
       required: [id, name, venue_type, address, food, banned, visible_group_ids, previous_venue_ids, edit_tokens, delete_token]
       properties:
         id:
@@ -3486,6 +3529,7 @@ components:
           type: boolean
         location_id:
           type: [string, 'null']
+          description: Active or historical Location reference. Historical tombstones remain readable here; legacy unassigned data uses null or omission.
         visible_group_ids:
           type: array
           items:
@@ -3504,6 +3548,7 @@ components:
           description: Signed whole-document version token for a conditional DELETE request.
     VenueWrite:
       type: object
+      description: Legacy writes may omit location_id. A newly supplied location_id must identify an active Location.
       required: [name, venue_type, address]
       properties:
         name:
@@ -3552,6 +3597,7 @@ components:
       additionalProperties: false
     VenuePatch:
       type: object
+      description: A newly supplied location_id must identify an active Location. Omitted location_id preserves the existing assignment; null clears it for legacy compatibility.
       required: [edit_tokens]
       minProperties: 2
       properties:

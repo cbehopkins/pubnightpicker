@@ -2,11 +2,14 @@ package venuecache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"sort"
+	"strings"
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"golang.org/x/text/cases"
 	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -60,11 +63,148 @@ type FirestoreSource struct {
 	client *firestore.Client
 }
 
+var (
+	ErrInvalidVenueName         = fmt.Errorf("venue name must be non-empty")
+	ErrReservedVenueName        = fmt.Errorf("venue name is reserved")
+	ErrDuplicateVenueName       = fmt.Errorf("venue name is already in use at this Location")
+	ErrInvalidLocationReference = fmt.Errorf("venue location reference is invalid")
+)
+
+const (
+	locationsCollection     = "locations"
+	venueNameKeysCollection = "venue_name_keys"
+)
+
+func normalizeVenueName(name string) string {
+	return cases.Fold().String(strings.TrimSpace(name))
+}
+
+func venueNameKey(locationID, normalizedName string) string {
+	digest := sha256.Sum256([]byte(locationID + "\x00" + normalizedName))
+	return hex.EncodeToString(digest[:])
+}
+
 func NewFirestoreSource(client *firestore.Client) (*FirestoreSource, error) {
 	if client == nil {
 		return nil, fmt.Errorf("firestore client is required")
 	}
 	return &FirestoreSource{client: client}, nil
+}
+
+func (s *FirestoreSource) validateVenueWrite(ctx context.Context, tx *firestore.Transaction, venueID string, data map[string]any, current map[string]any) (map[string]any, error) {
+	validated := make(map[string]any, len(data))
+	for key, value := range data {
+		validated[key] = value
+	}
+
+	nameValue := validated["name"]
+	if nameValue == nil && current != nil {
+		nameValue = current["name"]
+	}
+	name, ok := nameValue.(string)
+	if !ok {
+		return nil, ErrInvalidVenueName
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, ErrInvalidVenueName
+	}
+	normalized := normalizeVenueName(name)
+	if normalized == "all" {
+		return nil, ErrReservedVenueName
+	}
+	validated["name"] = name
+
+	locationID := ""
+	locationValue, locationSupplied := data["location_id"]
+	if locationSupplied {
+		switch value := locationValue.(type) {
+		case string:
+			locationID = strings.TrimSpace(value)
+		case nil:
+			locationID = ""
+		default:
+			if value != firestore.Delete {
+				return nil, ErrInvalidLocationReference
+			}
+		}
+	} else if current != nil {
+		locationID = optionalString(current, "location_id")
+	}
+	if locationSupplied && locationValue == firestore.Delete {
+		delete(validated, "location_id")
+		locationID = ""
+	} else if locationID != "" {
+		validated["location_id"] = locationID
+		locationRef := s.client.Collection(locationsCollection).Doc(locationID)
+		locationDoc, err := tx.Get(locationRef)
+		if status.Code(err) == codes.NotFound {
+			return nil, ErrInvalidLocationReference
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read venue Location reference: %w", err)
+		}
+		if _, tombstoned := locationDoc.Data()["deleted_on"]; tombstoned {
+			return nil, ErrInvalidLocationReference
+		}
+	}
+
+	if locationID != "" {
+		key := s.client.Collection(venueNameKeysCollection).Doc(venueNameKey(locationID, normalized))
+		reservation, err := tx.Get(key)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return nil, fmt.Errorf("read Venue name reservation: %w", err)
+		}
+		if err == nil {
+			reservedVenueID, _ := reservation.Data()["venue_id"].(string)
+			if reservedVenueID != venueID {
+				return nil, ErrDuplicateVenueName
+			}
+		}
+	}
+	return validated, nil
+}
+
+func (s *FirestoreSource) reserveVenueName(ctx context.Context, tx *firestore.Transaction, venueID string, data map[string]any, previous map[string]any) error {
+	locationID := optionalString(data, "location_id")
+	name, _ := data["name"].(string)
+	normalized := normalizeVenueName(name)
+	var oldKey *firestore.DocumentRef
+	if previous != nil {
+		oldLocationID := optionalString(previous, "location_id")
+		oldName, _ := previous["name"].(string)
+		if oldLocationID != "" && oldName != "" && (oldLocationID != locationID || normalizeVenueName(oldName) != normalized) {
+			oldKey = s.client.Collection(venueNameKeysCollection).Doc(venueNameKey(oldLocationID, normalizeVenueName(oldName)))
+		}
+	}
+	var key *firestore.DocumentRef
+	reserved := false
+	if locationID != "" {
+		key = s.client.Collection(venueNameKeysCollection).Doc(venueNameKey(locationID, normalized))
+		reservation, err := tx.Get(key)
+		if err != nil && status.Code(err) != codes.NotFound {
+			return fmt.Errorf("read Venue name reservation: %w", err)
+		}
+		if err == nil {
+			reservedVenueID, _ := reservation.Data()["venue_id"].(string)
+			if reservedVenueID != venueID {
+				return ErrDuplicateVenueName
+			}
+			reserved = true
+		}
+	}
+	if oldKey != nil {
+		if err := tx.Delete(oldKey); err != nil {
+			return fmt.Errorf("release Venue name reservation: %w", err)
+		}
+	}
+	if key == nil || reserved {
+		return nil
+	}
+	if err := tx.Create(key, map[string]any{"venue_id": venueID, "location_id": locationID, "normalized_name": normalized}); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *FirestoreSource) Get(ctx context.Context, venueID string) (Document, error) {
@@ -80,7 +220,17 @@ func (s *FirestoreSource) Get(ctx context.Context, venueID string) (Document, er
 
 func (s *FirestoreSource) Create(ctx context.Context, fields map[string]any) (Document, error) {
 	ref := s.client.Collection(collection).NewDoc()
-	if _, err := ref.Set(ctx, fields); err != nil {
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		validated, err := s.validateVenueWrite(ctx, tx, ref.ID, fields, nil)
+		if err != nil {
+			return err
+		}
+		if err := s.reserveVenueName(ctx, tx, ref.ID, validated, nil); err != nil {
+			return err
+		}
+		return tx.Create(ref, validated)
+	})
+	if err != nil {
 		return Document{}, err
 	}
 	doc, err := ref.Get(ctx)
@@ -95,19 +245,43 @@ func (s *FirestoreSource) Patch(ctx context.Context, venueID string, fields map[
 	if len(fields) == 0 {
 		return Document{}, fmt.Errorf("venue patch is empty")
 	}
-	keys := make([]string, 0, len(fields))
-	for key := range fields {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	updates := make([]firestore.Update, 0, len(keys))
-	for _, key := range keys {
-		updates = append(updates, firestore.Update{Path: key, Value: fields[key]})
-	}
-	if _, err := ref.Update(ctx, updates); err != nil {
+	err := s.client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
+		snapshot, err := tx.Get(ref)
 		if status.Code(err) == codes.NotFound {
-			return Document{}, ErrNotFound
+			return ErrNotFound
 		}
+		if err != nil {
+			return err
+		}
+		current := snapshot.Data()
+		merged := make(map[string]any, len(current)+len(fields))
+		for key, value := range current {
+			merged[key] = value
+		}
+		for key, value := range fields {
+			merged[key] = value
+		}
+		validated, err := s.validateVenueWrite(ctx, tx, venueID, merged, current)
+		if err != nil {
+			return err
+		}
+		updates := make([]firestore.Update, 0, len(fields))
+		for key, value := range fields {
+			if key == "location_id" && value == firestore.Delete {
+				updates = append(updates, firestore.Update{Path: key, Value: firestore.Delete})
+				continue
+			}
+			updates = append(updates, firestore.Update{Path: key, Value: validated[key]})
+		}
+		for key, value := range validated {
+			merged[key] = value
+		}
+		if err := s.reserveVenueName(ctx, tx, venueID, merged, current); err != nil {
+			return err
+		}
+		return tx.Update(ref, updates)
+	})
+	if err != nil {
 		return Document{}, err
 	}
 	doc, err := ref.Get(ctx)
@@ -162,9 +336,19 @@ func (s *FirestoreSource) PatchWithBaseline(ctx context.Context, venueID string,
 				resultData[field.FirestoreField] = field.Value
 			}
 		}
+		validated, err := s.validateVenueWrite(ctx, tx, venueID, resultData, data)
+		if err != nil {
+			return err
+		}
+		for key, value := range validated {
+			resultData[key] = value
+		}
 		result = Document{ID: snapshot.Ref.ID, Data: resultData, UpdateTime: snapshot.UpdateTime}
 		if len(updates) == 0 {
 			return nil
+		}
+		if err := s.reserveVenueName(ctx, tx, venueID, resultData, data); err != nil {
+			return err
 		}
 		return tx.Update(ref, updates)
 	})
@@ -202,6 +386,14 @@ func (s *FirestoreSource) SoftDeleteIfUnchanged(ctx context.Context, venueID str
 		current = Document{ID: snapshot.Ref.ID, Data: snapshot.Data(), UpdateTime: snapshot.UpdateTime}
 		if !snapshot.UpdateTime.Equal(expectedUpdateTime) {
 			return ErrVersionConflict
+		}
+		locationID := optionalString(snapshot.Data(), "location_id")
+		name, _ := snapshot.Data()["name"].(string)
+		if locationID != "" && name != "" {
+			key := s.client.Collection(venueNameKeysCollection).Doc(venueNameKey(locationID, normalizeVenueName(name)))
+			if err := tx.Delete(key); err != nil {
+				return fmt.Errorf("release Venue name reservation: %w", err)
+			}
 		}
 		return tx.Update(ref, []firestore.Update{{Path: "deleted_on", Value: firestore.ServerTimestamp}})
 	})

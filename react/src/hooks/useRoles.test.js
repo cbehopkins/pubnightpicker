@@ -22,6 +22,7 @@ const completePermissions = {
     canCreatePoll: false,
     canCompletePoll: false,
     canManagePubs: false,
+    canEditLocations: false,
     canShowVoters: false,
     canDeleteAnyMessage: false,
 };
