@@ -224,6 +224,20 @@ selected Venue/restaurant details. Responses are not cached. Authentication
 failures return `401`, non-admin callers return `403`, invalid windows return
 `400`, and unavailable authorization, storage or streaming returns `503`.
 
+## Venue and Location Audit
+
+`GET /api/admin/catalogue-action-audit/stream` has the same global-administrator
+authorization, windows, limits and snapshot semantics as the Meet audit stream.
+It sends `catalogue_action_audit` events. Each entry contains an ID, timestamp,
+action (`create`, `update` or `delete`), actor UID, resource type (`venue` or
+`location`), resource ID and name, and the changed field names for updates.
+The caller's own entries are included in account exports.
+
+Authenticated API changes write the audit entry in the same Firestore transaction
+as the resource mutation. Conflicting or rejected changes and no-op updates do
+not create entries. Historical changes are not backfilled, and there is no
+automatic retention policy for this collection.
+
 ## Account Attendance Cleanup
 
 `POST /api/account/attendance/cleanup` synchronously removes the verified

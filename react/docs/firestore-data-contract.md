@@ -94,17 +94,28 @@ Fields commonly used:
 - web_site: string optional
 - map: string optional
 - address: string optional
+- location_id: string optional, referencing a Location by its stable id
 - notes: string optional
 - pubImage: string optional
 - parking: boolean optional
 - food: boolean optional
 - dog_friend: boolean optional
 - beer_gerden: boolean optional
-- out_of_town: boolean optional
 - banned: boolean optional
 
 Compatibility rule:
 - If venueType is missing, the frontend treats it as pub (see src/utils/venueModel.js).
+- Location references are the sole location classification. Historical `out_of_town` values may remain in stored documents but are ignored.
+- Legacy unassigned Venues may still have no `location_id`; a newly supplied reference must identify an active Location.
+
+### catalogue_action_audit collection
+
+Last Orders atomically records authenticated Venue and Location creation,
+updates and deletion. Entries contain `at`, `actorUid`, `actionType`,
+`resourceType`, `resourceId`, `resourceName` and `changedFields`. Clients access
+the audit via the administrator-only API; caller-attributed entries also appear
+in account exports. Existing changes are not backfilled and entries have no
+automatic retention policy.
 
 ### locations collection
 Document id: stable Location id.

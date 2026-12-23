@@ -21,7 +21,7 @@ export function normalizeVenue(venue) {
   }
   const result = Object.fromEntries(
     Object.entries(venue)
-      .filter(([field]) => field !== "id")
+      .filter(([field]) => field !== "id" && field !== "out_of_town")
       .map(([field, value]) => [apiFieldNames[field] || responseFieldNames[field] || field, value])
   );
   result.venueType = result.venueType || "pub";

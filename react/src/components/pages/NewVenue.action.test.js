@@ -75,7 +75,6 @@ describe("NewVenue action", () => {
                 image: "https://example.com/image.png",
                 dogFriendly: "on",
                 beerGarden: "on",
-                outOfTown: "on",
             }),
             params: {},
         });
@@ -85,7 +84,6 @@ describe("NewVenue action", () => {
             image: "https://example.com/image.png",
             dogFriendly: true,
             beerGarden: true,
-            outOfTown: true,
         }));
     });
 
@@ -185,7 +183,6 @@ describe("NewVenue action", () => {
             food: false,
             dogFriendly: false,
             beerGarden: false,
-            outOfTown: false,
             banned: false,
             recurrence: null,
         };
@@ -229,7 +226,7 @@ describe("NewVenue action", () => {
                 notes: "This should be saved but is currently dropped",
                 image: "",
                 recurrence_frequency: "none",
-                venue_baseline: { name: "Old Pub", venueType: "pub", website: "", map: "", address: "", notes: "Old note", image: "", parking: false, food: false, dogFriendly: false, beerGarden: false, outOfTown: false, banned: false, recurrence: null },
+                venue_baseline: { name: "Old Pub", venueType: "pub", website: "", map: "", address: "", notes: "Old note", image: "", parking: false, food: false, dogFriendly: false, beerGarden: false, banned: false, recurrence: null },
                 edit_tokens: { name: "name-token", notes: "notes-token" },
             }),
             params: { venueId: "pub-123" },

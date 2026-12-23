@@ -14,3 +14,4 @@ Feature: Location management
     Then the admin sees Location "Journey Cambridge Central"
     When the admin tombstones Location "Journey Cambridge Central"
     Then the admin does not see Location "Journey Cambridge Central"
+    And the admin sees the Location changes in the audit

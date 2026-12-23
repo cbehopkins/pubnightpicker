@@ -66,7 +66,7 @@ func TestStoreMigratesLegacyCacheOnceAndPreservesOtherData(t *testing.T) {
 	if _, err := store.Get(context.Background(), "legacy"); !errors.Is(err, ErrCacheMiss) {
 		t.Fatalf("legacy row error = %v; want cache miss", err)
 	}
-	if err := store.Put(context.Background(), VenueProjection{ID: "new", Name: "New venue"}); err != nil {
+	if err := store.Put(context.Background(), VenueProjection{ID: "new", Name: "New venue", LocationID: "cambridge"}); err != nil {
 		t.Fatal(err)
 	}
 	after = venueSyncState(t, base)
@@ -89,7 +89,7 @@ func TestStoreMigratesLegacyCacheOnceAndPreservesOtherData(t *testing.T) {
 	if got := venueSyncState(t, base); got != after {
 		t.Fatalf("reopened metadata = %+v; want %+v", got, after)
 	}
-	if got, err := store.Get(context.Background(), "new"); err != nil || got.Name != "New venue" {
+	if got, err := store.Get(context.Background(), "new"); err != nil || got.Name != "New venue" || got.LocationID != "cambridge" {
 		t.Fatalf("reopened row = %+v, %v", got, err)
 	}
 	var value string

@@ -33,6 +33,7 @@ function renderAdmin(path = "/admin/users") {
                     <Route path="diagnostics" element={<h1>Diagnostics content</h1>} />
                     <Route path="logs" element={<h1>Logs content</h1>} />
                     <Route path="config" element={<h1>Config content</h1>} />
+                    <Route path="group-properties" element={<h1>Group properties content</h1>} />
                 </Route>
             </Routes>
         </MemoryRouter>,
@@ -68,6 +69,13 @@ describe("Admin layout", () => {
         expect(screen.getByLabelText("Current path")).toHaveTextContent("/admin/users");
         expect(screen.getByRole("heading", { name: "Users content" })).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Manage Users" })).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it("keeps Group properties but omits the redundant Locations section", () => {
+        renderAdmin("/admin");
+        expect(screen.queryByRole("button", { name: "Locations" })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Group properties" }));
+        expect(screen.getByRole("heading", { name: "Group properties content" })).toBeInTheDocument();
     });
 
     it("opens the matching section when visiting a direct URL", () => {

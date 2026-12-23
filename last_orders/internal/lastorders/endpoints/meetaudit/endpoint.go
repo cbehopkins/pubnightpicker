@@ -26,6 +26,10 @@ type Entry struct {
 	VenueName       string    `json:"venue_name,omitempty"`
 	RestaurantID    string    `json:"restaurant_id,omitempty"`
 	RestaurantTime  string    `json:"restaurant_time,omitempty"`
+	ResourceType    string    `json:"resource_type,omitempty"`
+	ResourceID      string    `json:"resource_id,omitempty"`
+	ResourceName    string    `json:"resource_name,omitempty"`
+	ChangedFields   []string  `json:"changed_fields,omitempty"`
 }
 
 type Filter struct {
@@ -46,13 +50,22 @@ type Endpoint struct {
 	Store             Store
 	Now               func() time.Time
 	HeartbeatInterval time.Duration
+	Catalogue         bool
 }
 
 func (endpoint *Endpoint) Register(mux *http.ServeMux, auth firebaseauth.Verifier) {
-	mux.Handle("GET "+endpointPath, firebaseauth.Middleware(auth, endpoint))
+	path := endpointPath
+	if endpoint.Catalogue {
+		path = "/api/admin/catalogue-action-audit/stream"
+	}
+	mux.Handle("GET "+path, firebaseauth.Middleware(auth, endpoint))
 }
 
 func (endpoint *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	unavailableCode, auditName := "meet_audit_unavailable", "Meet"
+	if endpoint.Catalogue {
+		unavailableCode, auditName = "catalogue_audit_unavailable", "Venue and Location"
+	}
 	principal, ok := firebaseauth.FromContext(r.Context())
 	if !ok {
 		firebaseauth.WriteError(w, http.StatusUnauthorized, "unauthenticated", "A valid sign-in token is required.")
@@ -62,7 +75,7 @@ func (endpoint *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if endpoint.Store == nil {
-		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "meet_audit_unavailable", "Meet audit records are temporarily unavailable.")
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, unavailableCode, auditName+" audit records are temporarily unavailable.")
 		return
 	}
 	filter, err := parseFilter(r.URL.Query(), endpoint.now())
@@ -72,7 +85,7 @@ func (endpoint *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "meet_audit_unavailable", "Live Meet audit records are unavailable.")
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, unavailableCode, "Live "+auditName+" audit records are unavailable.")
 		return
 	}
 
@@ -103,14 +116,14 @@ func (endpoint *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Accel-Buffering", "no")
-		if !writeSnapshot(w, flusher, entries) {
+		if !endpoint.writeSnapshot(w, flusher, entries) {
 			return
 		}
 	case err := <-watchDone:
 		if err != nil && errors.Is(err, r.Context().Err()) {
 			return
 		}
-		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "meet_audit_unavailable", "Meet audit records are temporarily unavailable.")
+		firebaseauth.WriteError(w, http.StatusServiceUnavailable, unavailableCode, auditName+" audit records are temporarily unavailable.")
 		return
 	case <-r.Context().Done():
 		return
@@ -129,7 +142,7 @@ func (endpoint *Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-watchDone:
 			return
 		case entries := <-updates:
-			if !endpoint.authorize(nil, r.Context(), principal.UID) || !writeSnapshot(w, flusher, entries) {
+			if !endpoint.authorize(nil, r.Context(), principal.UID) || !endpoint.writeSnapshot(w, flusher, entries) {
 				return
 			}
 		case <-heartbeat.C:
@@ -200,7 +213,7 @@ func parseFilter(values url.Values, now time.Time) (Filter, error) {
 	}
 }
 
-func writeSnapshot(w http.ResponseWriter, flusher http.Flusher, entries []Entry) bool {
+func (endpoint *Endpoint) writeSnapshot(w http.ResponseWriter, flusher http.Flusher, entries []Entry) bool {
 	if entries == nil {
 		entries = []Entry{}
 	}
@@ -210,7 +223,11 @@ func writeSnapshot(w http.ResponseWriter, flusher http.Flusher, entries []Entry)
 	if err != nil {
 		return false
 	}
-	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventName, data); err != nil {
+	name := eventName
+	if endpoint.Catalogue {
+		name = "catalogue_action_audit"
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, data); err != nil {
 		return false
 	}
 	flusher.Flush()

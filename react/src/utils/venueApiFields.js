@@ -12,6 +12,5 @@ export const domainVenueApiFieldNames = {
     food: "food",
     dogFriendly: "dog_friendly",
     beerGarden: "beer_garden",
-    outOfTown: "out_of_town",
     banned: "banned",
 };

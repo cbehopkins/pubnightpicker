@@ -163,7 +163,7 @@ export async function fillVenue(page, details) {
     for (const field of TEXT_FIELDS) {
         await page.getByLabel(field, { exact: true }).fill(details[field] ?? "");
     }
-    for (const field of ["Parking", "Dog Friendly", "Beer Garden", "Out Of Town (Cambridge)", "Banned"]) {
+    for (const field of ["Parking", "Dog Friendly", "Beer Garden", "Banned"]) {
         await page.getByRole("checkbox", { name: field, exact: true }).setChecked(details[field] === "true");
     }
     if (details["Venue Type"] !== "Restaurant") {
@@ -256,7 +256,9 @@ Then("{word} sees the saved journey venue details", async function (name) {
     }
     const selectedType = await page.getByLabel("Venue Type", { exact: true }).locator("option:checked").innerText();
     assert.equal(selectedType, this.venueDetails["Venue Type"]);
-    for (const field of ["Parking", "Dog Friendly", "Beer Garden", "Out Of Town (Cambridge)", "Banned"]) {
+    const selectedLocation = await page.getByLabel("Location", { exact: true }).locator("option:checked").innerText();
+    assert.equal(selectedLocation, this.venueDetails.Location);
+    for (const field of ["Parking", "Dog Friendly", "Beer Garden", "Banned"]) {
         assert.equal(await page.getByRole("checkbox", { name: field, exact: true }).isChecked(), this.venueDetails[field] === "true", field);
     }
     if (selectedType === "Restaurant") {

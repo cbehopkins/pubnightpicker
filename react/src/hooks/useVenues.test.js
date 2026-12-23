@@ -62,21 +62,21 @@ describe("useVenues", () => {
     sendSnapshot(eventSources[0], [{
       id: "venue-1", name: "Festival", website_url: "https://example.test",
       map_url: "https://maps.example.test", image_url: "https://images.example.test",
-      dog_friendly: false, beer_garden: true, out_of_town: false,
+      dog_friendly: false, beer_garden: true, location_id: "cambridge", out_of_town: true,
       edit_tokens: { name: "edit-token" }, delete_token: "delete-token",
     }]);
 
     expect(domain.result.current["venue-1"]).toEqual({
       name: "Festival", venueType: "pub", website: "https://example.test",
       map: "https://maps.example.test", image: "https://images.example.test",
-      dogFriendly: false, beerGarden: true, outOfTown: false,
+      dogFriendly: false, beerGarden: true, locationId: "cambridge",
       editTokens: { name: "edit-token" }, deleteToken: "delete-token",
     });
     expect(second.result.current).toEqual(domain.result.current);
   });
 
   it("keeps consumers in sync through stream errors and retry", () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => { });
     const domain = renderHook(() => useVenuesState());
     const second = renderHook(() => useVenuesState());
     expect(domain.result.current).toMatchObject({ venues: {}, isLoading: true, isStale: false, errorMessage: null });

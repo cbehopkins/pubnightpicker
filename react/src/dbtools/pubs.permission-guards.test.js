@@ -39,14 +39,14 @@ describe("venue API permission guards", () => {
         await addNewVenue({
             name: "Festival", venueType: "event", website: "", map: "https://maps.example.test",
             image: "https://images.example.test", dogFriendly: false, beerGarden: true,
-            outOfTown: false, recurrence: { frequency: "yearly", month: 6, month_day: 12 },
+            locationId: "cambridge", recurrence: { frequency: "yearly", month: 6, month_day: 12 },
         });
 
         expect(requestLastOrdersMock).toHaveBeenCalledWith("api/venues", {
             body: {
                 name: "Festival", venue_type: "event", website_url: null,
                 map_url: "https://maps.example.test", image_url: "https://images.example.test",
-                dog_friendly: false, beer_garden: true, out_of_town: false,
+                dog_friendly: false, beer_garden: true, location_id: "cambridge",
                 recurrence: { frequency: "yearly", month: 6, month_day: 12 },
             },
         });
@@ -61,20 +61,20 @@ describe("venue API permission guards", () => {
 
     it("edits domain fields with API-keyed tokens and deletes with the document token", async () => {
         await modifyVenue("venue/1", {
-            website: "", image: "new-image", dogFriendly: false, beerGarden: true, outOfTown: false,
+            website: "", image: "new-image", dogFriendly: false, beerGarden: true, locationId: "london",
         }, {
-            website: "old-site", image: "old-image", dogFriendly: true, beerGarden: true, outOfTown: true,
+            website: "old-site", image: "old-image", dogFriendly: true, beerGarden: true, locationId: "cambridge",
         }, {
             website_url: "site-token", image_url: "image-token", dog_friendly: "dog-token",
-            beer_garden: "unchanged-token", out_of_town: "town-token",
+            beer_garden: "unchanged-token", location_id: "location-token",
         });
         expect(requestLastOrdersMock).toHaveBeenCalledWith("api/venues/venue%2F1", {
             method: "PATCH",
             contentType: "application/merge-patch+json",
             body: {
-                website_url: null, image_url: "new-image", dog_friendly: false, out_of_town: false,
+                website_url: null, image_url: "new-image", dog_friendly: false, location_id: "london",
                 edit_tokens: {
-                    website_url: "site-token", image_url: "image-token", dog_friendly: "dog-token", out_of_town: "town-token",
+                    website_url: "site-token", image_url: "image-token", dog_friendly: "dog-token", location_id: "location-token",
                 },
             },
         });
@@ -133,7 +133,7 @@ describe("venue API permission guards", () => {
     it("provides API field names for domain-form conflict and token handling", () => {
         expect(domainVenueApiFieldNames).toMatchObject({
             name: "name", venueType: "venue_type", website: "website_url", map: "map_url",
-            image: "image_url", dogFriendly: "dog_friendly", beerGarden: "beer_garden", outOfTown: "out_of_town",
+            image: "image_url", dogFriendly: "dog_friendly", beerGarden: "beer_garden", locationId: "location_id",
             recurrence: "recurrence",
         });
     });

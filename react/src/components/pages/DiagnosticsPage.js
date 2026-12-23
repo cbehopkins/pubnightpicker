@@ -24,6 +24,7 @@ const DEFAULT_AUDIT_WINDOW = `days:${DEFAULT_AUDIT_DAYS}`;
 const BACKEND_AUTOMATION_ACTOR_UID = "backend:auto";
 const BACKEND_AUTOMATION_ACTOR_LABEL = "Backend (automatic)";
 const MEET_AUDIT_STREAM_PATH = "/api/admin/meet-action-audit/stream";
+const CATALOGUE_AUDIT_STREAM_PATH = "/api/admin/catalogue-action-audit/stream";
 
 function formatAuditTimestamp(timestampValue) {
     const date = timestampValue instanceof Date
@@ -236,6 +237,83 @@ function AutopopulateCandidateListsContent() {
                 />
             ))}
         </>
+    );
+}
+
+export function CatalogueActionAuditPanel() {
+    const [entries, setEntries] = useState([]);
+    const [windowSelection, setWindowSelection] = useState(DEFAULT_AUDIT_WINDOW);
+    const [status, setStatus] = useState("loading");
+    const [retryCount, setRetryCount] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        setEntries([]);
+        setStatus("loading");
+        void Promise.resolve().then(() => controller.signal.aborted ? undefined : streamLastOrders(CATALOGUE_AUDIT_STREAM_PATH, {
+            query: { window: windowSelection },
+            signal: controller.signal,
+            onopen: async (response) => {
+                const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+                if (!response.ok || contentType !== "text/event-stream") {
+                    const code = response.status === 401 ? "unauthenticated" : response.status === 403 ? "forbidden" : "catalogue_audit_unavailable";
+                    throw new LastOrdersApiError(code, "Catalogue audit records are unavailable.", { status: response.status });
+                }
+            },
+            onmessage: (event) => {
+                if (controller.signal.aborted || event.event !== "catalogue_action_audit") return;
+                try {
+                    const payload = JSON.parse(event.data);
+                    if (!Array.isArray(payload?.entries)) throw new Error("Invalid audit snapshot");
+                    setEntries(payload.entries);
+                    setStatus("live");
+                } catch {
+                    setEntries([]);
+                    setStatus("error");
+                    controller.abort();
+                }
+            },
+            onclose: () => { if (!controller.signal.aborted) throw new Error("Catalogue audit stream closed."); },
+            onerror: (error) => {
+                if (controller.signal.aborted) return;
+                if (error?.status === 401 || error?.status === 403 || ["signed_out", "unauthenticated", "forbidden"].includes(error?.code)) {
+                    setEntries([]);
+                    setStatus("error");
+                    controller.abort();
+                    throw error;
+                }
+                setStatus("reconnecting");
+                return 5000;
+            },
+        })).catch(() => { if (!controller.signal.aborted) setStatus("error"); });
+        return () => controller.abort();
+    }, [windowSelection, retryCount]);
+
+    return (
+        <section className="mb-4">
+            <h2 className="h5 mb-2">Venue and Location Audit</h2>
+            <label htmlFor="catalogue-audit-window" className="form-label">Window</label>
+            <select id="catalogue-audit-window" className="form-select mb-3" value={windowSelection} onChange={(event) => setWindowSelection(event.target.value)}>
+                <option value="days:1">Last 24 hours</option>
+                <option value="days:7">Last 7 days</option>
+                <option value="days:30">Last 30 days</option>
+                <option value="days:90">Last 90 days</option>
+                <option value="entries:10">Last 10 entries</option>
+                <option value="entries:50">Last 50 entries</option>
+                <option value="entries:100">Last 100 entries</option>
+            </select>
+            {status === "loading" && <p role="status">Loading Venue and Location audit records...</p>}
+            {status === "reconnecting" && <p role="status">Live updates interrupted. Reconnecting...</p>}
+            {status === "error" && <div role="alert">Venue and Location audit records are unavailable. <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setRetryCount((count) => count + 1)}>Retry</button></div>}
+            {status === "live" && entries.length === 0 && <p>No Venue or Location audit records found.</p>}
+            {entries.length > 0 && <div className="table-responsive"><table className="table table-sm align-middle">
+                <thead><tr><th>Time</th><th>Action</th><th>Type</th><th>Name</th><th>Actor</th><th>Changed fields</th></tr></thead>
+                <tbody>{entries.map((entry) => <tr key={entry.id}>
+                    <td>{formatAuditTimestamp(entry.at)}</td><td>{entry.action_type}</td><td>{entry.resource_type}</td>
+                    <td><div>{entry.resource_name || entry.resource_id}</div>{entry.resource_name && <div className="small text-body-secondary">{entry.resource_id}</div>}</td><td>{entry.actor_uid}</td><td>{entry.changed_fields?.join(", ") || "-"}</td>
+                </tr>)}</tbody>
+            </table></div>}
+        </section>
     );
 }
 
@@ -647,6 +725,7 @@ export function AdminLogsPage() {
         <div className="py-3">
             <h1 className="h3 mb-4">Logs</h1>
             <PollActionAuditPanel />
+            <CatalogueActionAuditPanel />
         </div>
     );
 }

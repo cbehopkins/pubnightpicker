@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"last_orders/internal/lastorders/components/catalogueaudit"
 	"last_orders/internal/lastorders/components/globaladmin"
 
 	"cloud.google.com/go/firestore"
@@ -127,7 +128,10 @@ func (store *FirestoreStore) Create(ctx context.Context, write Write) (Location,
 			if err := transaction.Create(locationReference, locationData(location)); err != nil {
 				return err
 			}
-			return transaction.Create(nameReference, nameReservation(location.ID, normalized))
+			if err := transaction.Create(nameReference, nameReservation(location.ID, normalized)); err != nil {
+				return err
+			}
+			return catalogueaudit.Record(ctx, store.client, transaction, "location", location.ID, location.Name, "create", nil)
 		}
 		if err != nil {
 			return fmt.Errorf("check Location name: %w", err)
@@ -191,17 +195,27 @@ func (store *FirestoreStore) Update(ctx context.Context, id string, patch Patch)
 		}
 
 		updates := make([]firestore.Update, 0, 3)
+		changedFields := make([]string, 0, 2)
 		if patch.Name != nil {
+			if current.Name != name {
+				changedFields = append(changedFields, "name")
+			}
 			updates = append(updates, firestore.Update{Path: "name", Value: name})
 			current.Name = name
 		}
 		if patch.ClearMapURL {
+			if current.MapURL != nil {
+				changedFields = append(changedFields, "map_url")
+			}
 			updates = append(updates, firestore.Update{Path: "map_url", Value: firestore.Delete})
 			current.MapURL = nil
 		} else if patch.MapURL != nil {
 			mapURL, err := validateOptionalMapURL(patch.MapURL)
 			if err != nil {
 				return err
+			}
+			if current.MapURL == nil || *current.MapURL != *mapURL {
+				changedFields = append(changedFields, "map_url")
 			}
 			updates = append(updates, firestore.Update{Path: "map_url", Value: *mapURL})
 			current.MapURL = mapURL
@@ -229,6 +243,9 @@ func (store *FirestoreStore) Update(ctx context.Context, id string, patch Patch)
 			}
 		}
 		updated = current
+		if len(changedFields) > 0 {
+			return catalogueaudit.Record(ctx, store.client, transaction, "location", id, current.Name, "update", changedFields)
+		}
 		return nil
 	})
 	if err != nil {
@@ -250,7 +267,11 @@ func (store *FirestoreStore) Delete(ctx context.Context, id string) error {
 		if _, deleted := document.Data()["deleted_on"]; deleted {
 			return nil
 		}
-		return transaction.Update(reference, []firestore.Update{{Path: "deleted_on", Value: firestore.ServerTimestamp}})
+		if err := transaction.Update(reference, []firestore.Update{{Path: "deleted_on", Value: firestore.ServerTimestamp}}); err != nil {
+			return err
+		}
+		name, _ := document.Data()["name"].(string)
+		return catalogueaudit.Record(ctx, store.client, transaction, "location", id, name, "delete", nil)
 	})
 }
 

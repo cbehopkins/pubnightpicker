@@ -99,7 +99,7 @@ describe("VenueForm", () => {
         expect(screen.getByLabelText("Link to Venue Image")).toHaveValue("https://venue.example/image.png");
         expect(screen.getByRole("checkbox", { name: "Dog Friendly" })).toBeChecked();
         expect(screen.getByRole("checkbox", { name: "Beer Garden" })).toBeChecked();
-        expect(screen.getByRole("checkbox", { name: "Out Of Town (Cambridge)" })).toBeChecked();
+        expect(screen.queryByRole("checkbox", { name: "Out Of Town (Cambridge)" })).toBeNull();
     });
 
     it("shows recurrence fields for event venues and preloads existing values", () => {

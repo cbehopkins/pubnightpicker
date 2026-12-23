@@ -69,7 +69,6 @@ type venue struct {
 	Food               bool              `json:"food"`
 	DogFriendly        bool              `json:"dog_friendly"`
 	BeerGarden         bool              `json:"beer_garden"`
-	OutOfTown          bool              `json:"out_of_town"`
 	Banned             bool              `json:"banned"`
 	VisibleGroupIDs    []string          `json:"visible_group_ids"`
 	PreviousVenueIDs   []string          `json:"previous_venue_ids"`
@@ -139,7 +138,7 @@ var venueFields = map[string]string{
 	"address": "address", "notes": "notes", "image_url": "pubImage", "recurrence": "recurrence",
 	"next_occurrence_date": "next_occurrence_date", "parking": "parking", "food": "food",
 	"dog_friendly": "dog_friend", "beer_garden": "beer_gerden", "banned": "banned",
-	"location_id": "location_id", "visible_group_ids": "visible_group_ids", "out_of_town": "out_of_town",
+	"location_id": "location_id", "visible_group_ids": "visible_group_ids",
 }
 
 var nullableFields = map[string]bool{
@@ -207,7 +206,7 @@ func decodeWrite(r *http.Request, patch bool) (decodedVenueWrite, error) {
 					return decodedVenueWrite{}, errors.New("next_occurrence_date must be an ISO date")
 				}
 			}
-		case "parking", "food", "dog_friend", "beer_gerden", "out_of_town", "banned":
+		case "parking", "food", "dog_friend", "beer_gerden", "banned":
 			if _, ok := value.(bool); !ok {
 				return decodedVenueWrite{}, errors.New("venue feature fields must be booleans")
 			}
@@ -623,7 +622,7 @@ func fromProjection(item venuecache.VenueProjection) venue {
 	result := venue{ID: item.ID, Name: item.Name, VenueType: item.VenueType, WebsiteURL: optionalString(item.Website),
 		MapURL: optionalString(item.Map), Address: item.Address, LocationID: optionalString(item.LocationID), ImageURL: optionalString(item.PhotoURL), NextOccurrenceDate: optionalString(item.NextOccurrenceDate),
 		Notes: pointerText(item.Notes), Parking: pointerBool(item.Parking), Food: pointerBool(item.Food), DogFriendly: pointerBool(item.DogFriendly),
-		BeerGarden: pointerBool(item.BeerGarden), OutOfTown: pointerBool(item.OutOfTown), Banned: pointerBool(item.Banned)}
+		BeerGarden: pointerBool(item.BeerGarden), Banned: pointerBool(item.Banned)}
 	result.VisibleGroupIDs = item.VisibleGroupIDs
 	if result.VisibleGroupIDs == nil {
 		result.VisibleGroupIDs = []string{}
