@@ -248,7 +248,7 @@ func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
 	if os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		t.Skip("FIRESTORE_EMULATOR_HOST is not set")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	project := "demo-venue-location-patch-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	client, err := firestore.NewClient(ctx, project)
@@ -263,9 +263,10 @@ func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
 	otherReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("london", normalizeVenueName("The Alex")))
 	renamedReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("london", normalizeVenueName("Renamed Venue")))
 	createdReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("cambridge", normalizeVenueName("New Venue")))
-	refs := []*firestore.DocumentRef{location, otherLocation, venue, reservation, otherReservation, renamedReservation, createdReservation}
+	sharedNameReservation := client.Collection(venueNameKeysCollection).Doc(venueNameKey("cambridge", normalizeVenueName("The Twins")))
+	refs := []*firestore.DocumentRef{location, otherLocation, venue, reservation, otherReservation, renamedReservation, createdReservation, sharedNameReservation}
 	t.Cleanup(func() {
-		cleanup, finish := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanup, finish := context.WithTimeout(context.Background(), 15*time.Second)
 		defer finish()
 		for _, ref := range refs {
 			if _, err := ref.Delete(cleanup); err != nil {
@@ -285,6 +286,41 @@ func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
 	source, err := NewFirestoreSource(client)
 	if err != nil {
 		t.Fatal(err)
+	}
+	unlocatedFirst, err := source.Create(ctx, map[string]any{"name": "The Twins", "venueType": "pub"})
+	if err != nil {
+		t.Fatalf("create unlocated Venue: %v", err)
+	}
+	refs = append(refs, client.Collection(collection).Doc(unlocatedFirst.ID))
+	unlocatedSecond, err := source.Create(ctx, map[string]any{"name": " the twins ", "venueType": "pub"})
+	if err != nil {
+		t.Fatalf("create duplicate unlocated Venue: %v", err)
+	}
+	refs = append(refs, client.Collection(collection).Doc(unlocatedSecond.ID))
+	sharedFields := []FieldUpdate{{APIField: "location_id", FirestoreField: "location_id", Value: "cambridge"}}
+	if _, _, err := source.PatchWithBaseline(ctx, unlocatedFirst.ID, sharedFields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	}); err != nil {
+		t.Fatalf("assign Location to first same-name Venue: %v", err)
+	}
+	if _, _, err := source.PatchWithBaseline(ctx, unlocatedSecond.ID, sharedFields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	}); !errors.Is(err, ErrDuplicateVenueName) {
+		t.Fatalf("assign Location to duplicate unlocated Venue error = %v, want ErrDuplicateVenueName", err)
+	}
+	stillUnlocated, err := source.Get(ctx, unlocatedSecond.ID)
+	if err != nil {
+		t.Fatalf("read Venue after rejected Location assignment: %v", err)
+	}
+	if _, assigned := stillUnlocated.Data["location_id"]; assigned {
+		t.Fatalf("rejected Location assignment persisted: %+v", stillUnlocated.Data)
+	}
+	sharedReservationSnapshot, err := sharedNameReservation.Get(ctx)
+	if err != nil {
+		t.Fatalf("read same-name reservation after rejected assignment: %v", err)
+	}
+	if sharedReservationSnapshot.Data()["venue_id"] != unlocatedFirst.ID {
+		t.Fatalf("same-name reservation after rejected assignment = %v, err=%v; want first Venue %s", sharedReservationSnapshot.Data(), err, unlocatedFirst.ID)
 	}
 	fields := []FieldUpdate{{APIField: "location_id", FirestoreField: "location_id", Value: "cambridge"}}
 	updated, _, err := source.PatchWithBaseline(ctx, venue.ID, fields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
@@ -314,6 +350,14 @@ func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
 		t.Fatalf("read new Location reservation: %v", err)
 	}
 
+	noteFields := []FieldUpdate{{APIField: "notes", FirestoreField: "notes", Value: "keep Location"}}
+	updated, _, err = source.PatchWithBaseline(ctx, venue.ID, noteFields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	})
+	if err != nil || updated.Data["location_id"] != "london" {
+		t.Fatalf("omitted Location edit: location=%v err=%v; want london", updated.Data["location_id"], err)
+	}
+
 	if _, err := source.Patch(ctx, venue.ID, map[string]any{"name": "Renamed Venue"}); err != nil {
 		t.Fatalf("rename Venue: %v", err)
 	}
@@ -323,6 +367,28 @@ func TestFirestorePatchAssignsLocationToLegacyVenue(t *testing.T) {
 	if _, err := renamedReservation.Get(ctx); err != nil {
 		t.Fatalf("read renamed Venue reservation: %v", err)
 	}
+
+	clearFields := []FieldUpdate{{APIField: "location_id", FirestoreField: "location_id", Value: firestore.Delete}}
+	cleared, _, err := source.PatchWithBaseline(ctx, venue.ID, clearFields, func(_ VenueProjection, fields []FieldUpdate) ([]FieldUpdate, []string, error) {
+		return fields, nil, nil
+	})
+	if err != nil {
+		t.Fatalf("clear Venue Location: %v", err)
+	}
+	if _, assigned := cleared.Data["location_id"]; assigned {
+		t.Fatalf("cleared Venue still has a Location: %+v", cleared.Data)
+	}
+	if _, tombstoned := cleared.Data["deleted_on"]; tombstoned {
+		t.Fatalf("clearing Venue Location tombstoned the Venue: %+v", cleared.Data)
+	}
+	if _, err := renamedReservation.Get(ctx); status.Code(err) != codes.NotFound {
+		t.Fatalf("cleared Venue reservation error = %v, want not found", err)
+	}
+	reusedName, err := source.Create(ctx, map[string]any{"name": " RENAMED VENUE ", "venueType": "pub", "location_id": "london"})
+	if err != nil {
+		t.Fatalf("reuse Venue name after clearing Location: %v", err)
+	}
+	refs = append(refs, client.Collection(collection).Doc(reusedName.ID))
 
 	created, err := source.Create(ctx, map[string]any{"name": "New Venue", "venueType": "pub", "location_id": "cambridge"})
 	if err != nil {

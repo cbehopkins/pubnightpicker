@@ -167,6 +167,40 @@ func (s *FirestoreSource) validateVenueWrite(ctx context.Context, tx *firestore.
 	return validated, nil
 }
 
+func (s *FirestoreSource) prepareVenueWrite(ctx context.Context, tx *firestore.Transaction, venueID string, current map[string]any, changes map[string]any) (map[string]any, map[string]any, error) {
+	proposed := make(map[string]any, len(current)+len(changes))
+	for key, value := range current {
+		proposed[key] = value
+	}
+	for key, value := range changes {
+		proposed[key] = value
+	}
+	validated, err := s.validateVenueWrite(ctx, tx, venueID, proposed, current)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	finalized := make(map[string]any, len(current)+len(changes))
+	for key, value := range current {
+		finalized[key] = value
+	}
+	for key, value := range changes {
+		if value == firestore.Delete {
+			delete(finalized, key)
+		} else {
+			finalized[key] = value
+		}
+	}
+	for key, value := range validated {
+		if value == firestore.Delete {
+			delete(finalized, key)
+		} else {
+			finalized[key] = value
+		}
+	}
+	return validated, finalized, nil
+}
+
 func (s *FirestoreSource) reserveVenueName(ctx context.Context, tx *firestore.Transaction, venueID string, data map[string]any, previous map[string]any) error {
 	locationID := optionalString(data, "location_id")
 	name, _ := data["name"].(string)
@@ -260,14 +294,7 @@ func (s *FirestoreSource) Patch(ctx context.Context, venueID string, fields map[
 			return err
 		}
 		current := snapshot.Data()
-		merged := make(map[string]any, len(current)+len(fields))
-		for key, value := range current {
-			merged[key] = value
-		}
-		for key, value := range fields {
-			merged[key] = value
-		}
-		validated, err := s.validateVenueWrite(ctx, tx, venueID, merged, current)
+		validated, finalized, err := s.prepareVenueWrite(ctx, tx, venueID, current, fields)
 		if err != nil {
 			return err
 		}
@@ -279,10 +306,7 @@ func (s *FirestoreSource) Patch(ctx context.Context, venueID string, fields map[
 			}
 			updates = append(updates, firestore.Update{Path: key, Value: validated[key]})
 		}
-		for key, value := range validated {
-			merged[key] = value
-		}
-		if err := s.reserveVenueName(ctx, tx, venueID, merged, current); err != nil {
+		if err := s.reserveVenueName(ctx, tx, venueID, finalized, current); err != nil {
 			return err
 		}
 		if err := tx.Update(ref, updates); err != nil {
@@ -338,24 +362,14 @@ func (s *FirestoreSource) PatchWithBaseline(ctx context.Context, venueID string,
 			return nil
 		}
 		updates := make([]firestore.Update, 0, len(resolvedFields))
-		resultData := make(map[string]any, len(data)+len(resolvedFields))
-		for key, value := range data {
-			resultData[key] = value
-		}
+		changes := make(map[string]any, len(resolvedFields))
 		for _, field := range resolvedFields {
 			updates = append(updates, firestore.Update{Path: field.FirestoreField, Value: field.Value})
-			if field.Value == firestore.Delete {
-				delete(resultData, field.FirestoreField)
-			} else {
-				resultData[field.FirestoreField] = field.Value
-			}
+			changes[field.FirestoreField] = field.Value
 		}
-		validated, err := s.validateVenueWrite(ctx, tx, venueID, resultData, data)
+		_, resultData, err := s.prepareVenueWrite(ctx, tx, venueID, data, changes)
 		if err != nil {
 			return err
-		}
-		for key, value := range validated {
-			resultData[key] = value
 		}
 		result = Document{ID: snapshot.Ref.ID, Data: resultData, UpdateTime: snapshot.UpdateTime}
 		if len(updates) == 0 {
