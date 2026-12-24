@@ -2,8 +2,8 @@ import { useState, useCallback } from "react";
 import { completeMeetVoting } from "../dbtools/polls";
 import { getUserFacingErrorMessage } from "../permissions";
 import { notifyError } from "../utils/notify";
-import { requestLastOrders } from "../utils/lastOrdersApi";
 import { useVenueDiscovery } from "./useVenueDiscovery";
+import { useVenueFoodStatus } from "./useVenueFoodStatus";
 import {
   createCompletingPollState,
   getDefaultRestaurantTime,
@@ -17,36 +17,16 @@ import {
  */
 export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenues = async () => {}) {
   const [completingPoll, setCompletingPoll] = useState(null);
-  const [foodLookupLoading, setFoodLookupLoading] = useState(false);
-  const [foodLookupError, setFoodLookupError] = useState(null);
+  const foodStatus = useVenueFoodStatus({
+    venueId: completingPoll?.key,
+    contextId: completingPoll?.poll_id,
+    enabled: Boolean(completingPoll),
+  });
 
   const restaurantDiscovery = useVenueDiscovery({
     enabled: Boolean(completingPoll),
     venueType: "restaurant",
   });
-
-  const refreshFoodInformation = useCallback(async (venueId, pollId) => {
-    setFoodLookupLoading(true);
-    setFoodLookupError(null);
-    try {
-      const venue = await requestLastOrders(`api/venues/${encodeURIComponent(venueId)}`, {
-        method: "GET",
-        allowAnonymous: true,
-      });
-      setCompletingPoll((current) => {
-        if (!current || current.key !== venueId || current.poll_id !== pollId) return current;
-        return { ...current, venueHasFood: Boolean(venue?.food) };
-      });
-    } catch (error) {
-      setCompletingPoll((current) => {
-        if (!current || current.key !== venueId || current.poll_id !== pollId) return current;
-        return { ...current, venueHasFood: false };
-      });
-      setFoodLookupError(error instanceof Error ? error.message : "Unable to load current Venue food information.");
-    } finally {
-      setFoodLookupLoading(false);
-    }
-  }, []);
 
   // Handler to initiate poll completion (triggered when user clicks a venue)
   const completeHandler = useCallback(
@@ -56,17 +36,18 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
       }
       const meet = meetData.meets?.[poll_id];
       const initial = createCompletingPollState(key, venueName, poll_id, meet, venues);
-      setCompletingPoll({ ...initial, venueHasFood: false });
-      void refreshFoodInformation(key, poll_id);
+      setCompletingPoll(initial);
     },
-    [canCompletePoll, meetData.meets, venues, refreshFoodInformation]
+    [canCompletePoll, meetData.meets, venues]
   );
 
   // Extract state from completingPoll for easier access
   const key = completingPoll?.key;
   const venueName = completingPoll?.venueName;
   const poll_id = completingPoll?.poll_id;
-  const venueHasFood = completingPoll?.venueHasFood ?? false;
+  const venueHasFood = foodStatus.venueHasFood;
+  const foodLookupLoading = foodStatus.isLoading;
+  const foodLookupError = foodStatus.error;
   const restaurantOptions = completingPoll?.restaurantOptions || [];
   const allRestaurantVenues = completingPoll?.allRestaurantVenues || [];
   const chosenRestaurantId = completingPoll?.restaurantId || "";
@@ -153,12 +134,7 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
   // Handler to cancel completion flow
   const cancelCompletion = useCallback(() => {
     setCompletingPoll(null);
-    setFoodLookupError(null);
   }, []);
-
-  const retryFoodLookup = useCallback(() => {
-    if (key && poll_id) void refreshFoodInformation(key, poll_id);
-  }, [key, poll_id, refreshFoodInformation]);
 
   return {
     // State for modal display
@@ -173,7 +149,7 @@ export function useCompletePolls(meetData, venues, canCompletePoll, refreshVenue
     restaurantDiscovery,
     foodLookupLoading,
     foodLookupError,
-    retryFoodLookup,
+    retryFoodLookup: foodStatus.retry,
     isCompletingPollBusy: Boolean(completingPoll),
     // Handlers
     completeHandler,

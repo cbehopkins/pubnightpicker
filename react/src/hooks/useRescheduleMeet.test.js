@@ -33,22 +33,37 @@ vi.mock("../permissions", () => ({
 vi.mock("../utils/notify", () => ({ notifyError: vi.fn() }));
 
 import { useRescheduleMeet } from "./useRescheduleMeet";
+import { rescheduleMeet } from "../dbtools/polls";
 
 describe("useRescheduleMeet", () => {
-  it("loads current food information on opening and exposes a retryable failure", async () => {
-    requestLastOrdersMock.mockRejectedValueOnce(new Error("Venue food information unavailable."));
-    const venues = { "venue-1": { name: "The Maypole", venueType: "pub", food: true } };
-    const { result } = renderHook(() => useRescheduleMeet(venues, true));
+  it("persists the selected Venue and restaurant when rescheduling a Meet", async () => {
+    requestLastOrdersMock.mockReset();
+    requestLastOrdersMock.mockResolvedValueOnce({ food: false });
+    requestLastOrdersMock.mockResolvedValueOnce({ food: true });
+    const venues = {
+      "venue-1": { name: "The Maypole", venueType: "pub" },
+      "venue-2": { name: "The Crown", venueType: "pub" },
+      "restaurant-1": { name: "Pizza Town", venueType: "restaurant" },
+    };
+    const refreshVenues = vi.fn();
+    const { result } = renderHook(() => useRescheduleMeet(venues, true, refreshVenues));
 
     act(() => {
       result.current.openRescheduleModal("meet-1", "venue-1", null, null);
     });
+    await waitFor(() => expect(requestLastOrdersMock).toHaveBeenCalledTimes(1));
 
-    await vi.waitFor(() => expect(requestLastOrdersMock).toHaveBeenCalledWith(
-      "api/venues/venue-1",
-      expect.objectContaining({ method: "GET", allowAnonymous: true }),
-    ));
-    await waitFor(() => expect(result.current.foodLookupError).toBe("Venue food information unavailable."));
-    expect(result.current.selectedVenueHasFood).toBe(false);
+    act(() => {
+      result.current.setSelectedVenue("venue-2");
+    });
+    await waitFor(() => expect(result.current.selectedVenueHasFood).toBe(true));
+
+    act(() => result.current.setRestaurantChoice("restaurant-1"));
+    expect(result.current.restaurantTime).toBe("18:30");
+
+    await act(async () => result.current.saveReschedule());
+
+    expect(rescheduleMeet).toHaveBeenCalledWith("meet-1", "venue-1", "venue-2", "restaurant-1", "18:30");
+    expect(refreshVenues).toHaveBeenCalledOnce();
   });
 });
