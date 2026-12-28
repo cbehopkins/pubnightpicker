@@ -8,6 +8,134 @@ import (
 	"time"
 )
 
+func TestCalendarTimerRebindAfterTimezoneEditUsesNewTimezone(t *testing.T) {
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	utc, err := time.LoadLocation("UTC")
+	if err != nil {
+		t.Fatalf("load UTC location: %v", err)
+	}
+
+	clock := &fixedTimerTestClock{now: time.Date(2026, time.July, 4, 17, 0, 0, 0, london)}
+	store := NewMemoryStore(nil)
+	runtime := New(store, Config{Clock: clock})
+	var callbackTimezone string
+	timer, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Calendar: &CalendarSchedule{Frequency: "daily", Interval: 1, Time: "16:00", Timezone: london.String()},
+	}, func(_ context.Context, occurrence time.Time) error {
+		callbackTimezone = "Europe/London"
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() error = %v", err)
+	}
+	if err := timer.Register(runtime); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if _, err := timer.Schedule(runtime); err != nil {
+		t.Fatalf("Schedule() error = %v", err)
+	}
+
+	if _, err := timer.Reschedule(runtime, &CalendarSchedule{Frequency: "daily", Interval: 1, Time: "16:00", Timezone: utc.String()}); err != nil {
+		t.Fatalf("Reschedule() timezone edit error = %v", err)
+	}
+	if err := timer.RebindCalendarCallback(runtime, func(_ context.Context, occurrence time.Time) error {
+		callbackTimezone = occurrence.Location().String()
+		return nil
+	}); err != nil {
+		t.Fatalf("RebindCalendarCallback() timezone edit error = %v", err)
+	}
+
+	registration, ok := runtime.registry.Lookup("autocomplete.group.alpha")
+	if !ok {
+		t.Fatal("timer registration not found")
+	}
+	config := timer.config
+	raw, err := marshalJSON(timerPayload(config))
+	if err != nil {
+		t.Fatalf("marshal timer payload: %v", err)
+	}
+	result := registration.Execute(context.Background(), Cell{
+		ID:        timerCellID("autocomplete.group.alpha"),
+		Steps:     []CellStep{{HandlerName: "autocomplete.group.alpha", Payload: raw}},
+		State:     CellStateClaimed,
+		NotBefore: timePointer(time.Date(2026, time.July, 4, 16, 0, 0, 0, utc)),
+	})
+	if callbackTimezone == "" {
+		if errorResult, ok := result.(ErrorResult); ok {
+			t.Fatalf("callback was not invoked: %s: %v", errorResult.Message, errorResult.Err)
+		}
+		t.Fatalf("callback was not invoked; result = %T", result)
+	}
+	if callbackTimezone != "UTC" {
+		t.Fatalf("callback timezone evidence = %q, want UTC", callbackTimezone)
+	}
+}
+
+func TestCalendarTimerReloadPreservesPersistedAnchor(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	anchor := time.Date(2026, time.January, 5, 10, 0, 0, 0, location)
+	monthDay := 15
+	store := NewMemoryStore(nil)
+	clock := &fixedTimerTestClock{now: time.Date(2026, time.July, 4, 10, 0, 0, 0, location)}
+	firstRuntime := New(store, Config{Clock: clock})
+	first, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Calendar: &CalendarSchedule{Frequency: "monthly", Interval: 1, MonthDay: &monthDay, Time: "16:00", Timezone: location.String(), Anchor: &anchor},
+	}, func(context.Context, time.Time) error { return nil })
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() first process: %v", err)
+	}
+	if err := first.Register(firstRuntime); err != nil {
+		t.Fatalf("Register() first process: %v", err)
+	}
+	if _, err := first.Schedule(firstRuntime); err != nil {
+		t.Fatalf("Schedule() first process: %v", err)
+	}
+
+	reloadedRuntime := New(store, Config{Clock: clock})
+	reloaded, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Calendar: &CalendarSchedule{Frequency: "monthly", Interval: 1, MonthDay: &monthDay, Time: "16:00", Timezone: location.String()},
+	}, func(context.Context, time.Time) error { return nil })
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() reloaded process: %v", err)
+	}
+	if err := reloaded.RegisterRuntime(reloadedRuntime); err != nil {
+		t.Fatalf("RegisterRuntime() reloaded process: %v", err)
+	}
+	if _, err := reloaded.Schedule(reloadedRuntime); err != nil && !errors.Is(err, ErrTimerAlreadyExists) {
+		t.Fatalf("Schedule() reloaded process: %v", err)
+	}
+
+	persisted, err := reloadedRuntime.LoadTimerState("autocomplete.group.alpha")
+	if err != nil {
+		t.Fatalf("LoadTimerState() after reload: %v", err)
+	}
+	if persisted.Config.Calendar == nil || persisted.Config.Calendar.Anchor == nil {
+		t.Fatal("persisted timer state lost recurrence anchor")
+	}
+	if got := persisted.Config.Calendar.Anchor.Format(time.RFC3339); got != anchor.Format(time.RFC3339) {
+		t.Fatalf("persisted reloaded anchor = %s, want %s", got, anchor.Format(time.RFC3339))
+	}
+
+	if _, err := reloaded.Reschedule(reloadedRuntime, &CalendarSchedule{Frequency: "monthly", Interval: 1, MonthDay: &monthDay, Time: "17:30", Timezone: location.String()}); err != nil {
+		t.Fatalf("Reschedule() after reload: %v", err)
+	}
+	if reloaded.config.Calendar == nil || reloaded.config.Calendar.Anchor == nil {
+		t.Fatal("reload lost persisted recurrence anchor")
+	}
+	if got := reloaded.config.Calendar.Anchor.Format(time.RFC3339); got != anchor.Format(time.RFC3339) {
+		t.Fatalf("reloaded anchor = %s, want %s", got, anchor.Format(time.RFC3339))
+	}
+}
+
 func TestCalendarTimerTimeOnlyReschedulePreservesAnchor(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
@@ -483,7 +611,11 @@ func TestLatestCalendarOccurrenceUsesLondonDatesAcrossDeadlinesAndDST(t *testing
 			now:  time.Date(2026, time.July, 7, 16, 0, 0, 0, location),
 			want: time.Date(2026, time.July, 7, 16, 0, 0, 0, location),
 		},
-	}
+		{
+			name: "same-day occurrence remains due after deadline",
+			now:  time.Date(2026, time.July, 7, 16, 1, 0, 0, location),
+			want: time.Date(2026, time.July, 7, 16, 0, 0, 0, location),
+		}}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

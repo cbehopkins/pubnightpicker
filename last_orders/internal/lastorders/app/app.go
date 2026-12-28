@@ -1836,14 +1836,20 @@ func (a *App) Run(ctx context.Context) error {
 			}
 			localNow := a.clock.Now().In(location)
 			localOccurrence := occurrence.In(location)
-			if localOccurrence.Format(time.DateOnly) >= localNow.Format(time.DateOnly) {
+			if localOccurrence.Format(time.DateOnly) == localNow.Format(time.DateOnly) && localOccurrence.After(localNow) {
 				continue
 			}
+			persisted, stateErr := a.cellarRuntime.LoadTimerState(autocompletelistener.TimerNameForGroup(groupID))
 			if err := a.autoCompleteListener.RunOnce(producerCtx, string(autocompletelistener.TimerNameForGroup(groupID)), groupID, occurrence, schedule.Timezone); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil
 				}
 				return fmt.Errorf("enqueue startup auto-completion discovery: %w", err)
+			}
+			if stateErr == nil && persisted.NotBefore != nil && !persisted.NotBefore.After(a.clock.Now()) {
+				if err := a.autoCompleteReconciler.AdvanceTimer(producerCtx, groupID, schedule); err != nil {
+					return fmt.Errorf("advance startup auto-completion timer: %w", err)
+				}
 			}
 		}
 	}

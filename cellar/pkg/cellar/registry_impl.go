@@ -30,6 +30,18 @@ func (r *MemoryRegistry) RegisterRuntime(name HandlerName, registration Registra
 	return r.register(name, registration)
 }
 
+// RebindRuntime replaces a process-local registration while preserving the durable timer cell.
+func (r *MemoryRegistry) RebindRuntime(name HandlerName, registration Registration) error {
+	if name == "" {
+		return ErrHandlerNameRequired
+	}
+	if registration == nil {
+		return ErrRegistrationNil
+	}
+	r.registrations[name] = registration
+	return nil
+}
+
 func (r *MemoryRegistry) register(name HandlerName, registration Registration) error {
 	if name == "" {
 		return ErrHandlerNameRequired

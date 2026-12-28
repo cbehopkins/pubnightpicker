@@ -146,6 +146,28 @@ func (t *Timer) RegisterRuntime(c *Cellar) error {
 	return t.registerRuntimeWith(c.registry, c.clock)
 }
 
+// RebindCalendarCallback replaces the process-local callback for this timer.
+// The durable cell and producer remain unchanged, so admitted callbacks may finish.
+func (t *Timer) RebindCalendarCallback(c *Cellar, callback CalendarTimerCallback) error {
+	if c == nil {
+		return ErrCellarNil
+	}
+	if t == nil {
+		return ErrTimerNil
+	}
+	if callback == nil {
+		return ErrTimerCallbackNil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.registry.RebindRuntime(t.name, timerRegistration{
+		calendarCallback: callback,
+		producer:         t.producer,
+		clock:            c.clock,
+	})
+}
+
 func (t *Timer) registerWith(registry *MemoryRegistry, clock Clock) error {
 	err := registry.Register(t.name, timerRegistration{
 		callback:         t.callback,
@@ -304,6 +326,44 @@ func (t *Timer) Reschedule(c *Cellar, schedule *CalendarSchedule) (CellID, error
 }
 
 // Disable stops callback admission and removes this timer's durable occurrence.
+// PersistedTimerState is the durable timer payload and next deadline after reload.
+type PersistedTimerState struct {
+	Config    TimerConfig
+	NotBefore *time.Time
+}
+
+// LoadTimerState reads the durable timer state for one stable timer name.
+func (c *Cellar) LoadTimerState(name HandlerName) (PersistedTimerState, error) {
+	if c == nil {
+		return PersistedTimerState{}, ErrCellarNil
+	}
+	if c.store == nil {
+		return PersistedTimerState{}, ErrStoreNil
+	}
+	store, ok := c.store.(timerMutatingStore)
+	if !ok {
+		return PersistedTimerState{}, ErrTimerStoreUnsupported
+	}
+	cell, err := store.Get(timerCellID(name))
+	if err != nil {
+		return PersistedTimerState{}, err
+	}
+	var payload timerPayload
+	if err := unmarshalJSON(currentStepPayload(cell), &payload); err != nil {
+		return PersistedTimerState{}, err
+	}
+	config := TimerConfig(payload)
+	return PersistedTimerState{Config: config, NotBefore: cloneTime(cell.NotBefore)}, nil
+}
+
+func cloneTime(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
 func (t *Timer) Disable(c *Cellar) error {
 	if c == nil {
 		return ErrCellarNil

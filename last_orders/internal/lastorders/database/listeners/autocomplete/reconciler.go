@@ -58,6 +58,16 @@ func (r *ScheduleReconciler) Schedules() map[string]*cellar.CalendarSchedule {
 	return result
 }
 
+func (r *ScheduleReconciler) AdvanceTimer(ctx context.Context, groupID string, schedule *cellar.CalendarSchedule) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	handle, ok := r.handles[groupID]
+	if !ok {
+		return nil
+	}
+	return handle.Reschedule(ctx, schedule)
+}
+
 func (r *ScheduleReconciler) Reconcile(ctx context.Context, groupID string, schedule *cellar.CalendarSchedule, revision time.Time) error {
 	if groupID == "" {
 		return fmt.Errorf("Group ID is required")
@@ -162,13 +172,20 @@ func equalInt(left, right *int) bool {
 }
 
 type CellarTimerHandle struct {
-	runtime *cellar.Cellar
-	timer   *cellar.Timer
+	runtime  *cellar.Cellar
+	timer    *cellar.Timer
+	callback ScheduledTimerCallback
+	groupID  string
 }
 
 func (h *CellarTimerHandle) Reschedule(ctx context.Context, schedule *cellar.CalendarSchedule) error {
 	_, err := h.timer.Reschedule(h.runtime, schedule)
-	return err
+	if err != nil {
+		return err
+	}
+	return h.timer.RebindCalendarCallback(h.runtime, func(ctx context.Context, occurrence time.Time) error {
+		return h.callback(ctx, h.groupID, occurrence, schedule.Timezone)
+	})
 }
 
 func (h *CellarTimerHandle) Disable(ctx context.Context) error {
@@ -192,22 +209,67 @@ func NewCellarTimerRuntime(runtime *cellar.Cellar, callback ScheduledTimerCallba
 
 func (r *CellarTimerRuntime) ReconcileTimer(ctx context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule) (TimerHandle, error) {
 	groupID := GroupIDFromTimerName(name)
+	current := cloneCalendarSchedule(schedule)
+	persisted, stateErr := r.runtime.LoadTimerState(name)
+	if stateErr == nil && persisted.Config.Calendar != nil {
+		if calendarScheduleConfigurationEqual(persisted.Config.Calendar, current) {
+			if persisted.Config.Calendar.Anchor != nil {
+				anchor := *persisted.Config.Calendar.Anchor
+				current.Anchor = &anchor
+			}
+		} else {
+			current.Anchor = nil
+		}
+	}
+	callback := func(ctx context.Context, occurrence time.Time) error {
+		return r.callback(ctx, groupID, occurrence, current.Timezone)
+	}
 	timer, err := cellar.NewCalendarTimer(name, cellar.TimerConfig{
 		Mode:     TimerCalendarMode,
-		Calendar: cloneCalendarSchedule(schedule),
-	}, func(ctx context.Context, occurrence time.Time) error {
-		return r.callback(ctx, groupID, occurrence, schedule.Timezone)
-	})
+		Calendar: current,
+	}, callback)
 	if err != nil {
 		return nil, err
 	}
 	if err := timer.RegisterRuntime(r.runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
 		return nil, err
 	}
-	if _, err := timer.Schedule(r.runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
+	if stateErr == nil && persisted.Config.Calendar != nil && !calendarScheduleConfigurationEqual(persisted.Config.Calendar, current) {
+		if _, err := timer.Reschedule(r.runtime, current); err != nil {
+			return nil, err
+		}
+		if err := timer.RebindCalendarCallback(r.runtime, callback); err != nil {
+			return nil, err
+		}
+	} else if _, err := timer.Schedule(r.runtime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
 		return nil, err
 	}
-	return &CellarTimerHandle{runtime: r.runtime, timer: timer}, nil
+	return &CellarTimerHandle{runtime: r.runtime, timer: timer, callback: r.callback, groupID: groupID}, nil
+}
+
+func calendarScheduleConfigurationEqual(left, right *cellar.CalendarSchedule) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	if left.Frequency != right.Frequency || left.Interval != right.Interval || left.Time != right.Time || left.Timezone != right.Timezone {
+		return false
+	}
+	if len(left.Weekdays) != len(right.Weekdays) {
+		return false
+	}
+	for index := range left.Weekdays {
+		if left.Weekdays[index] != right.Weekdays[index] {
+			return false
+		}
+	}
+	return equalIntPointers(left.MonthDay, right.MonthDay) && equalIntPointers(left.Weekday, right.Weekday) && equalIntPointers(left.Nth, right.Nth) && equalIntPointers(left.Month, right.Month)
+}
+
+func equalIntPointers(left, right *int) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
 }
 
 func (r *CellarTimerRuntime) DisableTimer(name cellar.HandlerName) error {
