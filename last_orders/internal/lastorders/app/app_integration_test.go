@@ -74,9 +74,9 @@ type recordingAutocompleteSource struct {
 	observed chan string
 }
 
-func (source *recordingAutocompleteSource) ListOpenPollsThrough(ctx context.Context, observedOn string) ([]autocomplete.Document, error) {
+func (source *recordingAutocompleteSource) ListOpenPollsThrough(ctx context.Context, groupID, observedOn string) ([]autocomplete.Document, error) {
 	source.observed <- observedOn
-	return source.Source.ListOpenPollsThrough(ctx, observedOn)
+	return source.Source.ListOpenPollsThrough(ctx, groupID, observedOn)
 }
 
 func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *testing.T) {
@@ -122,6 +122,7 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 	}
 
 	source.SeedPoll("after-startup", map[string]any{
+		"groupId":   "test-default-group",
 		"date":      today,
 		"completed": false,
 		"pubs":      map[string]any{"venue-1": map[string]any{}},
@@ -201,6 +202,7 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	}
 
 	source.SeedPoll("created-during-downtime", map[string]any{
+		"groupId":   "test-default-group",
 		"date":      "2026-07-04",
 		"completed": false,
 		"pubs":      map[string]any{"venue-1": map[string]any{}},
@@ -317,6 +319,7 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 	}
 	expectObserved("2026-07-05")
 	source.SeedPoll("tuesday-voting", map[string]any{
+		"groupId":   "test-default-group",
 		"date":      "2026-07-07",
 		"completed": false,
 		"pubs":      map[string]any{"venue-1": map[string]any{}},

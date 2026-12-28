@@ -1114,8 +1114,8 @@ func New(cfg Config) (application *App, err error) {
 	if err != nil {
 		return nil, err
 	}
-	autoCompleteTimerRuntime, err := autocompletelistener.NewCellarTimerRuntime(cellarRuntime, func(ctx context.Context, occurrence time.Time) error {
-		return autoCompleteListener.RunOnce(ctx, occurrence)
+	autoCompleteTimerRuntime, err := autocompletelistener.NewCellarTimerRuntime(cellarRuntime, func(ctx context.Context, groupID string, occurrence time.Time, timezone string) error {
+		return autoCompleteListener.RunOnce(ctx, groupID, occurrence, timezone)
 	})
 	if err != nil {
 		return nil, err
@@ -1819,7 +1819,7 @@ func (a *App) Run(ctx context.Context) error {
 		if err := a.reconcilePersistedAutoCompleteSchedules(producerCtx); err != nil {
 			return fmt.Errorf("load startup auto-completion schedules: %w", err)
 		}
-		for _, schedule := range a.autoCompleteReconciler.Schedules() {
+		for groupID, schedule := range a.autoCompleteReconciler.Schedules() {
 			occurrence, err := cellar.LatestCalendarOccurrence(a.clock.Now(), cellar.TimerConfig{
 				Mode:     cellar.TimerCalendar,
 				Calendar: schedule,
@@ -1827,7 +1827,7 @@ func (a *App) Run(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("calculate startup auto-completion occurrence: %w", err)
 			}
-			if err := a.autoCompleteListener.RunOnce(producerCtx, occurrence); err != nil {
+			if err := a.autoCompleteListener.RunOnce(producerCtx, groupID, occurrence, schedule.Timezone); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil
 				}
@@ -2463,7 +2463,7 @@ func registerTruthFanouts(cellarRuntime *cellar.Cellar) error {
 		registerFanout[truths.StaleEvent](truths.StaleEventRegistry),
 		registerFanout[truths.CreateMeetForEventOccurrence](truths.CreateMeetForEventOccurrenceRegistry),
 		registerFanout[truths.LogMessage](truths.LogMessageRegistry),
-		registerFanout[truths.DailyPollAutoCompleteDue](truths.DailyPollAutoCompleteDueRegistry),
+		registerFanout[truths.ScheduledPollAutoCompleteDiscovery](truths.ScheduledPollAutoCompleteDiscoveryRegistry),
 		registerFanout[truths.PollAutoCompletionDue](truths.PollAutoCompletionDueRegistry),
 		registerFanout[truths.PollManualCompletionRequired](truths.PollManualCompletionRequiredRegistry),
 		registerFanout[truths.ChatMessagePosted](truths.ChatMessagePostedRegistry),

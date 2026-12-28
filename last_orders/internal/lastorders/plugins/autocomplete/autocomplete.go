@@ -6,6 +6,6 @@ import (
 )
 
 func Register() {
-	truths.DailyPollAutoCompleteDueRegistry.Register(autocomplete.HandlerDiscovery)
+	truths.ScheduledPollAutoCompleteDiscoveryRegistry.Register(autocomplete.HandlerDiscovery)
 	truths.PollAutoCompletionDueRegistry.Register(autocomplete.HandlerCandidate)
 }

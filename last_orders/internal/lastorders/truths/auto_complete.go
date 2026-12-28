@@ -16,8 +16,24 @@ const PollAutoCompletionDueFanout cellar.HandlerName = "truths.poll_auto_complet
 // PollAutoCompletionDueRegistry declares which handlers receive this Truth.
 var PollAutoCompletionDueRegistry = NewRegistry[PollAutoCompletionDue](PollAutoCompletionDueFanout)
 
-// DailyPollAutoCompleteDue states that automatic poll-completion discovery is
-// due on an observed London calendar date.
+const ScheduledPollAutoCompleteDiscoveryFanout cellar.HandlerName = "truths.scheduled_poll_auto_complete_discovery"
+
+var ScheduledPollAutoCompleteDiscoveryRegistry = NewRegistry[ScheduledPollAutoCompleteDiscovery](ScheduledPollAutoCompleteDiscoveryFanout)
+
+// ScheduledPollAutoCompleteDiscovery states that a scheduled Group occurrence
+// is due for poll discovery.
+type ScheduledPollAutoCompleteDiscovery struct {
+	GroupID   string `json:"group_id"`
+	ObservedOn string `json:"observed_on"`
+	Timezone  string `json:"timezone"`
+}
+
+func (truth ScheduledPollAutoCompleteDiscovery) Identity() string {
+	return truth.GroupID + "_" + truth.ObservedOn + "_" + truth.Timezone
+}
+
+// DailyPollAutoCompleteDue is retained only for compatibility with existing
+// replayed work. New timers construct ScheduledPollAutoCompleteDiscovery.
 type DailyPollAutoCompleteDue struct {
 	ObservedOn string `json:"observed_on"`
 }
@@ -29,6 +45,7 @@ func (truth DailyPollAutoCompleteDue) Identity() string {
 // PollAutoCompletionSnapshot is the immutable evidence observed for an open
 // poll which became due for automatic-completion consideration.
 type PollAutoCompletionSnapshot struct {
+	GroupID    string   `json:"group_id"`
 	PollID     string   `json:"poll_id"`
 	PollDate   string   `json:"poll_date"`
 	Completed  bool     `json:"completed"`
@@ -43,5 +60,5 @@ type PollAutoCompletionDue struct {
 }
 
 func (truth PollAutoCompletionDue) Identity() string {
-	return truth.Poll.PollID + "_" + truth.Poll.PollDate
+	return truth.Poll.GroupID + "_" + truth.Poll.PollID + "_" + truth.Poll.PollDate
 }

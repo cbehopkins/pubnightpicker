@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +16,8 @@ type TimerHandle interface {
 	Reschedule(context.Context, *cellar.CalendarSchedule) error
 	Disable(context.Context) error
 }
+
+type ScheduledTimerCallback func(context.Context, string, time.Time, string) error
 
 type TimerRuntime interface {
 	ReconcileTimer(context.Context, cellar.HandlerName, *cellar.CalendarSchedule) (TimerHandle, error)
@@ -125,6 +128,11 @@ func TimerNameForGroup(groupID string) cellar.HandlerName {
 	return cellar.HandlerName("autocomplete.group." + groupID)
 }
 
+func GroupIDFromTimerName(name cellar.HandlerName) string {
+	const prefix = "autocomplete.group."
+	return strings.TrimPrefix(string(name), prefix)
+}
+
 func cloneCalendarSchedule(schedule *cellar.CalendarSchedule) *cellar.CalendarSchedule {
 	if schedule == nil {
 		return nil
@@ -169,10 +177,10 @@ func (h *CellarTimerHandle) Disable(ctx context.Context) error {
 
 type CellarTimerRuntime struct {
 	runtime  *cellar.Cellar
-	callback cellar.CalendarTimerCallback
+	callback ScheduledTimerCallback
 }
 
-func NewCellarTimerRuntime(runtime *cellar.Cellar, callback cellar.CalendarTimerCallback) (*CellarTimerRuntime, error) {
+func NewCellarTimerRuntime(runtime *cellar.Cellar, callback ScheduledTimerCallback) (*CellarTimerRuntime, error) {
 	if runtime == nil {
 		return nil, fmt.Errorf("Cellar runtime is required")
 	}
@@ -183,10 +191,13 @@ func NewCellarTimerRuntime(runtime *cellar.Cellar, callback cellar.CalendarTimer
 }
 
 func (r *CellarTimerRuntime) ReconcileTimer(ctx context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule) (TimerHandle, error) {
+	groupID := GroupIDFromTimerName(name)
 	timer, err := cellar.NewCalendarTimer(name, cellar.TimerConfig{
 		Mode:     TimerCalendarMode,
 		Calendar: cloneCalendarSchedule(schedule),
-	}, r.callback)
+	}, func(ctx context.Context, occurrence time.Time) error {
+		return r.callback(ctx, groupID, occurrence, schedule.Timezone)
+	})
 	if err != nil {
 		return nil, err
 	}

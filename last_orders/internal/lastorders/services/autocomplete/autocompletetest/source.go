@@ -35,13 +35,17 @@ func (s *Source) SeedPoll(pollID string, data map[string]any) {
 	s.Polls[pollID] = data
 }
 
-func (s *Source) ListOpenPollsThrough(_ context.Context, observedOn string) ([]autocomplete.Document, error) {
+func (s *Source) ListOpenPollsThrough(_ context.Context, groupID, observedOn string) ([]autocomplete.Document, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	open := make([]autocomplete.Document, 0, len(s.Polls))
 	for pollID, data := range s.Polls {
 		selected, _ := data["selected"].(string)
 		if selected != "" {
+			continue
+		}
+		pollGroupID, _ := data["groupId"].(string)
+		if pollGroupID != groupID {
 			continue
 		}
 		if pollDate, _ := data["date"].(string); pollDate < s.PollsSince || pollDate > observedOn {

@@ -23,7 +23,7 @@ func TestRunOncePersistsCapturedOccurrenceForLaterExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := listener.RunOnce(context.Background(), occurrence); err != nil {
+	if err := listener.RunOnce(context.Background(), "group-a", occurrence, "Europe/London"); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -44,18 +44,18 @@ func TestRunOncePersistsCapturedOccurrenceForLaterExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode idempotency payload: %v", err)
 	}
-	if check.Key != "2026-07-04" {
-		t.Fatalf("idempotency key = %q, want captured occurrence date", check.Key)
+	if check.Key != "group-a_2026-07-04_Europe/London" {
+		t.Fatalf("idempotency key = %q, want captured Group and occurrence identity", check.Key)
 	}
-	if check.Truth.FanoutName != truths.DailyPollAutoCompleteDueFanout {
-		t.Fatalf("Truth fanout = %q, want %q", check.Truth.FanoutName, truths.DailyPollAutoCompleteDueFanout)
+	if check.Truth.FanoutName != truths.ScheduledPollAutoCompleteDiscoveryFanout {
+		t.Fatalf("Truth fanout = %q, want %q", check.Truth.FanoutName, truths.ScheduledPollAutoCompleteDiscoveryFanout)
 	}
-	truth, err := cellar.JSONCodec[truths.DailyPollAutoCompleteDue]().Unmarshal(check.Truth.Payload)
+	truth, err := cellar.JSONCodec[truths.ScheduledPollAutoCompleteDiscovery]().Unmarshal(check.Truth.Payload)
 	if err != nil {
 		t.Fatalf("decode discovery Truth: %v", err)
 	}
-	if truth.ObservedOn != "2026-07-04" {
-		t.Fatalf("Truth observed date = %q, want captured occurrence date", truth.ObservedOn)
+	if truth.GroupID != "group-a" || truth.ObservedOn != "2026-07-04" || truth.Timezone != "Europe/London" {
+		t.Fatalf("Truth evidence = %+v, want Group, captured occurrence and timezone", truth)
 	}
 	if truth.Identity() != check.Key {
 		t.Fatalf("Truth identity = %q, want idempotency key %q", truth.Identity(), check.Key)

@@ -25,9 +25,9 @@ type e2eClockAutocompleteSource struct {
 	observed chan string
 }
 
-func (source *e2eClockAutocompleteSource) ListOpenPollsThrough(ctx context.Context, observedOn string) ([]autocomplete.Document, error) {
+func (source *e2eClockAutocompleteSource) ListOpenPollsThrough(ctx context.Context, groupID, observedOn string) ([]autocomplete.Document, error) {
 	source.observed <- observedOn
-	return source.Source.ListOpenPollsThrough(ctx, observedOn)
+	return source.Source.ListOpenPollsThrough(ctx, groupID, observedOn)
 }
 
 func TestE2EClockControlHTTPContract(t *testing.T) {
@@ -186,6 +186,7 @@ func TestE2EClockControlMakesDeadlineEligibleThroughRuntime(t *testing.T) {
 		t.Fatal("startup discovery did not run")
 	}
 	source.SeedPoll("e2e-deadline", map[string]any{
+		"groupId":   "test-default-group",
 		"date":      "2026-07-04",
 		"completed": false,
 		"pubs":      map[string]any{"venue-1": map[string]any{}},
