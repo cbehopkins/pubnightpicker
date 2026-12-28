@@ -382,3 +382,33 @@ Implementation and tests must cover:
 - Missed runs catch up once through the latest due occurrence, rather than
   replaying every missed occurrence.
 - Schedule callback failures do not permanently delete or disarm the timer.
+
+## 17. Rollout and verification
+
+There is no database upgrade or migration for schedules. At rollout, a
+maintainer may manually add the sole existing Group's schedule through
+`PATCH /api/groups/{group_id}/settings`:
+
+```json
+{
+  "automatic_meet_completion_schedule": {
+    "frequency": "daily",
+    "interval": 1,
+    "time": "16:00",
+    "timezone": "Europe/London"
+  }
+}
+```
+
+A manual seed replaces the former global timer. Groups without this persisted
+field remain disabled. Removing the field or setting it to JSON `null` disables
+future discovery for that Group and must not complete a poll in the patch
+request itself.
+
+Verification uses only emulator or local test environments: confirm the
+settings response contains the typed schedule, edit and removal reconcile the
+correct `autocomplete.group.{group_id}` timer, discovery contains the Group ID,
+and poll queries exclude other Groups and dates outside `PollsSince` through the
+latest schedule occurrence. Restart the backend and verify startup converges on
+the same timer and Truth identity, while no immediate completion or discovery
+is caused by an HTTP settings edit.

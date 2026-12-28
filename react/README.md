@@ -236,6 +236,8 @@ Voting and attendance reads use the authenticated Last Orders API. Raw vote
 documents are backend-owned state and are cleaned up through the trusted account
 deletion workflows.
 
+For per-Group auto-completion rollout, manually set `automatic_meet_completion_schedule` on each existing Group that should run it. The sole existing Group may use the default `{ "frequency": "daily", "interval": 1, "time": "16:00", "timezone": "Europe/London" }` schedule. A missing schedule or JSON `null` disables auto-completion for that Group; this is not an automated database migration and saving or removing the schedule must not run discovery immediately. Verify edited, cleared and retained schedules through the emulator/unit suites and restart the backend to check timer reconciliation.
+
 For rollout, complete the one-off migration of existing Meets and deploy both
 writer changes before allowing Meet creation to resume. This implementation
 does not authorise production migration or deployment. A gap between migration

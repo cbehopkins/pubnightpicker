@@ -265,7 +265,7 @@ Illustrative shape:
 }
 ```
 
-The implemented automatic Meet completion schedule is a typed object stored on the Group document under `automatic_meet_completion_schedule`. It supports daily, weekly, monthly and yearly recurrence, an interval, an `HH:MM` wall-clock time and an IANA timezone. `null` removes the stored field and disables auto-completion for that Group; omitted properties remain unchanged under merge-patch semantics.
+The implemented automatic Meet completion schedule is a typed object stored on the Group document under `automatic_meet_completion_schedule`. It supports daily, weekly, monthly and yearly recurrence, an interval, an `HH:MM` wall-clock time and an IANA timezone. `null` removes the stored field and disables auto-completion for that Group; omitted properties remain unchanged under merge-patch semantics. Settings writes reconcile durable `autocomplete.group.{group_id}` timers but do not trigger immediate discovery or poll completion. Existing schedules are manual rollout seeds; a missing schedule is disabled, and the implementation must not add a global timer after rollout.
 
 V1 uses `Europe/London` as the Meet date boundary. Each configured Group schedule may override the wall-clock timezone for auto-completion deadlines.
 

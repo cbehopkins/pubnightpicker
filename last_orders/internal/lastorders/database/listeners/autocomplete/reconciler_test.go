@@ -115,6 +115,37 @@ func TestScheduleReconcilerAdvancesRevisionForUnchangedSchedule(t *testing.T) {
 	}
 }
 
+func TestScheduleReconcilerAddEditAndRemoveDoNotPerformImmediateDiscovery(t *testing.T) {
+	runtime := &fakeTimerRuntime{timers: make(map[string]*fakeTimerHandle)}
+	reconciler, err := NewScheduleReconciler(runtime)
+	if err != nil {
+		t.Fatalf("NewScheduleReconciler() error = %v", err)
+	}
+
+	daily := &cellar.CalendarSchedule{Frequency: "daily", Interval: 1, Time: "16:00", Timezone: "Europe/London"}
+	weekly := &cellar.CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:30", Timezone: "Europe/London"}
+	if err := reconciler.Reconcile(context.Background(), "group-a", daily, time.Unix(10, 0)); err != nil {
+		t.Fatalf("add schedule: %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), "group-a", weekly, time.Unix(20, 0)); err != nil {
+		t.Fatalf("edit schedule: %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), "group-a", nil, time.Unix(30, 0)); err != nil {
+		t.Fatalf("remove schedule: %v", err)
+	}
+
+	handle := runtime.timers["autocomplete.group.group-a"]
+	if handle == nil {
+		t.Fatal("group timer was not reconciled")
+	}
+	if len(handle.schedules) != 2 {
+		t.Fatalf("timer schedule operations = %d, want one add and one edit, without discovery", len(handle.schedules))
+	}
+	if handle.disabled != 1 {
+		t.Fatalf("timer disable count = %d, want 1", handle.disabled)
+	}
+}
+
 func TestScheduleReconcilerAddEditRemoveAndStaleUpdate(t *testing.T) {
 	runtime := &fakeTimerRuntime{timers: make(map[string]*fakeTimerHandle)}
 	reconciler, err := NewScheduleReconciler(runtime)

@@ -3375,7 +3375,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AutomaticMeetCompletionSchedule'
             - type: 'null'
-          description: Optional typed schedule for per-Group Meet poll auto-completion. Null removes and disables it.
+          description: Optional typed schedule for per-Group Meet poll auto-completion. Omitted fields in a stored record remain optional. Null removes and disables it; saving or removing a schedule does not run discovery immediately.
         domain_aliases:
           type: array
           description: Reserved future routing aliases for this Group. Routing and precedence rules are defined by later features.
@@ -3400,7 +3400,7 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AutomaticMeetCompletionSchedule'
             - type: 'null'
-          description: Optional typed schedule; omitted leaves it unchanged and null removes it.
+          description: Optional typed schedule. An omitted property preserves the stored schedule, and null removes it and disarms its per-Group timer. The edit reconciles only future timer state; it does not execute auto-completion immediately.
         domain_aliases:
           type: array
           uniqueItems: true
@@ -3420,6 +3420,7 @@ components:
         frequency:
           type: string
           enum: [daily, weekly, monthly, yearly]
+          description: Daily, weekly, monthly or yearly recurrence. Weekly requires weekdays; monthly requires month_day or weekday plus nth; yearly requires month and month_day or weekday plus nth.
         interval:
           type: integer
           minimum: 1
@@ -3430,7 +3431,7 @@ components:
           example: '16:00'
         timezone:
           type: string
-          description: IANA timezone name, for example Europe/London or UTC.
+          description: IANA timezone name, for example Europe/London or UTC. It controls recurrence and deadline times independently of the Europe/London Meet date boundary.
           example: Europe/London
         weekdays:
           type: array
