@@ -8,6 +8,208 @@ import (
 	"time"
 )
 
+func TestCalendarTimerWeeklyRescheduleAndDisable(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+
+	store := NewMemoryStore(nil)
+	runtime := New(store, Config{Clock: &fixedTimerTestClock{now: time.Date(2026, time.January, 5, 10, 0, 0, 0, location)}})
+	timer, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Location: location.String(),
+		Calendar: &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:00", Timezone: location.String()},
+	}, func(context.Context, time.Time) error { return nil })
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() error = %v", err)
+	}
+	if err := timer.Register(runtime); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	id, err := timer.Schedule(runtime)
+	if err != nil {
+		t.Fatalf("Schedule() error = %v", err)
+	}
+
+	got, err := NextCalendarDeadline(runtime.clock.Now(), timer.config)
+	if err != nil {
+		t.Fatalf("NextCalendarDeadline() error = %v", err)
+	}
+	want := time.Date(2026, time.January, 7, 16, 0, 0, 0, location)
+	if !got.Equal(want) {
+		t.Fatalf("NextCalendarDeadline() = %s, want %s", got, want)
+	}
+
+	changed, err := timer.Reschedule(runtime, &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{4}, Time: "12:30", Timezone: location.String()})
+	if err != nil {
+		t.Fatalf("Reschedule() error = %v", err)
+	}
+	if changed != id {
+		t.Fatalf("Reschedule() ID = %q, want %q", changed, id)
+	}
+	cell, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("Get() rescheduled timer error = %v", err)
+	}
+	wantDeadline := time.Date(2026, time.January, 9, 12, 30, 0, 0, location)
+	if cell.NotBefore == nil || !cell.NotBefore.Equal(wantDeadline) {
+		t.Fatalf("rescheduled deadline = %v, want %s", cell.NotBefore, wantDeadline)
+	}
+
+	if err := timer.Disable(runtime); err != nil {
+		t.Fatalf("Disable() error = %v", err)
+	}
+	active, err := store.ListActive()
+	if err != nil {
+		t.Fatalf("ListActive() error = %v", err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("active timer occurrences after Disable() = %d, want 0", len(active))
+	}
+}
+
+func TestNextCalendarDeadlineSupportedShapes(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	intPtr := func(value int) *int { return &value }
+	tests := []struct {
+		name     string
+		now      time.Time
+		schedule *CalendarSchedule
+		want     time.Time
+	}{
+		{
+			name:     "monthly fixed date skips February",
+			now:      time.Date(2026, time.January, 31, 17, 0, 0, 0, location),
+			schedule: &CalendarSchedule{Frequency: "monthly", Interval: 1, MonthDay: intPtr(31), Time: "16:00", Timezone: location.String()},
+			want:     time.Date(2026, time.March, 31, 16, 0, 0, 0, location),
+		},
+		{
+			name:     "monthly final Wednesday",
+			now:      time.Date(2026, time.March, 1, 0, 0, 0, 0, location),
+			schedule: &CalendarSchedule{Frequency: "monthly", Interval: 1, Weekday: intPtr(2), Nth: intPtr(-1), Time: "16:00", Timezone: location.String()},
+			want:     time.Date(2026, time.March, 25, 16, 0, 0, 0, location),
+		},
+		{
+			name:     "yearly February 29 skips non leap year",
+			now:      time.Date(2026, time.January, 1, 0, 0, 0, 0, location),
+			schedule: &CalendarSchedule{Frequency: "yearly", Interval: 1, Month: intPtr(2), MonthDay: intPtr(29), Time: "16:00", Timezone: location.String()},
+			want:     time.Date(2028, time.February, 29, 16, 0, 0, 0, location),
+		},
+		{
+			name:     "yearly final Monday interval two",
+			now:      time.Date(2026, time.January, 1, 0, 0, 0, 0, location),
+			schedule: &CalendarSchedule{Frequency: "yearly", Interval: 2, Month: intPtr(12), Weekday: intPtr(0), Nth: intPtr(-1), Time: "16:00", Timezone: location.String()},
+			want:     time.Date(2026, time.December, 28, 16, 0, 0, 0, location),
+		},
+		{
+			name:     "monthly interval two",
+			now:      time.Date(2026, time.January, 1, 0, 0, 0, 0, location),
+			schedule: &CalendarSchedule{Frequency: "monthly", Interval: 2, MonthDay: intPtr(15), Time: "16:00", Timezone: location.String(), Anchor: timePointer(time.Date(2026, time.January, 1, 0, 0, 0, 0, location))},
+			want:     time.Date(2026, time.January, 15, 16, 0, 0, 0, location),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := NextCalendarDeadline(test.now, TimerConfig{Mode: TimerCalendar, Calendar: test.schedule})
+			if err != nil {
+				t.Fatalf("NextCalendarDeadline() error = %v", err)
+			}
+			if !got.Equal(test.want) {
+				t.Fatalf("NextCalendarDeadline() = %s, want %s", got, test.want)
+			}
+		})
+	}
+}
+
+func TestCalendarDSTAndLatestOccurrence(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	anchor := time.Date(2026, time.March, 1, 0, 0, 0, 0, location)
+	nonexistent := &CalendarSchedule{Frequency: "daily", Interval: 1, Time: "01:30", Timezone: location.String(), Anchor: &anchor}
+	got, err := NextCalendarDeadline(time.Date(2026, time.March, 29, 1, 0, 0, 0, location), TimerConfig{Mode: TimerCalendar, Calendar: nonexistent})
+	if err != nil {
+		t.Fatalf("spring-forward NextCalendarDeadline() error = %v", err)
+	}
+	want := time.Date(2026, time.March, 29, 2, 30, 0, 0, location)
+	if !got.Equal(want) {
+		t.Fatalf("spring-forward NextCalendarDeadline() = %s, want Go/IANA result %s", got, want)
+	}
+
+	ambiguousAnchor := time.Date(2026, time.October, 1, 0, 0, 0, 0, location)
+	ambiguous := &CalendarSchedule{Frequency: "daily", Interval: 1, Time: "01:30", Timezone: location.String(), Anchor: &ambiguousAnchor}
+	latest, err := LatestCalendarOccurrence(time.Date(2026, time.October, 25, 2, 0, 0, 0, location), TimerConfig{Mode: TimerCalendar, Calendar: ambiguous})
+	if err != nil {
+		t.Fatalf("fall-back LatestCalendarOccurrence() error = %v", err)
+	}
+	wantLatest := time.Date(2026, time.October, 25, 1, 30, 0, 0, location)
+	if !latest.Equal(wantLatest) {
+		t.Fatalf("fall-back LatestCalendarOccurrence() = %s, want earlier occurrence %s", latest, wantLatest)
+	}
+}
+
+func timePointer(value time.Time) *time.Time {
+	return &value
+}
+
+func TestCalendarTimerCallbackFailureSchedulesNextNormalOccurrence(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	anchor := time.Date(2026, time.January, 5, 10, 0, 0, 0, location)
+	calendar := &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:00", Timezone: location.String(), Anchor: &anchor}
+	timer, err := NewCalendarTimer("timer.test", TimerConfig{Mode: TimerCalendar, Calendar: calendar}, func(context.Context, time.Time) error {
+		return errors.New("discovery failed")
+	})
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() error = %v", err)
+	}
+	runtime := New(NewMemoryStore(nil), Config{Clock: &fixedTimerTestClock{now: time.Date(2026, time.January, 7, 16, 0, 0, 0, location)}})
+	if err := timer.Register(runtime); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	registration, ok := runtime.registry.Lookup("timer.test")
+	if !ok {
+		t.Fatal("timer registration not found")
+	}
+	raw, err := marshalJSON(timerPayload(timer.config))
+	if err != nil {
+		t.Fatalf("marshalJSON() error = %v", err)
+	}
+	due := time.Date(2026, time.January, 7, 16, 0, 0, 0, location)
+	result := registration.Execute(context.Background(), Cell{
+		ID:        "timer:timer.test",
+		Steps:     []CellStep{{HandlerName: "timer.test", Payload: raw}},
+		State:     CellStateClaimed,
+		NotBefore: &due,
+	})
+	retry, ok := result.(Retry)
+	if !ok {
+		t.Fatalf("calendar callback failure result = %T, want Retry", result)
+	}
+	want := time.Date(2026, time.January, 14, 16, 0, 0, 0, location)
+	if retry.NotBefore == nil || !retry.NotBefore.Equal(want) {
+		t.Fatalf("next calendar deadline after callback failure = %v, want %s", retry.NotBefore, want)
+	}
+}
+
+type fixedTimerTestClock struct {
+	now time.Time
+}
+
+func (c *fixedTimerTestClock) Now() time.Time {
+	return c.now
+}
+
+func (c *fixedTimerTestClock) Notify() {}
+
 func TestTimerSchedulePersistsOneNamedTimer(t *testing.T) {
 	store := NewMemoryStore(nil)
 	runtime := New(store, Config{})
