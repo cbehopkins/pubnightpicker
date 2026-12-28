@@ -69,6 +69,39 @@ func TestCalendarTimerWeeklyRescheduleAndDisable(t *testing.T) {
 	}
 }
 
+func TestDailyCalendarDeadlineAndLatestOccurrenceWorkedExample(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	now := time.Date(2026, time.July, 3, 10, 0, 0, 0, location)
+	schedule := &CalendarSchedule{
+		Frequency: "daily",
+		Interval:  1,
+		Time:      "16:00",
+		Timezone:  location.String(),
+	}
+	config := TimerConfig{Mode: TimerCalendar, Calendar: schedule}
+
+	next, err := NextCalendarDeadline(now, config)
+	if err != nil {
+		t.Fatalf("NextCalendarDeadline() error = %v", err)
+	}
+	wantNext := time.Date(2026, time.July, 3, 16, 0, 0, 0, location)
+	if !next.Equal(wantNext) {
+		t.Fatalf("NextCalendarDeadline() = %s, want %s", next, wantNext)
+	}
+
+	latest, err := LatestCalendarOccurrence(now, config)
+	if err != nil {
+		t.Fatalf("LatestCalendarOccurrence() error = %v", err)
+	}
+	wantLatest := time.Date(2026, time.July, 2, 16, 0, 0, 0, location)
+	if !latest.Equal(wantLatest) {
+		t.Fatalf("LatestCalendarOccurrence() = %s, want %s", latest, wantLatest)
+	}
+}
+
 func TestNextCalendarDeadlineSupportedShapes(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {

@@ -681,12 +681,15 @@ func calendarIntervalMatches(schedule CalendarSchedule, anchor, candidate time.T
 		anchorDay := time.Date(anchor.Year(), anchor.Month(), anchor.Day(), 0, 0, 0, 0, time.UTC)
 		candidateDay := time.Date(candidate.Year(), candidate.Month(), candidate.Day(), 0, 0, 0, 0, time.UTC)
 		days := int(candidateDay.Sub(anchorDay).Hours() / 24)
-		return days >= 0 && days%interval == 0
+		if schedule.Anchor != nil && days < 0 {
+			return false
+		}
+		return days%interval == 0
 	case "weekly":
 		anchorMonday := mondayForCalendar(anchor)
 		candidateMonday := mondayForCalendar(candidate)
 		weeks := int(candidateMonday.Sub(anchorMonday).Hours() / (24 * 7))
-		if weeks < 0 || weeks%interval != 0 {
+		if (schedule.Anchor != nil && weeks < 0) || weeks%interval != 0 {
 			return false
 		}
 		contractWeekday := int(candidate.Weekday()) - 1
@@ -701,13 +704,19 @@ func calendarIntervalMatches(schedule CalendarSchedule, anchor, candidate time.T
 		return false
 	case "monthly":
 		months := (candidate.Year()-anchor.Year())*12 + int(candidate.Month()-anchor.Month())
-		return months >= 0 && months%interval == 0
+		if schedule.Anchor != nil && months < 0 {
+			return false
+		}
+		return months%interval == 0
 	case "yearly":
 		if schedule.Month == nil || candidate.Month() != time.Month(*schedule.Month) {
 			return false
 		}
 		years := candidate.Year() - anchor.Year()
-		return years >= 0 && years%interval == 0
+		if schedule.Anchor != nil && years < 0 {
+			return false
+		}
+		return years%interval == 0
 	}
 	return false
 }
