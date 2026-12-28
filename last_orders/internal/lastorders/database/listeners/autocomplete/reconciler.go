@@ -212,7 +212,7 @@ func (r *CellarTimerRuntime) ReconcileTimer(ctx context.Context, name cellar.Han
 	current := cloneCalendarSchedule(schedule)
 	persisted, stateErr := r.runtime.LoadTimerState(name)
 	if stateErr == nil && persisted.Config.Calendar != nil {
-		if calendarScheduleConfigurationEqual(persisted.Config.Calendar, current) {
+		if calendarScheduleShapeEqual(persisted.Config.Calendar, current) {
 			if persisted.Config.Calendar.Anchor != nil {
 				anchor := *persisted.Config.Calendar.Anchor
 				current.Anchor = &anchor
@@ -252,6 +252,24 @@ func calendarScheduleConfigurationEqual(left, right *cellar.CalendarSchedule) bo
 		return left == right
 	}
 	if left.Frequency != right.Frequency || left.Interval != right.Interval || left.Time != right.Time || left.Timezone != right.Timezone {
+		return false
+	}
+	if len(left.Weekdays) != len(right.Weekdays) {
+		return false
+	}
+	for index := range left.Weekdays {
+		if left.Weekdays[index] != right.Weekdays[index] {
+			return false
+		}
+	}
+	return equalIntPointers(left.MonthDay, right.MonthDay) && equalIntPointers(left.Weekday, right.Weekday) && equalIntPointers(left.Nth, right.Nth) && equalIntPointers(left.Month, right.Month)
+}
+
+func calendarScheduleShapeEqual(left, right *cellar.CalendarSchedule) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	if left.Frequency != right.Frequency || left.Interval != right.Interval {
 		return false
 	}
 	if len(left.Weekdays) != len(right.Weekdays) {

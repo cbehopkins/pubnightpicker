@@ -777,7 +777,7 @@ func calendarRecurrenceShapeEqual(left, right *CalendarSchedule) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
-	if left.Frequency != right.Frequency || left.Interval != right.Interval || left.Timezone != right.Timezone {
+	if left.Frequency != right.Frequency || left.Interval != right.Interval {
 		return false
 	}
 	if len(left.Weekdays) != len(right.Weekdays) {

@@ -170,6 +170,44 @@ func TestCalendarTimerTimeOnlyReschedulePreservesAnchor(t *testing.T) {
 	}
 }
 
+func TestCalendarTimerTimezoneOnlyReschedulePreservesAnchor(t *testing.T) {
+	london, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+	utc, err := time.LoadLocation("UTC")
+	if err != nil {
+		t.Fatalf("load UTC location: %v", err)
+	}
+
+	anchor := time.Date(2026, time.January, 5, 10, 0, 0, 0, london)
+	store := NewMemoryStore(nil)
+	runtime := New(store, Config{Clock: &fixedTimerTestClock{now: time.Date(2026, time.January, 20, 10, 0, 0, 0, london)}})
+	timer, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Calendar: &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:00", Timezone: london.String(), Anchor: &anchor},
+	}, func(context.Context, time.Time) error { return nil })
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() error = %v", err)
+	}
+	if err := timer.Register(runtime); err != nil {
+		t.Fatalf("Register() error: %v", err)
+	}
+	if _, err := timer.Schedule(runtime); err != nil {
+		t.Fatalf("Schedule() error: %v", err)
+	}
+
+	if _, err := timer.Reschedule(runtime, &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:00", Timezone: utc.String()}); err != nil {
+		t.Fatalf("timezone-only Reschedule() error: %v", err)
+	}
+	if timer.config.Calendar == nil || timer.config.Calendar.Anchor == nil {
+		t.Fatal("timezone-only reschedule lost recurrence anchor")
+	}
+	if got := timer.config.Calendar.Anchor.Format(time.RFC3339); got != anchor.Format(time.RFC3339) {
+		t.Fatalf("timezone-only reschedule anchor = %s, want %s", got, anchor.Format(time.RFC3339))
+	}
+}
+
 func TestCalendarTimerWeeklyRescheduleAndDisable(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {

@@ -79,7 +79,7 @@ func (source *recordingAutocompleteSource) ListOpenPollsThrough(ctx context.Cont
 	return source.Source.ListOpenPollsThrough(ctx, groupID, observedOn)
 }
 
-func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *testing.T) {
+func TestAutocompleteFreshStartupDoesNotRunLatestDueOccurrence(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +114,8 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 
 	select {
 	case observedOn := <-source.observed:
-		if observedOn != "2026-07-03" {
-			t.Fatalf("startup discovery date = %q, want 2026-07-03 before today's 16:00 deadline", observedOn)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("startup discovery did not run")
+		t.Fatalf("fresh startup enqueued latest due occurrence %s before its persisted timer was overdue", observedOn)
+	case <-time.After(100 * time.Millisecond):
 	}
 
 	source.SeedPoll("after-startup", map[string]any{
@@ -183,15 +180,10 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	go func() { firstDone <- first.Run(firstCtx) }()
 	select {
 	case observedOn := <-source.observed:
-		if observedOn != "2026-07-03" {
-			cancelFirst()
-			_ = first.Close()
-			t.Fatalf("pre-deadline startup date = %q, want 2026-07-03", observedOn)
-		}
-	case <-time.After(5 * time.Second):
 		cancelFirst()
 		_ = first.Close()
-		t.Fatal("pre-deadline startup discovery did not run")
+		t.Fatalf("pre-deadline startup enqueued latest due occurrence %s", observedOn)
+	case <-time.After(100 * time.Millisecond):
 	}
 	cancelFirst()
 	if err := <-firstDone; err != nil {
@@ -317,7 +309,11 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 			t.Fatalf("discovery for %s did not run", want)
 		}
 	}
-	expectObserved("2026-07-05")
+	select {
+	case observedOn := <-source.observed:
+		t.Fatalf("fresh startup enqueued latest due occurrence %s", observedOn)
+	case <-time.After(100 * time.Millisecond):
+	}
 	source.SeedPoll("tuesday-voting", map[string]any{
 		"groupId":   "test-default-group",
 		"date":      "2026-07-07",

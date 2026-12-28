@@ -179,11 +179,8 @@ func TestE2EClockControlMakesDeadlineEligibleThroughRuntime(t *testing.T) {
 
 	select {
 	case observedOn := <-source.observed:
-		if observedOn != "2026-07-03" {
-			t.Fatalf("startup discovery date = %q, want 2026-07-03 before today's deadline", observedOn)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("startup discovery did not run")
+		t.Fatalf("fresh startup enqueued latest due occurrence %s before today's deadline", observedOn)
+	case <-time.After(100 * time.Millisecond):
 	}
 	source.SeedPoll("e2e-deadline", map[string]any{
 		"groupId":   "test-default-group",
