@@ -3371,6 +3371,11 @@ components:
           description: Optional UTF-8 template stored for Meet completion. Omitted when unset.
         default_location_id:
           type: [string, 'null']
+        automatic_meet_completion_schedule:
+          oneOf:
+            - $ref: '#/components/schemas/AutomaticMeetCompletionSchedule'
+            - type: 'null'
+          description: Optional typed schedule for per-Group Meet poll auto-completion. Null removes and disables it.
         domain_aliases:
           type: array
           description: Reserved future routing aliases for this Group. Routing and precedence rules are defined by later features.
@@ -3391,6 +3396,11 @@ components:
           description: UTF-8 Meet completion template; null clears the optional value.
         default_location_id:
           type: [string, 'null']
+        automatic_meet_completion_schedule:
+          oneOf:
+            - $ref: '#/components/schemas/AutomaticMeetCompletionSchedule'
+            - type: 'null'
+          description: Optional typed schedule; omitted leaves it unchanged and null removes it.
         domain_aliases:
           type: array
           uniqueItems: true
@@ -3402,6 +3412,53 @@ components:
         notifications:
           $ref: '#/components/schemas/NotificationSettingsPatch'
       additionalProperties: false
+    AutomaticMeetCompletionSchedule:
+      type: object
+      required: [frequency, time, timezone]
+      additionalProperties: false
+      properties:
+        frequency:
+          type: string
+          enum: [daily, weekly, monthly, yearly]
+        interval:
+          type: integer
+          minimum: 1
+          default: 1
+        time:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          example: '16:00'
+        timezone:
+          type: string
+          description: IANA timezone name, for example Europe/London or UTC.
+          example: Europe/London
+        weekdays:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: integer
+            minimum: 0
+            maximum: 6
+          description: Monday is 0 and Sunday is 6. Required for weekly schedules.
+        month_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+        weekday:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: Monday is 0 and Sunday is 6.
+        nth:
+          type: integer
+          enum: [-1, 1, 2, 3, 4, 5]
+          description: 1 through 5, or -1 for the final matching weekday.
+        month:
+          type: integer
+          minimum: 1
+          maximum: 12
+      description: Typed recurrence for per-Group poll auto-completion. Weekly requires weekdays; monthly requires month_day or weekday plus nth; yearly requires month and month_day or weekday plus nth.
     AutomationSettings:
       type: object
       required: [poll_creation, poll_completion]

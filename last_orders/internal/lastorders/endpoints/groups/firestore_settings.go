@@ -2,6 +2,7 @@ package groups
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"cloud.google.com/go/firestore"
@@ -11,6 +12,7 @@ import (
 
 const meetCompleteTemplateField = "meet_complete_template"
 const defaultLocationField = "default_location_id"
+const automaticMeetCompletionScheduleField = "automatic_meet_completion_schedule"
 
 type FirestoreSettingsStore struct {
 	client *firestore.Client
@@ -100,6 +102,11 @@ func (store *FirestoreSettingsStore) Patch(ctx context.Context, groupID string, 
 		} else if patch.MeetCompleteTemplate != nil {
 			updates = append(updates, firestore.Update{Path: meetCompleteTemplateField, Value: *patch.MeetCompleteTemplate})
 		}
+		if patch.ClearAutomaticMeetCompletionSchedule {
+			updates = append(updates, firestore.Update{Path: automaticMeetCompletionScheduleField, Value: firestore.Delete})
+		} else if patch.AutomaticMeetCompletionSchedule != nil {
+			updates = append(updates, firestore.Update{Path: automaticMeetCompletionScheduleField, Value: scheduleToData(*patch.AutomaticMeetCompletionSchedule)})
+		}
 		if patch.ClearDefaultLocation {
 			updates = append(updates, firestore.Update{Path: defaultLocationField, Value: firestore.Delete})
 		} else if patch.DefaultLocationID != nil {
@@ -127,6 +134,11 @@ func (store *FirestoreSettingsStore) Patch(ctx context.Context, groupID string, 
 		} else if patch.MeetCompleteTemplate != nil {
 			data[meetCompleteTemplateField] = *patch.MeetCompleteTemplate
 		}
+		if patch.ClearAutomaticMeetCompletionSchedule {
+			delete(data, automaticMeetCompletionScheduleField)
+		} else if patch.AutomaticMeetCompletionSchedule != nil {
+			data[automaticMeetCompletionScheduleField] = scheduleToData(*patch.AutomaticMeetCompletionSchedule)
+		}
 		if patch.ClearDefaultLocation {
 			delete(data, defaultLocationField)
 		} else if patch.DefaultLocationID != nil {
@@ -149,5 +161,45 @@ func settingsFromData(data map[string]any) Settings {
 	if value, ok := data[defaultLocationField].(string); ok {
 		settings.DefaultLocationID = &value
 	}
+	if value, ok := data[automaticMeetCompletionScheduleField].(map[string]any); ok {
+		settings.AutomaticMeetCompletionSchedule = scheduleFromData(value)
+	}
 	return settings
+}
+
+func scheduleToData(schedule AutomaticMeetCompletionSchedule) map[string]any {
+	data := map[string]any{
+		"frequency": schedule.Frequency,
+		"interval":  schedule.Interval,
+		"time":      schedule.Time,
+		"timezone":  schedule.Timezone,
+	}
+	if len(schedule.Weekdays) != 0 {
+		data["weekdays"] = schedule.Weekdays
+	}
+	if schedule.MonthDay != nil {
+		data["month_day"] = *schedule.MonthDay
+	}
+	if schedule.Weekday != nil {
+		data["weekday"] = *schedule.Weekday
+	}
+	if schedule.Nth != nil {
+		data["nth"] = *schedule.Nth
+	}
+	if schedule.Month != nil {
+		data["month"] = *schedule.Month
+	}
+	return data
+}
+
+func scheduleFromData(data map[string]any) *AutomaticMeetCompletionSchedule {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil
+	}
+	schedule, err := decodeAutomaticMeetCompletionSchedule(raw)
+	if err != nil {
+		return nil
+	}
+	return &schedule
 }
