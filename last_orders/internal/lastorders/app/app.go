@@ -1084,6 +1084,9 @@ func New(cfg Config) (application *App, err error) {
 	if err := cellarRuntime.Register(logsvc.HandlerLogMessage, logsvc.Handler{Logger: cfg.Logger}); err != nil {
 		return nil, err
 	}
+	if err := cellarRuntime.Register(autocompletesvc.HandlerDailyCompatibility, autocompletesvc.DailyCompatibilityHandler{}); err != nil {
+		return nil, err
+	}
 	if err := cellarRuntime.Register(autocompletesvc.HandlerDiscovery, autocompletesvc.DiscoveryHandler{Source: autocompleteSource, Logger: cfg.Logger}); err != nil {
 		return nil, err
 	}
@@ -1115,7 +1118,7 @@ func New(cfg Config) (application *App, err error) {
 		return nil, err
 	}
 	autoCompleteTimerRuntime, err := autocompletelistener.NewCellarTimerRuntime(cellarRuntime, func(ctx context.Context, groupID string, occurrence time.Time, timezone string) error {
-		return autoCompleteListener.RunOnce(ctx, groupID, occurrence, timezone)
+		return autoCompleteListener.RunOnce(ctx, string(autocompletelistener.TimerNameForGroup(groupID)), groupID, occurrence, timezone)
 	})
 	if err != nil {
 		return nil, err
@@ -1827,7 +1830,16 @@ func (a *App) Run(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("calculate startup auto-completion occurrence: %w", err)
 			}
-			if err := a.autoCompleteListener.RunOnce(producerCtx, groupID, occurrence, schedule.Timezone); err != nil {
+			location, err := time.LoadLocation(schedule.Timezone)
+			if err != nil {
+				return fmt.Errorf("load startup auto-completion timezone: %w", err)
+			}
+			localNow := a.clock.Now().In(location)
+			localOccurrence := occurrence.In(location)
+			if localOccurrence.Format(time.DateOnly) >= localNow.Format(time.DateOnly) {
+				continue
+			}
+			if err := a.autoCompleteListener.RunOnce(producerCtx, string(autocompletelistener.TimerNameForGroup(groupID)), groupID, occurrence, schedule.Timezone); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					return nil
 				}
@@ -2463,6 +2475,7 @@ func registerTruthFanouts(cellarRuntime *cellar.Cellar) error {
 		registerFanout[truths.StaleEvent](truths.StaleEventRegistry),
 		registerFanout[truths.CreateMeetForEventOccurrence](truths.CreateMeetForEventOccurrenceRegistry),
 		registerFanout[truths.LogMessage](truths.LogMessageRegistry),
+		registerFanout[truths.DailyPollAutoCompleteDue](truths.DailyPollAutoCompleteDueRegistry),
 		registerFanout[truths.ScheduledPollAutoCompleteDiscovery](truths.ScheduledPollAutoCompleteDiscoveryRegistry),
 		registerFanout[truths.PollAutoCompletionDue](truths.PollAutoCompletionDueRegistry),
 		registerFanout[truths.PollManualCompletionRequired](truths.PollManualCompletionRequiredRegistry),

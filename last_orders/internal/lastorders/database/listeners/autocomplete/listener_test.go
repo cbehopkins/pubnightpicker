@@ -23,7 +23,7 @@ func TestRunOncePersistsCapturedOccurrenceForLaterExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := listener.RunOnce(context.Background(), "group-a", occurrence, "Europe/London"); err != nil {
+	if err := listener.RunOnce(context.Background(), "autocomplete.group.group-a", "group-a", occurrence, "Europe/London"); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
@@ -44,7 +44,7 @@ func TestRunOncePersistsCapturedOccurrenceForLaterExecution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode idempotency payload: %v", err)
 	}
-	if check.Key != "group-a_2026-07-04_Europe/London" {
+	if check.Key != "autocomplete.group.group-a_group-a_2026-07-04_Europe/London" {
 		t.Fatalf("idempotency key = %q, want captured Group and occurrence identity", check.Key)
 	}
 	if check.Truth.FanoutName != truths.ScheduledPollAutoCompleteDiscoveryFanout {

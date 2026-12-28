@@ -35,7 +35,7 @@ func New(store cellar.Store, logger *slog.Logger) (*Listener, error) {
 	return &Listener{store: store, logger: logger, location: location}, nil
 }
 
-func (listener *Listener) RunOnce(ctx context.Context, groupID string, occurrence time.Time, timezone string) error {
+func (listener *Listener) RunOnce(ctx context.Context, timerName string, groupID string, occurrence time.Time, timezone string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (listener *Listener) RunOnce(ctx context.Context, groupID string, occurrenc
 		return fmt.Errorf("load schedule timezone %q: %w", timezone, err)
 	}
 	truth := truths.ScheduledPollAutoCompleteDiscovery{
-		GroupID: groupID, ObservedOn: occurrence.In(location).Format(time.DateOnly), Timezone: timezone,
+		TimerName: timerName, GroupID: groupID, ObservedOn: occurrence.In(location).Format(time.DateOnly), Timezone: timezone,
 	}
 	envelope, err := truths.NewEnvelope(truths.ScheduledPollAutoCompleteDiscoveryFanout, truth)
 	if err != nil {

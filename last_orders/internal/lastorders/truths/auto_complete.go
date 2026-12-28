@@ -23,13 +23,14 @@ var ScheduledPollAutoCompleteDiscoveryRegistry = NewRegistry[ScheduledPollAutoCo
 // ScheduledPollAutoCompleteDiscovery states that a scheduled Group occurrence
 // is due for poll discovery.
 type ScheduledPollAutoCompleteDiscovery struct {
-	GroupID   string `json:"group_id"`
+	TimerName  string `json:"timer_name"`
+	GroupID    string `json:"group_id"`
 	ObservedOn string `json:"observed_on"`
-	Timezone  string `json:"timezone"`
+	Timezone   string `json:"timezone"`
 }
 
 func (truth ScheduledPollAutoCompleteDiscovery) Identity() string {
-	return truth.GroupID + "_" + truth.ObservedOn + "_" + truth.Timezone
+	return truth.TimerName + "_" + truth.GroupID + "_" + truth.ObservedOn + "_" + truth.Timezone
 }
 
 // DailyPollAutoCompleteDue is retained only for compatibility with existing

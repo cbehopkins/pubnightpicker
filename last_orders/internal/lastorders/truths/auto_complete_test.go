@@ -4,14 +4,14 @@ import "testing"
 
 func TestScheduledPollAutoCompleteDiscoveryIdentity(t *testing.T) {
 	truth := ScheduledPollAutoCompleteDiscovery{
-		GroupID: "group-a", ObservedOn: "2026-09-01", Timezone: "Europe/London",
+		TimerName: "autocomplete.group.group-a", GroupID: "group-a", ObservedOn: "2026-09-01", Timezone: "Europe/London",
 	}
-	if got, want := truth.Identity(), "group-a_2026-09-01_Europe/London"; got != want {
+	if got, want := truth.Identity(), "autocomplete.group.group-a_group-a_2026-09-01_Europe/London"; got != want {
 		t.Fatalf("Identity() = %q, want %q", got, want)
 	}
 
 	otherGroup := ScheduledPollAutoCompleteDiscovery{
-		GroupID: "group-b", ObservedOn: "2026-09-01", Timezone: "Europe/London",
+		TimerName: "autocomplete.group.group-b", GroupID: "group-b", ObservedOn: "2026-09-01", Timezone: "Europe/London",
 	}
 	if got := truth.Identity(); got == otherGroup.Identity() {
 		t.Fatalf("different Group identities collided: %q", got)

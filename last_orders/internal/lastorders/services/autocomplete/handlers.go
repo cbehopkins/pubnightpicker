@@ -10,10 +10,19 @@ import (
 )
 
 const (
-	HandlerCandidate cellar.HandlerName = "autocomplete.candidate"
-	HandlerClose     cellar.HandlerName = "autocomplete.close"
-	HandlerAmbiguous cellar.HandlerName = "autocomplete.ambiguous"
+	HandlerCandidate          cellar.HandlerName = "autocomplete.candidate"
+	HandlerClose              cellar.HandlerName = "autocomplete.close"
+	HandlerAmbiguous          cellar.HandlerName = "autocomplete.ambiguous"
+	HandlerDailyCompatibility cellar.HandlerName = "autocomplete.discovery.compat.daily"
 )
+
+// DailyCompatibilityHandler retains replay dispatch for the pre-per-group Truth.
+// It intentionally performs no discovery; replayed legacy evidence has no Group identity.
+type DailyCompatibilityHandler struct{}
+
+func (DailyCompatibilityHandler) Handle(context.Context, truths.DailyPollAutoCompleteDue) cellar.Result {
+	return cellar.Complete{}
+}
 
 type CompletionClosePayload struct {
 	PollID          string `json:"poll_id"`

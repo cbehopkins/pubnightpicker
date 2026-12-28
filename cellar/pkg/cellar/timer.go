@@ -42,7 +42,7 @@ type CalendarSchedule struct {
 	Month     *int       `json:"month,omitempty"`
 	Time      string     `json:"time"`
 	Timezone  string     `json:"timezone"`
-	Anchor    *time.Time `json:"-"`
+	Anchor    *time.Time `json:"anchor,omitempty"`
 }
 
 // TimerCallback is application work invoked when a durable timer fires.
@@ -205,8 +205,10 @@ func (t *Timer) Schedule(c *Cellar) (CellID, error) {
 			if err != nil {
 				return "", ErrTimerLocationInvalid
 			}
-			anchor := now.In(location)
-			calendar.Anchor = &anchor
+			if calendar.Anchor == nil {
+				anchor := now.In(location)
+				calendar.Anchor = &anchor
+			}
 			config.Calendar = &calendar
 			t.config = config
 		}
@@ -254,21 +256,11 @@ func (t *Timer) Reschedule(c *Cellar, schedule *CalendarSchedule) (CellID, error
 	}
 	anchor := c.clock.Now().In(scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
 	calendar.Anchor = &anchor
-	config := TimerConfig{Mode: TimerCalendar, Calendar: &calendar}
-	t.config = config
 
 	t.producer.mu.Lock()
 	t.producer.generation++
 	t.producer.mu.Unlock()
 
-	due, err := NextCalendarDeadline(c.clock.Now(), config)
-	if err != nil {
-		return "", fmt.Errorf("calculate calendar timer deadline: %w", err)
-	}
-	payload, err := marshalJSON(timerPayload(config))
-	if err != nil {
-		return "", fmt.Errorf("encode timer payload: %w", err)
-	}
 	id := timerCellID(t.name)
 	mutating, ok := c.store.(timerMutatingStore)
 	if !ok {
@@ -280,6 +272,24 @@ func (t *Timer) Reschedule(c *Cellar, schedule *CalendarSchedule) (CellID, error
 	}
 	if err != nil {
 		return "", err
+	}
+	var existing timerPayload
+	if len(cell.Steps) > 0 {
+		_ = unmarshalJSON(cell.Steps[0].Payload, &existing)
+	}
+	if existing.Calendar != nil && calendarRecurrenceShapeEqual(existing.Calendar, &calendar) && existing.Calendar.Anchor != nil {
+		preserved := existing.Calendar.Anchor.In(scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
+		calendar.Anchor = &preserved
+	}
+	config := TimerConfig{Mode: TimerCalendar, Calendar: &calendar}
+	t.config = config
+	due, err := NextCalendarDeadline(c.clock.Now(), config)
+	if err != nil {
+		return "", fmt.Errorf("calculate calendar timer deadline: %w", err)
+	}
+	payload, err := marshalJSON(timerPayload(config))
+	if err != nil {
+		return "", fmt.Errorf("encode timer payload: %w", err)
 	}
 	cell.State = CellStateReady
 	cell.NotBefore = &due
@@ -701,6 +711,31 @@ func parsedMinute(value string) int {
 func parsedTime(value string) (int, int) {
 	hour, minute, _ := parseDailyAt(value)
 	return hour, minute
+}
+
+func calendarRecurrenceShapeEqual(left, right *CalendarSchedule) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	if left.Frequency != right.Frequency || left.Interval != right.Interval || left.Timezone != right.Timezone {
+		return false
+	}
+	if len(left.Weekdays) != len(right.Weekdays) {
+		return false
+	}
+	for index := range left.Weekdays {
+		if left.Weekdays[index] != right.Weekdays[index] {
+			return false
+		}
+	}
+	return intPointersEqual(left.MonthDay, right.MonthDay) && intPointersEqual(left.Weekday, right.Weekday) && intPointersEqual(left.Nth, right.Nth) && intPointersEqual(left.Month, right.Month)
+}
+
+func intPointersEqual(left, right *int) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
 }
 
 func calendarIntervalMatches(schedule CalendarSchedule, anchor, candidate time.Time) bool {

@@ -8,6 +8,40 @@ import (
 	"time"
 )
 
+func TestCalendarTimerTimeOnlyReschedulePreservesAnchor(t *testing.T) {
+	location, err := time.LoadLocation("Europe/London")
+	if err != nil {
+		t.Fatalf("load London location: %v", err)
+	}
+
+	anchor := time.Date(2026, time.January, 5, 10, 0, 0, 0, location)
+	store := NewMemoryStore(nil)
+	runtime := New(store, Config{Clock: &fixedTimerTestClock{now: time.Date(2026, time.January, 20, 10, 0, 0, 0, location)}})
+	timer, err := NewCalendarTimer("autocomplete.group.alpha", TimerConfig{
+		Mode:     TimerCalendar,
+		Calendar: &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "16:00", Timezone: location.String(), Anchor: &anchor},
+	}, func(context.Context, time.Time) error { return nil })
+	if err != nil {
+		t.Fatalf("NewCalendarTimer() error = %v", err)
+	}
+	if err := timer.Register(runtime); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if _, err := timer.Schedule(runtime); err != nil {
+		t.Fatalf("Schedule() error = %v", err)
+	}
+
+	if _, err := timer.Reschedule(runtime, &CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "17:30", Timezone: location.String()}); err != nil {
+		t.Fatalf("time-only Reschedule() error = %v", err)
+	}
+	if timer.config.Calendar == nil || timer.config.Calendar.Anchor == nil {
+		t.Fatal("time-only reschedule lost recurrence anchor")
+	}
+	if got := timer.config.Calendar.Anchor.Format(time.RFC3339); got != anchor.Format(time.RFC3339) {
+		t.Fatalf("time-only reschedule anchor = %s, want %s", got, anchor.Format(time.RFC3339))
+	}
+}
+
 func TestCalendarTimerWeeklyRescheduleAndDisable(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
