@@ -23,7 +23,7 @@ func (h *fakeTimerHandle) Reschedule(_ context.Context, schedule *cellar.Calenda
 	return nil
 }
 
-func (h *fakeTimerHandle) Disable(_ context.Context) error {
+func (h *fakeTimerHandle) Disable(_ context.Context, _ time.Time) error {
 	h.disabled++
 	return nil
 }
@@ -32,7 +32,7 @@ type fakeTimerRuntime struct {
 	timers map[string]*fakeTimerHandle
 }
 
-func (r *fakeTimerRuntime) ReconcileTimer(_ context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule) (TimerHandle, error) {
+func (r *fakeTimerRuntime) ReconcileTimer(_ context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule, _ time.Time) (TimerHandle, error) {
 	handle := r.timers[string(name)]
 	if handle == nil {
 		handle = &fakeTimerHandle{}
@@ -48,10 +48,10 @@ func (r *fakeTimerRuntime) ReconcileTimer(_ context.Context, name cellar.Handler
 	return handle, nil
 }
 
-func (r *fakeTimerRuntime) DisableTimer(name cellar.HandlerName) error {
+func (r *fakeTimerRuntime) DisableTimer(name cellar.HandlerName, revision time.Time) error {
 	handle := r.timers[string(name)]
 	if handle != nil {
-		return handle.Disable(context.Background())
+		return handle.Disable(context.Background(), revision)
 	}
 	return nil
 }
@@ -112,6 +112,50 @@ func TestScheduleReconcilerAdvancesRevisionForUnchangedSchedule(t *testing.T) {
 	}
 	if handle.disabled != 0 {
 		t.Fatalf("stale removal disabled timer %d times, want 0", handle.disabled)
+	}
+}
+
+func TestScheduleReconcilerOutOfOrderEditAndRemovalCannotOverwriteNewerState(t *testing.T) {
+	runtime := &fakeTimerRuntime{timers: make(map[string]*fakeTimerHandle)}
+	reconciler, err := NewScheduleReconciler(runtime)
+	if err != nil {
+		t.Fatalf("NewScheduleReconciler() error = %v", err)
+	}
+
+	daily := &cellar.CalendarSchedule{Frequency: "daily", Interval: 1, Time: "16:00", Timezone: "Europe/London"}
+	weekly := &cellar.CalendarSchedule{Frequency: "weekly", Interval: 1, Weekdays: []int{2}, Time: "12:30", Timezone: "Europe/London"}
+	if err := reconciler.Reconcile(context.Background(), "group-a", weekly, time.Unix(20, 0)); err != nil {
+		t.Fatalf("newer edit: %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), "group-a", nil, time.Unix(15, 0)); err != nil {
+		t.Fatalf("stale removal: %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), "group-a", daily, time.Unix(10, 0)); err != nil {
+		t.Fatalf("stale edit: %v", err)
+	}
+
+	handle := runtime.timers["autocomplete.group.group-a"]
+	if handle == nil {
+		t.Fatal("group timer was not created")
+	}
+	if handle.disabled != 0 {
+		t.Fatalf("stale operations disabled timer %d times, want 0", handle.disabled)
+	}
+	if len(handle.schedules) != 1 || handle.schedules[0].Frequency != "weekly" {
+		t.Fatalf("timer schedule = %+v, want newer weekly edit only", handle.schedules)
+	}
+
+	if err := reconciler.Reconcile(context.Background(), "group-a", nil, time.Unix(30, 0)); err != nil {
+		t.Fatalf("newer removal: %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), "group-a", daily, time.Unix(25, 0)); err != nil {
+		t.Fatalf("stale edit after removal: %v", err)
+	}
+	if handle.disabled != 1 {
+		t.Fatalf("newer removal disable count = %d, want 1", handle.disabled)
+	}
+	if len(handle.schedules) != 1 {
+		t.Fatalf("stale edit recreated timer schedule operations, got %d", len(handle.schedules))
 	}
 }
 

@@ -43,6 +43,7 @@ type CalendarSchedule struct {
 	Time      string     `json:"time"`
 	Timezone  string     `json:"timezone"`
 	Anchor    *time.Time `json:"anchor,omitempty"`
+	Revision  *time.Time `json:"revision,omitempty"`
 }
 
 // TimerCallback is application work invoked when a durable timer fires.
@@ -276,8 +277,6 @@ func (t *Timer) Reschedule(c *Cellar, schedule *CalendarSchedule) (CellID, error
 	if calendar.Interval == 0 {
 		calendar.Interval = 1
 	}
-	anchor := c.clock.Now().In(scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
-	calendar.Anchor = &anchor
 
 	t.producer.mu.Lock()
 	t.producer.generation++
@@ -299,9 +298,15 @@ func (t *Timer) Reschedule(c *Cellar, schedule *CalendarSchedule) (CellID, error
 	if len(cell.Steps) > 0 {
 		_ = unmarshalJSON(cell.Steps[0].Payload, &existing)
 	}
+	if existing.Calendar != nil && existing.Calendar.Revision != nil && calendar.Revision != nil && existing.Calendar.Revision.After(*calendar.Revision) {
+		return id, nil
+	}
 	if existing.Calendar != nil && calendarRecurrenceShapeEqual(existing.Calendar, &calendar) && existing.Calendar.Anchor != nil {
-		preserved := existing.Calendar.Anchor.In(scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
+		preserved := preserveLocalCalendarAnchor(*existing.Calendar.Anchor, scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
 		calendar.Anchor = &preserved
+	} else {
+		anchor := c.clock.Now().In(scheduleLocation(TimerConfig{Mode: TimerCalendar, Calendar: &calendar}).inLocation)
+		calendar.Anchor = &anchor
 	}
 	config := TimerConfig{Mode: TimerCalendar, Calendar: &calendar}
 	t.config = config
@@ -362,6 +367,39 @@ func cloneTime(value *time.Time) *time.Time {
 	}
 	copyValue := *value
 	return &copyValue
+}
+
+func preserveLocalCalendarAnchor(anchor time.Time, location *time.Location) time.Time {
+	local := anchor
+	return time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), local.Second(), local.Nanosecond(), location)
+}
+
+func (t *Timer) DisableRevision(c *Cellar, revision time.Time) error {
+	if c == nil {
+		return ErrCellarNil
+	}
+	if c.store == nil {
+		return ErrStoreNil
+	}
+	mutating, ok := c.store.(timerMutatingStore)
+	if !ok {
+		return ErrTimerStoreUnsupported
+	}
+	id := timerCellID(t.name)
+	cell, err := mutating.Get(id)
+	if errors.Is(err, ErrCellNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var payload timerPayload
+	if len(cell.Steps) > 0 {
+		if err := unmarshalJSON(cell.Steps[0].Payload, &payload); err == nil && payload.Calendar != nil && payload.Calendar.Revision != nil && !revision.IsZero() && payload.Calendar.Revision.After(revision) {
+			return nil
+		}
+	}
+	return t.Disable(c)
 }
 
 func (t *Timer) Disable(c *Cellar) error {

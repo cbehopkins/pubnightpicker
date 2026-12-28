@@ -14,14 +14,14 @@ import (
 
 type TimerHandle interface {
 	Reschedule(context.Context, *cellar.CalendarSchedule) error
-	Disable(context.Context) error
+	Disable(context.Context, time.Time) error
 }
 
 type ScheduledTimerCallback func(context.Context, string, time.Time, string) error
 
 type TimerRuntime interface {
-	ReconcileTimer(context.Context, cellar.HandlerName, *cellar.CalendarSchedule) (TimerHandle, error)
-	DisableTimer(cellar.HandlerName) error
+	ReconcileTimer(context.Context, cellar.HandlerName, *cellar.CalendarSchedule, time.Time) (TimerHandle, error)
+	DisableTimer(cellar.HandlerName, time.Time) error
 }
 
 type ScheduleReconciler struct {
@@ -90,11 +90,11 @@ func (r *ScheduleReconciler) Reconcile(ctx context.Context, groupID string, sche
 			return nil
 		}
 		if handle, ok := r.handles[groupID]; ok {
-			if err := handle.Disable(ctx); err != nil {
+			if err := handle.Disable(ctx, revision); err != nil {
 				return err
 			}
 			delete(r.handles, groupID)
-		} else if err := r.runtime.DisableTimer(TimerNameForGroup(groupID)); err != nil {
+		} else if err := r.runtime.DisableTimer(TimerNameForGroup(groupID), revision); err != nil {
 			return err
 		}
 		r.schedules[groupID] = nil
@@ -108,16 +108,39 @@ func (r *ScheduleReconciler) Reconcile(ctx context.Context, groupID string, sche
 		}
 	}
 	if equalCalendarSchedule(r.schedules[groupID], schedule) {
-		if !revision.IsZero() {
+		previousRevision, hasPrevious := r.revisions[groupID]
+		if !revision.IsZero() && (!hasPrevious || revision.After(previousRevision)) {
+			copySchedule := cloneCalendarSchedule(schedule)
+			copySchedule.Revision = &revision
+			if handle, ok := r.handles[groupID]; ok {
+				if err := handle.Reschedule(ctx, copySchedule); err != nil {
+					return err
+				}
+			} else {
+				handle, err := r.runtime.ReconcileTimer(ctx, TimerNameForGroup(groupID), copySchedule, revision)
+				if err != nil {
+					return err
+				}
+				r.handles[groupID] = handle
+			}
+			r.schedules[groupID] = copySchedule
+			r.revisions[groupID] = revision
+		} else if !revision.IsZero() {
 			r.revisions[groupID] = revision
 		}
 		return nil
 	}
 
+	copySchedule := cloneCalendarSchedule(schedule)
+	if !revision.IsZero() {
+		copySchedule.Revision = &revision
+	}
+	schedule = copySchedule
+
 	handle, ok := r.handles[groupID]
 	if !ok {
 		var err error
-		handle, err = r.runtime.ReconcileTimer(ctx, TimerNameForGroup(groupID), schedule)
+		handle, err = r.runtime.ReconcileTimer(ctx, TimerNameForGroup(groupID), schedule, revision)
 		if err != nil {
 			return err
 		}
@@ -128,7 +151,6 @@ func (r *ScheduleReconciler) Reconcile(ctx context.Context, groupID string, sche
 		}
 	}
 
-	copySchedule := cloneCalendarSchedule(schedule)
 	r.schedules[groupID] = copySchedule
 	r.revisions[groupID] = revision
 	return nil
@@ -149,6 +171,14 @@ func cloneCalendarSchedule(schedule *cellar.CalendarSchedule) *cellar.CalendarSc
 	}
 	copySchedule := *schedule
 	copySchedule.Weekdays = append([]int(nil), schedule.Weekdays...)
+	if schedule.Anchor != nil {
+		anchor := *schedule.Anchor
+		copySchedule.Anchor = &anchor
+	}
+	if schedule.Revision != nil {
+		revision := *schedule.Revision
+		copySchedule.Revision = &revision
+	}
 	copySchedule.MonthDay = cloneInt(schedule.MonthDay)
 	copySchedule.Weekday = cloneInt(schedule.Weekday)
 	copySchedule.Nth = cloneInt(schedule.Nth)
@@ -188,8 +218,8 @@ func (h *CellarTimerHandle) Reschedule(ctx context.Context, schedule *cellar.Cal
 	})
 }
 
-func (h *CellarTimerHandle) Disable(ctx context.Context) error {
-	return h.timer.Disable(h.runtime)
+func (h *CellarTimerHandle) Disable(ctx context.Context, revision time.Time) error {
+	return h.timer.DisableRevision(h.runtime, revision)
 }
 
 type CellarTimerRuntime struct {
@@ -207,9 +237,12 @@ func NewCellarTimerRuntime(runtime *cellar.Cellar, callback ScheduledTimerCallba
 	return &CellarTimerRuntime{runtime: runtime, callback: callback}, nil
 }
 
-func (r *CellarTimerRuntime) ReconcileTimer(ctx context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule) (TimerHandle, error) {
+func (r *CellarTimerRuntime) ReconcileTimer(ctx context.Context, name cellar.HandlerName, schedule *cellar.CalendarSchedule, revision time.Time) (TimerHandle, error) {
 	groupID := GroupIDFromTimerName(name)
 	current := cloneCalendarSchedule(schedule)
+	if !revision.IsZero() {
+		current.Revision = &revision
+	}
 	persisted, stateErr := r.runtime.LoadTimerState(name)
 	if stateErr == nil && persisted.Config.Calendar != nil {
 		if calendarScheduleShapeEqual(persisted.Config.Calendar, current) {
@@ -262,7 +295,13 @@ func calendarScheduleConfigurationEqual(left, right *cellar.CalendarSchedule) bo
 			return false
 		}
 	}
-	return equalIntPointers(left.MonthDay, right.MonthDay) && equalIntPointers(left.Weekday, right.Weekday) && equalIntPointers(left.Nth, right.Nth) && equalIntPointers(left.Month, right.Month)
+	if !equalIntPointers(left.MonthDay, right.MonthDay) || !equalIntPointers(left.Weekday, right.Weekday) || !equalIntPointers(left.Nth, right.Nth) || !equalIntPointers(left.Month, right.Month) {
+		return false
+	}
+	if left.Revision == nil || right.Revision == nil {
+		return left.Revision == right.Revision
+	}
+	return left.Revision.Equal(*right.Revision)
 }
 
 func calendarScheduleShapeEqual(left, right *cellar.CalendarSchedule) bool {
@@ -290,7 +329,11 @@ func equalIntPointers(left, right *int) bool {
 	return *left == *right
 }
 
-func (r *CellarTimerRuntime) DisableTimer(name cellar.HandlerName) error {
+func (r *CellarTimerRuntime) DisableTimer(name cellar.HandlerName, revision time.Time) error {
+	persisted, err := r.runtime.LoadTimerState(name)
+	if err == nil && persisted.Config.Calendar != nil && persisted.Config.Calendar.Revision != nil && !revision.IsZero() && persisted.Config.Calendar.Revision.After(revision) {
+		return nil
+	}
 	return r.runtime.DisableTimer(name)
 }
 

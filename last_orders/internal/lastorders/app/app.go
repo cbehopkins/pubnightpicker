@@ -1822,11 +1822,12 @@ func (a *App) Run(ctx context.Context) error {
 		if err := a.reconcilePersistedAutoCompleteSchedules(producerCtx); err != nil {
 			return fmt.Errorf("load startup auto-completion schedules: %w", err)
 		}
-		for groupID, schedule := range a.autoCompleteReconciler.Schedules() {
+		for groupID := range a.autoCompleteReconciler.Schedules() {
 			persisted, stateErr := a.cellarRuntime.LoadTimerState(autocompletelistener.TimerNameForGroup(groupID))
-			if stateErr != nil || persisted.NotBefore == nil || persisted.NotBefore.After(a.clock.Now()) {
+			if stateErr != nil || persisted.Config.Calendar == nil || persisted.NotBefore == nil || persisted.NotBefore.After(a.clock.Now()) {
 				continue
 			}
+			schedule := persisted.Config.Calendar
 			occurrence, err := cellar.LatestCalendarOccurrence(a.clock.Now(), cellar.TimerConfig{
 				Mode:     cellar.TimerCalendar,
 				Calendar: schedule,
