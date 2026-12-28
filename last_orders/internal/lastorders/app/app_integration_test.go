@@ -18,6 +18,7 @@ import (
 	"last_orders/internal/lastorders/components/completionactions/completionactionstest"
 	"last_orders/internal/lastorders/components/firebaseidempotency"
 	"last_orders/internal/lastorders/components/firebaseidempotency/firebaseidempotencytest"
+	"last_orders/internal/lastorders/components/groupcache"
 	"last_orders/internal/lastorders/components/groupcache/groupcachetest"
 	"last_orders/internal/lastorders/components/notificationprofile/notificationprofiletest"
 	"last_orders/internal/lastorders/components/pushsources/pushsourcestest"
@@ -92,6 +93,7 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "autocomplete-deadline.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	application := newApp(t, cfg)
 	defer application.Close()
 
@@ -173,6 +175,7 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	cfg := testConfig(t, dbPath, firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	first := newApp(t, cfg)
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	firstDone := make(chan error, 1)
@@ -256,7 +259,7 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 			t.Fatal(err)
 		}
 		for _, cell := range active {
-			if cell.ID == cellar.CellID("timer:autocomplete.daily") && cell.NotBefore != nil && cell.NotBefore.Equal(nextOccurrence) {
+			if cell.ID == cellar.CellID("timer:autocomplete.group.test-default-group") && cell.NotBefore != nil && cell.NotBefore.Equal(nextOccurrence) {
 				select {
 				case observedOn := <-source.observed:
 					t.Fatalf("startup and timer duplicated discovery for %s", observedOn)
@@ -283,6 +286,7 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "autocomplete-catchup.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	application := newApp(t, cfg)
 	defer application.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -661,6 +665,22 @@ func mustNewApp(
 // testConfig supplies every external collaborator as a stand-in, so the app wires up
 // without Firestore. Durable Timers are always scheduled, so assertions about
 // application work must use activeWorkCells.
+func autocompleteScheduleGroupSource() *groupcachetest.Source {
+	return groupcachetest.NewWithDocuments(groupcache.Document{
+		ID: "test-default-group",
+		Data: map[string]any{
+			"name":       "ampubnight",
+			"visibility": "public",
+			"automatic_meet_completion_schedule": map[string]any{
+				"frequency": "daily",
+				"interval":  int64(1),
+				"time":      "16:00",
+				"timezone":  "Europe/London",
+			},
+		},
+	})
+}
+
 func testConfig(t *testing.T, dbPath string, remote firebaseidempotency.Remote) app.Config {
 	t.Helper()
 

@@ -21,6 +21,16 @@ func (r *MemoryRegistry) Register(name HandlerName, registration Registration) e
 	if r.frozen {
 		return ErrRegistryFrozen
 	}
+	return r.register(name, registration)
+}
+
+// RegisterRuntime adds a handler after startup. This is for app-owned
+// reconciliation of dynamically named durable timers, not general late setup.
+func (r *MemoryRegistry) RegisterRuntime(name HandlerName, registration Registration) error {
+	return r.register(name, registration)
+}
+
+func (r *MemoryRegistry) register(name HandlerName, registration Registration) error {
 	if name == "" {
 		return ErrHandlerNameRequired
 	}

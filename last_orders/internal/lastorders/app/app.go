@@ -238,6 +238,7 @@ type App struct {
 	pushPlugin                  *pushplugin.Plugin
 	diagnosticsConfiguration    *diagnosticsconfig.Service
 	autoCompleteListener        *autocompletelistener.Listener
+	autoCompleteReconciler      *autocompletelistener.ScheduleReconciler
 	eventVenueListener          *eventvenuelistener.Listener
 	newPollListener             *newpolllistener.Listener
 	completedPollListener       *completedpolllistener.Listener
@@ -248,7 +249,6 @@ type App struct {
 	adminDeleteListener         *admindeletelistener.Listener
 	adminDeleteEvaluateOnce     bool
 	adminDeleteDryRun           bool
-	autoCompleteTimerConfig     cellar.TimerConfig
 	notificationMirrorListener  *notificationmirrorlistener.Listener
 	venueCacheListener          *venuecachelistener.Listener
 	groupCacheListener          *groupcachelistener.Listener
@@ -1114,20 +1114,15 @@ func New(cfg Config) (application *App, err error) {
 	if err != nil {
 		return nil, err
 	}
-	autoCompleteTimerConfig := cellar.TimerConfig{Mode: cellar.TimerDailyCalendar, DailyAt: "16:00", Location: "Europe/London"}
-	autoCompleteTimer, err := cellar.NewCalendarTimer(autocompletelistener.TimerName, autoCompleteTimerConfig, func(ctx context.Context, occurrence time.Time) error {
+	autoCompleteTimerRuntime, err := autocompletelistener.NewCellarTimerRuntime(cellarRuntime, func(ctx context.Context, occurrence time.Time) error {
 		return autoCompleteListener.RunOnce(ctx, occurrence)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := autoCompleteTimer.Register(cellarRuntime); err != nil {
+	autoCompleteReconciler, err := autocompletelistener.NewScheduleReconciler(autoCompleteTimerRuntime)
+	if err != nil {
 		return nil, err
-	}
-	if !cfg.AdminDeleteEvaluateOnce {
-		if _, err := autoCompleteTimer.Schedule(cellarRuntime); err != nil && !errors.Is(err, cellar.ErrTimerAlreadyExists) {
-			return nil, err
-		}
 	}
 
 	eventVenueListener, err := eventvenuelistener.New(eventvenuelistener.Config{
@@ -1159,7 +1154,7 @@ func New(cfg Config) (application *App, err error) {
 			return nil, err
 		}
 	}
-	periodicTimers := []*cellar.Timer{autoCompleteTimer, reevaluateTimer}
+	periodicTimers := []*cellar.Timer{reevaluateTimer}
 	if onDemandProjectionTimer != nil {
 		periodicTimers = append(periodicTimers, onDemandProjectionTimer)
 	}
@@ -1253,7 +1248,7 @@ func New(cfg Config) (application *App, err error) {
 		pushPlugin:                  pushPlugin,
 		diagnosticsConfiguration:    diagnosticsConfiguration,
 		autoCompleteListener:        autoCompleteListener,
-		autoCompleteTimerConfig:     autoCompleteTimerConfig,
+		autoCompleteReconciler:      autoCompleteReconciler,
 		eventVenueListener:          eventVenueListener,
 		newPollListener:             newPollListener,
 		completedPollListener:       completedPollListener,
@@ -1820,19 +1815,24 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 
-	// Treat each process start as an opportunity to discover overdue polls. The
-	// source bounds this scan by the persisted PollsSince floor and the latest due
-	// London occurrence, preserving today's scheduled identity before 16:00.
-	if a.autoCompleteListener != nil {
-		occurrence, err := cellar.LatestCalendarOccurrence(a.clock.Now(), a.autoCompleteTimerConfig)
-		if err != nil {
-			return fmt.Errorf("calculate startup auto-completion occurrence: %w", err)
+	if a.autoCompleteReconciler != nil {
+		if err := a.reconcilePersistedAutoCompleteSchedules(producerCtx); err != nil {
+			return fmt.Errorf("load startup auto-completion schedules: %w", err)
 		}
-		if err := a.autoCompleteListener.RunOnce(producerCtx, occurrence); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil
+		for _, schedule := range a.autoCompleteReconciler.Schedules() {
+			occurrence, err := cellar.LatestCalendarOccurrence(a.clock.Now(), cellar.TimerConfig{
+				Mode:     cellar.TimerCalendar,
+				Calendar: schedule,
+			})
+			if err != nil {
+				return fmt.Errorf("calculate startup auto-completion occurrence: %w", err)
 			}
-			return fmt.Errorf("enqueue startup auto-completion discovery: %w", err)
+			if err := a.autoCompleteListener.RunOnce(producerCtx, occurrence); err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return nil
+				}
+				return fmt.Errorf("enqueue startup auto-completion discovery: %w", err)
+			}
 		}
 	}
 
@@ -1846,6 +1846,12 @@ func (a *App) Run(ctx context.Context) error {
 	case <-a.cellarRuntime.Ready():
 	case err := <-cellarErr:
 		return fmt.Errorf("start cellar: %w", err)
+	}
+
+	if a.autoCompleteReconciler != nil && a.groupCacheService != nil {
+		if err := a.autoCompleteReconciler.Start(producerCtx, a.groupCacheService); err != nil {
+			return fmt.Errorf("start auto-completion schedule reconciler: %w", err)
+		}
 	}
 
 	if a.eventVenueListener != nil {
@@ -2264,8 +2270,53 @@ func (a *App) Close() error {
 	return errors.Join(closeErrs...)
 }
 
+func (a *App) reconcilePersistedAutoCompleteSchedules(ctx context.Context) error {
+	if a.autoCompleteReconciler == nil {
+		return nil
+	}
+	if a.firestoreClient != nil {
+		documents, err := a.firestoreClient.Collection("groups").Documents(ctx).GetAll()
+		if err != nil {
+			return err
+		}
+		for _, document := range documents {
+			if err := a.autoCompleteReconciler.ReconcileDocument(ctx, document.Ref.ID, document.Data(), document.UpdateTime); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if a.groupCacheService == nil {
+		return nil
+	}
+	stream, err := a.groupCacheService.Watch(ctx)
+	if err != nil {
+		return err
+	}
+	defer stream.Stop()
+	changes, err := stream.Next()
+	if err != nil {
+		return err
+	}
+	for _, change := range changes {
+		if change.Kind == groupcache.ChangeRemoved {
+			if err := a.autoCompleteReconciler.Reconcile(ctx, change.Doc.ID, nil, change.Doc.UpdateTime); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := a.autoCompleteReconciler.ReconcileDocument(ctx, change.Doc.ID, change.Doc.Data, change.Doc.UpdateTime); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *App) closeListeners() error {
 	var closeErrs []error
+	if a.autoCompleteReconciler != nil {
+		closeErrs = append(closeErrs, a.autoCompleteReconciler.Close())
+	}
 	if a.venueStreamHub != nil {
 		a.venueStreamHub.Shutdown()
 	}

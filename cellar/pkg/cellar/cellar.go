@@ -70,6 +70,25 @@ func (c *Cellar) Register[T any](name HandlerName, handler Handler[T]) error {
 	return c.registry.Register(name, typedJSONRegistration[T]{handler: handler})
 }
 
+// DisableTimer removes a durable timer cell by its stable timer name.
+func (c *Cellar) DisableTimer(name HandlerName) error {
+	if c == nil {
+		return ErrCellarNil
+	}
+	if c.store == nil {
+		return ErrStoreNil
+	}
+	mutating, ok := c.store.(timerMutatingStore)
+	if !ok {
+		return ErrTimerStoreUnsupported
+	}
+	err := mutating.ForceDelete(timerCellID(name))
+	if errors.Is(err, ErrCellNotFound) {
+		return nil
+	}
+	return err
+}
+
 // Add JSON-encodes payload and persists a one-step Cell for the named handler.
 func (c *Cellar) Add[T any](name HandlerName, payload T) (CellID, error) {
 	if c.store == nil {

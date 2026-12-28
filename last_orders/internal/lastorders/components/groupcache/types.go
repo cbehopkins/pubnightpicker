@@ -3,6 +3,7 @@ package groupcache
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 type GroupID string
@@ -21,8 +22,9 @@ type Group struct {
 }
 
 type Document struct {
-	ID   string
-	Data map[string]any
+	ID         string
+	Data       map[string]any
+	UpdateTime time.Time
 }
 
 type ChangeKind int

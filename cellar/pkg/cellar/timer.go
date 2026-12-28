@@ -128,11 +128,43 @@ func (t *Timer) Register(c *Cellar) error {
 	if c.started {
 		return ErrCellarStarted
 	}
-	err := c.registry.Register(t.name, timerRegistration{
+	return t.registerWith(c.registry, c.clock)
+}
+
+// RegisterRuntime binds a dynamically reconciled timer without freezing the
+// normal startup registration contract.
+func (t *Timer) RegisterRuntime(c *Cellar) error {
+	if c == nil {
+		return ErrCellarNil
+	}
+	if t == nil {
+		return ErrTimerNil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return t.registerRuntimeWith(c.registry, c.clock)
+}
+
+func (t *Timer) registerWith(registry *MemoryRegistry, clock Clock) error {
+	err := registry.Register(t.name, timerRegistration{
 		callback:         t.callback,
 		calendarCallback: t.calendarCallback,
 		producer:         t.producer,
-		clock:            c.clock,
+		clock:            clock,
+	})
+	if errors.Is(err, ErrHandlerAlreadyRegistered) {
+		return fmt.Errorf("%w: %s", ErrTimerAlreadyExists, t.name)
+	}
+	return err
+}
+
+func (t *Timer) registerRuntimeWith(registry *MemoryRegistry, clock Clock) error {
+	err := registry.RegisterRuntime(t.name, timerRegistration{
+		callback:         t.callback,
+		calendarCallback: t.calendarCallback,
+		producer:         t.producer,
+		clock:            clock,
 	})
 	if errors.Is(err, ErrHandlerAlreadyRegistered) {
 		return fmt.Errorf("%w: %s", ErrTimerAlreadyExists, t.name)
