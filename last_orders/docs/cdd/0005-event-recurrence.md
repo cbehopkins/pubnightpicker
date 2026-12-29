@@ -204,7 +204,7 @@ If no matching poll exists, the Cell creates a poll with at least:
 
 ```text
 date: occurrenceDate
-completed: false
+selected: ""
 pubs:
     eventId: { name: venueName }
 eventVenueId: eventId

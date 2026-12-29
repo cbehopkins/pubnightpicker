@@ -119,10 +119,10 @@ func TestAutocompleteFreshStartupDoesNotRunLatestDueOccurrence(t *testing.T) {
 	}
 
 	source.SeedPoll("after-startup", map[string]any{
-		"groupId":   "test-default-group",
-		"date":      today,
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId": "test-default-group",
+		"date":    today,
+		"selected": "",
+		"pubs":    map[string]any{"venue-1": map[string]any{}},
 	})
 	poll, err := source.GetPoll(context.Background(), "after-startup")
 	if err != nil {
@@ -194,10 +194,10 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	}
 
 	source.SeedPoll("created-during-downtime", map[string]any{
-		"groupId":   "test-default-group",
-		"date":      "2026-07-04",
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId": "test-default-group",
+		"date":    "2026-07-04",
+		"selected": "",
+		"pubs":    map[string]any{"venue-1": map[string]any{}},
 	})
 	clock.Set(time.Date(2026, time.July, 4, 16, 1, 0, 0, location))
 	second := newApp(t, cfg)
@@ -315,10 +315,10 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 	case <-time.After(100 * time.Millisecond):
 	}
 	source.SeedPoll("tuesday-voting", map[string]any{
-		"groupId":   "test-default-group",
-		"date":      "2026-07-07",
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId": "test-default-group",
+		"date":    "2026-07-07",
+		"selected": "",
+		"pubs":    map[string]any{"venue-1": map[string]any{}},
 	})
 
 	clock.Set(time.Date(2026, time.July, 7, 15, 59, 0, 0, location))

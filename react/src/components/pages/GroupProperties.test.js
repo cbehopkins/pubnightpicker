@@ -82,8 +82,9 @@ describe("Group properties", () => {
 
         render(<GroupProperties />);
 
-        const scheduleEnabled = await screen.findByRole("checkbox", { name: "Enable schedule" });
+        const scheduleEnabled = await screen.findByRole("checkbox", { name: "Enable Autocomplete Schedule" });
         await waitFor(() => expect(scheduleEnabled).toBeChecked());
+        expect(screen.getByLabelText("Repeat every")).toHaveValue(1);
         expect(screen.getByLabelText("Frequency")).toHaveValue("weekly");
         expect(screen.getByLabelText("Time")).toHaveValue("16:00");
         expect(screen.getByLabelText("Timezone")).toHaveValue("Europe/London");
@@ -141,7 +142,7 @@ describe("Group properties", () => {
 
         render(<GroupProperties />);
 
-        const scheduleEnabled = await screen.findByRole("checkbox", { name: "Enable schedule" });
+        const scheduleEnabled = await screen.findByRole("checkbox", { name: "Enable Autocomplete Schedule" });
         await waitFor(() => expect(scheduleEnabled).toBeChecked());
         fireEvent.click(scheduleEnabled);
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -175,7 +176,7 @@ describe("Group properties", () => {
 
         render(<GroupProperties />);
 
-        fireEvent.click(await screen.findByRole("checkbox", { name: "Enable schedule" }));
+        fireEvent.click(await screen.findByRole("checkbox", { name: "Enable Autocomplete Schedule" }));
         fireEvent.change(screen.getByLabelText("Frequency"), { target: { value: "monthly" } });
         fireEvent.click(screen.getByRole("radio", { name: "Specific weekday" }));
         fireEvent.change(screen.getByLabelText("Ordinal"), { target: { value: "-1" } });
@@ -302,7 +303,7 @@ describe("Group properties", () => {
 
         render(<GroupProperties />);
 
-        fireEvent.click(await screen.findByRole("checkbox", { name: "Enable schedule" }));
+        fireEvent.click(await screen.findByRole("checkbox", { name: "Enable Autocomplete Schedule" }));
         fireEvent.change(screen.getByLabelText("Frequency"), { target: { value: "weekly" } });
         fireEvent.click(screen.getByLabelText("Monday"));
         fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

@@ -260,7 +260,7 @@ Discovery must query open polls whose persistent `groupId` equals the Truth's
 Group ID and whose date is within:
 
 ```text
-completed == false
+selected == ""
 poll.groupId == scheduled Group ID
 date >= PollsSince
 date <= ObservedOn in the schedule timezone
@@ -332,7 +332,7 @@ venue state before mutation.
 The per-Group Truth and every downstream Truth may be replayed safely.
 Duplicate discovery of the same Group and occurrence may not create duplicate
 completion work. The Close handler continues to use the conditional
-`completed == false` transition from CDD-0004, so manual completion remains the
+`selected == ""` transition from CDD-0004, so manual completion remains the
 first committed selection for an already-completed poll.
 
 ## 15. Validation and test requirements

@@ -15,19 +15,19 @@ func TestDiscoveryFindsOverduePollsWithinPollsSinceAndGroup(t *testing.T) {
 	source := autocompletetest.New()
 	source.PollsSince = "2026-10-01"
 	source.SeedPoll("overdue-poll", map[string]any{
-		"groupId": "group-a", "date": "2026-10-25", "completed": false,
+		"groupId": "group-a", "date": "2026-10-25", "selected": "",
 		"pubs": []string{"venue-1"},
 	})
 	source.SeedPoll("other-group-poll", map[string]any{
-		"groupId": "group-b", "date": "2026-10-25", "completed": false,
+		"groupId": "group-b", "date": "2026-10-25", "selected": "",
 		"pubs": []string{"venue-1"},
 	})
 	source.SeedPoll("before-polls-since", map[string]any{
-		"groupId": "group-a", "date": "2026-09-30", "completed": false,
+		"groupId": "group-a", "date": "2026-09-30", "selected": "",
 		"pubs": []string{"venue-1"},
 	})
 	source.SeedPoll("future-poll", map[string]any{
-		"groupId": "group-a", "date": "2026-10-27", "completed": false,
+		"groupId": "group-a", "date": "2026-10-27", "selected": "",
 		"pubs": []string{"venue-1"},
 	})
 

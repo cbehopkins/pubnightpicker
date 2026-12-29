@@ -34,7 +34,7 @@ func TestCandidateCreatesCloseCellForCurrentClearWinnerAgainstEmulator(t *testin
 	defer cancel()
 	client := emulatorClient(t, ctx)
 	pollID := fmt.Sprintf("autocomplete-candidate-%d", time.Now().UnixNano())
-	seedAutoCompletePoll(t, ctx, client, pollID, false, map[string]any{"venue-1": map[string]any{}, "venue-2": map[string]any{}})
+	seedAutoCompletePoll(t, ctx, client, pollID, "", map[string]any{"venue-1": map[string]any{}, "venue-2": map[string]any{}})
 	if _, err := client.Collection("votes").Doc(pollID).Set(ctx, map[string]any{"venue-1": []any{"user-1", "user-2"}, "venue-2": []any{"user-3"}}); err != nil {
 		t.Fatalf("seed votes: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestCandidateSkipsMissingVenueAgainstEmulator(t *testing.T) {
 	client := emulatorClient(t, ctx)
 	pollID := fmt.Sprintf("autocomplete-missing-venue-%d", time.Now().UnixNano())
 	missingVenueID := fmt.Sprintf("venue-absent-%d", time.Now().UnixNano())
-	seedAutoCompletePoll(t, ctx, client, pollID, false, map[string]any{"venue-1": map[string]any{}, missingVenueID: map[string]any{}})
+	seedAutoCompletePoll(t, ctx, client, pollID, "", map[string]any{"venue-1": map[string]any{}, missingVenueID: map[string]any{}})
 	if _, err := client.Collection("votes").Doc(pollID).Set(ctx, map[string]any{"venue-1": []any{"user-1", "user-2"}}); err != nil {
 		t.Fatalf("seed votes: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestCloseDoesNotOverwriteCompletedPollAgainstEmulator(t *testing.T) {
 	defer cancel()
 	client := emulatorClient(t, ctx)
 	pollID := fmt.Sprintf("autocomplete-close-%d", time.Now().UnixNano())
-	seedAutoCompletePoll(t, ctx, client, pollID, true, map[string]any{"venue-manual": map[string]any{"name": "Manual"}})
+	seedAutoCompletePoll(t, ctx, client, pollID, "venue-manual", map[string]any{"venue-manual": map[string]any{"name": "Manual"}})
 	if _, err := client.Collection("polls").Doc(pollID).Update(ctx, []firestore.Update{{Path: "selected", Value: "venue-manual"}, {Path: "keep", Value: "unchanged"}}); err != nil {
 		t.Fatalf("seed completed poll: %v", err)
 	}
@@ -120,8 +120,8 @@ func TestDiscoveryCreatesPerPollTruthWorkAgainstEmulator(t *testing.T) {
 	defer cancel()
 	client := emulatorClient(t, ctx)
 	pollID := fmt.Sprintf("autocomplete-discovery-%d", time.Now().UnixNano())
-	seedAutoCompletePoll(t, ctx, client, pollID, false, map[string]any{"venue-1": map[string]any{}})
-	seedAutoCompletePoll(t, ctx, client, pollID+"-other-day", false, map[string]any{"venue-2": map[string]any{}})
+	seedAutoCompletePoll(t, ctx, client, pollID, "", map[string]any{"venue-1": map[string]any{}})
+	seedAutoCompletePoll(t, ctx, client, pollID+"-other-day", "", map[string]any{"venue-2": map[string]any{}})
 	if _, err := client.Collection("polls").Doc(pollID+"-other-day").Update(ctx, []firestore.Update{{Path: "date", Value: "2026-09-02"}}); err != nil {
 		t.Fatalf("seed other-day poll: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestDiscoveryCatchesUpWithinPollsSinceAgainstEmulator(t *testing.T) {
 	seed := func(id, date string) {
 		t.Helper()
 		if _, err := client.Collection("polls").Doc(id).Set(ctx, map[string]any{
-			"groupId": "group-a", "date": date, "completed": false, "pubs": map[string]any{"venue-1": map[string]any{}},
+			"groupId": "group-a", "date": date, "selected": "", "pubs": map[string]any{"venue-1": map[string]any{}},
 		}); err != nil {
 			t.Fatalf("seed poll %s: %v", id, err)
 		}
@@ -179,7 +179,7 @@ func TestCloseCompletesPollAndWritesAuditAgainstEmulator(t *testing.T) {
 	defer cancel()
 	client := emulatorClient(t, ctx)
 	pollID := fmt.Sprintf("autocomplete-success-%d", time.Now().UnixNano())
-	seedAutoCompletePoll(t, ctx, client, pollID, false, map[string]any{"venue-1": map[string]any{}})
+	seedAutoCompletePoll(t, ctx, client, pollID, "", map[string]any{"venue-1": map[string]any{}})
 	if _, err := client.Collection("polls").Doc(pollID).Update(ctx, []firestore.Update{{Path: "keep", Value: "unchanged"}, {Path: "completedByUid", Value: "stale-actor"}}); err != nil {
 		t.Fatalf("seed unrelated field: %v", err)
 	}
@@ -229,9 +229,9 @@ func emulatorSource(t *testing.T, client *firestore.Client, configuredPollsSince
 	return source
 }
 
-func seedAutoCompletePoll(t *testing.T, ctx context.Context, client *firestore.Client, pollID string, completed bool, pubs map[string]any) {
+func seedAutoCompletePoll(t *testing.T, ctx context.Context, client *firestore.Client, pollID, selectedVenueID string, pubs map[string]any) {
 	t.Helper()
-	if _, err := client.Collection("polls").Doc(pollID).Set(ctx, map[string]any{"groupId": "group-a", "date": "2026-09-01", "completed": completed, "pubs": pubs}); err != nil {
+	if _, err := client.Collection("polls").Doc(pollID).Set(ctx, map[string]any{"groupId": "group-a", "date": "2026-09-01", "selected": selectedVenueID, "pubs": pubs}); err != nil {
 		t.Fatalf("seed poll: %v", err)
 	}
 }

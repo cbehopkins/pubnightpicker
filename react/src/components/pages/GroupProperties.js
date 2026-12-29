@@ -56,7 +56,7 @@ function serializeSchedule(schedule) {
 
 function validateSchedule(schedule) {
     if (!schedule) return "";
-    if (!Number.isInteger(schedule.interval) || schedule.interval < 1) return "Interval must be a whole number of at least 1.";
+    if (!Number.isInteger(schedule.interval) || schedule.interval < 1) return "Repeat interval must be a whole number of at least 1.";
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.time)) return "Time must use 24-hour HH:MM format.";
     if (!schedule.timezone.trim()) return "Timezone is required.";
     if (schedule.frequency === "weekly" && (!schedule.weekdays || schedule.weekdays.length === 0)) return "Choose at least one weekday.";
@@ -252,7 +252,7 @@ export default function GroupProperties() {
                             <Form.Check
                                 type="checkbox"
                                 id="group-properties-schedule-enabled"
-                                label="Enable schedule"
+                                label="Enable Autocomplete Schedule"
                                 checked={schedule !== null}
                                 onChange={(event) => setSchedule(event.target.checked ? copySchedule(DEFAULT_SCHEDULE) : null)}
                                 disabled={loading || saving || !groupId}
@@ -260,9 +260,21 @@ export default function GroupProperties() {
                         </Form.Group>
                         {schedule && (
                             <>
-                                <Form.Group className="mb-3" controlId="group-properties-frequency">
-                                    <Form.Label>Frequency</Form.Label>
+                                <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+                                    <Form.Label htmlFor="group-properties-interval" className="mb-0">Repeat every</Form.Label>
+                                    <Form.Control
+                                        id="group-properties-interval"
+                                        type="number"
+                                        min="1"
+                                        step="1"
+                                        style={{ width: "5rem" }}
+                                        value={schedule.interval}
+                                        onChange={(event) => setSchedule({ ...schedule, interval: Number(event.target.value) })}
+                                        disabled={loading || saving}
+                                    />
                                     <Form.Select
+                                        aria-label="Frequency"
+                                        className="w-auto"
                                         value={schedule.frequency}
                                         onChange={(event) => {
                                             const frequency = event.target.value;
@@ -273,23 +285,12 @@ export default function GroupProperties() {
                                         }}
                                         disabled={loading || saving}
                                     >
-                                        <option value="daily">Daily</option>
-                                        <option value="weekly">Weekly</option>
-                                        <option value="monthly">Monthly</option>
-                                        <option value="yearly">Yearly</option>
+                                        <option value="daily">{schedule.interval === 1 ? "day" : "days"}</option>
+                                        <option value="weekly">{schedule.interval === 1 ? "week" : "weeks"}</option>
+                                        <option value="monthly">{schedule.interval === 1 ? "month" : "months"}</option>
+                                        <option value="yearly">{schedule.interval === 1 ? "year" : "years"}</option>
                                     </Form.Select>
-                                </Form.Group>
-                                <Form.Group className="mb-3" controlId="group-properties-interval">
-                                    <Form.Label>Interval</Form.Label>
-                                    <Form.Control
-                                        type="number"
-                                        min="1"
-                                        step="1"
-                                        value={schedule.interval}
-                                        onChange={(event) => setSchedule({ ...schedule, interval: Number(event.target.value) })}
-                                        disabled={loading || saving}
-                                    />
-                                </Form.Group>
+                                </div>
                                 <Form.Group className="mb-3" controlId="group-properties-time">
                                     <Form.Label>Time</Form.Label>
                                     <Form.Control

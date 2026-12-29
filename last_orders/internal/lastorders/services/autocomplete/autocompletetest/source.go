@@ -40,8 +40,8 @@ func (s *Source) ListOpenPollsThrough(_ context.Context, groupID, observedOn str
 	defer s.mu.Unlock()
 	open := make([]autocomplete.Document, 0, len(s.Polls))
 	for pollID, data := range s.Polls {
-		completed, exists := data["completed"].(bool)
-		if !exists || completed {
+		selectedVenueID, _ := data["selected"].(string)
+		if selectedVenueID != "" {
 			continue
 		}
 		pollGroupID, _ := data["groupId"].(string)
@@ -97,12 +97,12 @@ func (s *Source) CompletePoll(_ context.Context, pollID, selectedVenueID string)
 	if !ok {
 		return false, fmt.Errorf("autocompletetest: poll %q not seeded", pollID)
 	}
-	completed, exists := data["completed"].(bool)
-	if !exists || completed {
+	currentSelectedVenueID, _ := data["selected"].(string)
+	if currentSelectedVenueID != "" {
 		return false, nil
 	}
 	data["selected"] = selectedVenueID
-	data["completed"] = true
+	delete(data, "completed")
 	delete(data, "completedByUid")
 	return true, nil
 }
