@@ -183,10 +183,10 @@ func TestE2EClockControlMakesDeadlineEligibleThroughRuntime(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	source.SeedPoll("e2e-deadline", map[string]any{
-		"groupId":   "test-default-group",
-		"date":      "2026-07-04",
-		"selected":   "",
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId":  "test-default-group",
+		"date":     "2026-07-04",
+		"selected": "",
+		"pubs":     map[string]any{"venue-1": map[string]any{}},
 	})
 	poll, err := source.GetPoll(context.Background(), "e2e-deadline")
 	if err != nil {

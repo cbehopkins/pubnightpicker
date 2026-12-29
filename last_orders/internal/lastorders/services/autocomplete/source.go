@@ -126,8 +126,8 @@ func (s *FirestoreSource) CompletePoll(ctx context.Context, pollID, selectedVenu
 			return nil
 		}
 		if err := transaction.Set(pollRef, map[string]any{
-			"selected": selectedVenueID,
-			"completed": firestore.Delete,
+			"selected":       selectedVenueID,
+			"completed":      firestore.Delete,
 			"completedByUid": firestore.Delete,
 		}, firestore.MergeAll); err != nil {
 			return err

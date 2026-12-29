@@ -8,10 +8,6 @@ import (
 	"cellar/pkg/cellar"
 )
 
-func intPointer(value int) *int {
-	return &value
-}
-
 type fakeTimerHandle struct {
 	schedules []*cellar.CalendarSchedule
 	disabled  int

@@ -70,7 +70,7 @@ func (r *ScheduleReconciler) AdvanceTimer(ctx context.Context, groupID string, s
 
 func (r *ScheduleReconciler) Reconcile(ctx context.Context, groupID string, schedule *cellar.CalendarSchedule, revision time.Time) error {
 	if groupID == "" {
-		return fmt.Errorf("Group ID is required")
+		return fmt.Errorf("group ID is required")
 	}
 
 	r.mu.Lock()
@@ -229,7 +229,7 @@ type CellarTimerRuntime struct {
 
 func NewCellarTimerRuntime(runtime *cellar.Cellar, callback ScheduledTimerCallback) (*CellarTimerRuntime, error) {
 	if runtime == nil {
-		return nil, fmt.Errorf("Cellar runtime is required")
+		return nil, fmt.Errorf("cellar runtime is required")
 	}
 	if callback == nil {
 		return nil, fmt.Errorf("schedule callback is required")
@@ -346,11 +346,11 @@ func (r *ScheduleReconciler) ReconcileDocument(ctx context.Context, groupID stri
 	}
 	scheduleData, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("Group %q has invalid automatic Meet completion schedule", groupID)
+		return fmt.Errorf("group %q has invalid automatic Meet completion schedule", groupID)
 	}
 	schedule, err := calendarScheduleFromData(scheduleData)
 	if err != nil {
-		return fmt.Errorf("Group %q has invalid automatic Meet completion schedule: %w", groupID, err)
+		return fmt.Errorf("group %q has invalid automatic Meet completion schedule: %w", groupID, err)
 	}
 	return r.Reconcile(ctx, groupID, schedule, revision)
 }
@@ -549,7 +549,7 @@ func validatePersistedScheduleShape(schedule *cellar.CalendarSchedule) error {
 
 func (r *ScheduleReconciler) Start(parent context.Context, source groupcache.Source) error {
 	if source == nil {
-		return fmt.Errorf("Group schedule source is required")
+		return fmt.Errorf("group schedule source is required")
 	}
 	r.startMu.Lock()
 	defer r.startMu.Unlock()
