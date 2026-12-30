@@ -26,6 +26,7 @@ const VerifyDelay = 120 * time.Second
 const MessageIDHeader = "X-Pubnight-Message-ID"
 
 // SendRecipient is the recipient-specific part of a logical Send request.
+// UserID is optional ownership metadata; Variables personalise this recipient.
 type SendRecipient struct {
 	UserID    string         `json:"user_id,omitempty"`
 	Email     string         `json:"email"`
@@ -33,7 +34,8 @@ type SendRecipient struct {
 	Variables map[string]any `json:"variables"`
 }
 
-// SendRequest is the durable payload of a logical Send operation.
+// SendRequest is the immutable durable payload of one logical Send operation.
+// Reusing an idempotency token with different content or recipients is invalid.
 type SendRequest struct {
 	IdempotencyToken string            `json:"idempotency_token"`
 	SenderEmail      string            `json:"sender_email"`
@@ -47,7 +49,8 @@ type SendRequest struct {
 	Recipients       []SendRecipient   `json:"recipients"`
 }
 
-// NewSendSequence describes the durable steps of a logical Send operation.
+// NewSendSequence returns the setup, recovery, and post steps for SendRequest.
+// The returned steps execute in setup, recovery, then post order.
 func NewSendSequence(request SendRequest) []cellar.Step {
 	return []cellar.Step{
 		{HandlerName: HandlerSetup, Payload: request},
@@ -61,7 +64,8 @@ type operationRequest struct {
 	IdempotencyToken string `json:"idempotency_token"`
 }
 
-// Submission describes the pending recipients in one provider submission attempt.
+// Submission describes one provider submission attempt.
+// RecipientCount is the number still pending; Metadata is cloned application metadata.
 type Submission struct {
 	IdempotencyToken string
 	RecipientCount   int
@@ -69,16 +73,25 @@ type Submission struct {
 }
 
 // SubmissionGuard permits a submission, defers it by a positive delay, or fails closed.
+// It runs immediately before ordinary submission and on each retry attempt.
 type SubmissionGuard func(context.Context, Submission) (time.Duration, error)
 
+// SubmissionDecision selects the client and timing for one submission attempt.
+// A nil Client uses the registered default.
 type SubmissionDecision struct {
 	Client     clients.EmailClient
 	BestEffort bool
 	Delay      time.Duration
 }
 
+// SubmissionPolicy chooses one immutable provider submission policy per attempt.
+// Positive delays defer without provider calls or progress changes; BestEffort
+// records accepted state before a provider call and intentionally ignores send failures.
 type SubmissionPolicy func(context.Context, Submission) (SubmissionDecision, error)
 
+// RegisterOptions configures optional submission behaviour and runtime clocks.
+// Guard and Policy are called at submission time and may defer or fail closed;
+// omission preserves ordinary durable submission behaviour.
 type RegisterOptions struct {
 	SubmissionGuard  SubmissionGuard
 	SubmissionPolicy SubmissionPolicy
@@ -86,7 +99,7 @@ type RegisterOptions struct {
 	Now              func() time.Time
 }
 
-// Register binds every durable email handler to runtime; call before Cellar.Start.
+// Register binds all durable email handlers to runtime; call it before Cellar.Start.
 func Register(runtime *cellar.Cellar, store *Store, client clients.EmailClient, verifier clients.EmailVerifier, options ...RegisterOptions) error {
 	if store == nil || client == nil || verifier == nil {
 		return fmt.Errorf("durable email store, client, and verifier are required")
