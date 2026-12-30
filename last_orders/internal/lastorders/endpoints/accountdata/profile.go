@@ -800,11 +800,17 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func decodeObject(r *http.Request) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	var input map[string]json.RawMessage
-	if err := decoder.Decode(&input); err != nil || input == nil {
+	if err := decoder.Decode(&input); err != nil {
 		return nil, err
+	}
+	if input == nil {
+		return nil, errors.New("request body must be a JSON object")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("request body must contain a single JSON value")
+		}
 		return nil, err
 	}
 	if len(input) == 0 {

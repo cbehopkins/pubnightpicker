@@ -167,6 +167,93 @@ func TestProfilePatchReportsDeletionGuardConflict(t *testing.T) {
 	}
 }
 
+func TestDecodeObjectRejectsNull(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader("null"))
+	got, err := decodeObject(request)
+	if err == nil {
+		t.Fatalf("decodeObject(null) error = nil, want non-nil")
+	}
+	if got != nil {
+		t.Errorf("decodeObject(null) = %v, want nil", got)
+	}
+}
+
+func TestDecodeObjectRejectsMultipleValues(t *testing.T) {
+	request := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"name":"First"} {"name":"Second"}`))
+	got, err := decodeObject(request)
+	if err == nil {
+		t.Fatalf("decodeObject with multiple values error = nil, want non-nil")
+	}
+	if got != nil {
+		t.Errorf("decodeObject with multiple values = %v, want nil", got)
+	}
+}
+
+func TestDecodeObjectRejectsEmptyAndMalformedInput(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{name: "empty object", body: "{}"},
+		{name: "malformed input", body: `{"name":`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(test.body))
+			got, err := decodeObject(request)
+			if err == nil {
+				t.Fatalf("decodeObject(%q) error = nil, want non-nil", test.body)
+			}
+			if got != nil {
+				t.Errorf("decodeObject(%q) = %v, want nil", test.body, got)
+			}
+		})
+	}
+}
+
+func TestProfilePatchRejectsMalformedJSONBodies(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{name: "null", body: "null"},
+		{name: "multiple values", body: `{"name":"First"} {"name":"Second"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{
+				public:       map[string]map[string]any{"owner": {"name": "Owner"}},
+				private:      map[string]map[string]any{},
+				globalAdmins: map[string]bool{},
+			}
+			endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+			request := httptest.NewRequest(http.MethodPatch, "/api/users/owner/public-profile", strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer owner")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, http.StatusBadRequest)
+			}
+			var body struct {
+				Error struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode error response: %v", err)
+			}
+			if body.Error.Code != "malformed_write" || body.Error.Message != "request body must be a JSON object" {
+				t.Errorf("error response = %+v, want malformed_write with object-required message", body.Error)
+			}
+			if repository.publicPatches["owner"] != nil {
+				t.Errorf("malformed request applied patch: %v", repository.publicPatches["owner"])
+			}
+		})
+	}
+}
+
 func TestProfileInitialisationCreatesOnlyMissingDocuments(t *testing.T) {
 	for _, test := range []struct {
 		name        string
