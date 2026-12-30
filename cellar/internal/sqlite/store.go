@@ -638,10 +638,3 @@ type sqlRowAdapter struct {
 func (a sqlRowAdapter) Scan(dest ...any) error {
 	return a.row.Scan(dest...)
 }
-
-func payloadOrEmpty(payload []byte) []byte {
-	if payload == nil {
-		return []byte{}
-	}
-	return payload
-}
