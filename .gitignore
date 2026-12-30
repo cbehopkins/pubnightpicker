@@ -1,20 +1,36 @@
-.vscode/*
-**/.vscode/*
+# Editor and assistant files
+.vscode/
+.agents/
+.claude/
+.scratch/
+
+# Local application data and secrets
+.env
 **/backup.json
-node_modules/
 **/.medorg.xml
-__pycache__
+
+# Dependencies
+node_modules/
+
+# Python bytecode and test caches
+**/__pycache__/
+**/.pytest_cache/
+
+# Copied Firebase configuration
 firebase_sub/firestore.rules
 firebase_sub/firestore.indexes.json
-.env
-*.exe
+
+# Logs and native executables
 *.log
+*.exe
+
+# Go local databases
 last_orders/cmd/last-orders/*.db
 last_orders/cmd/last-orders/*.db-shm
 last_orders/cmd/last-orders/*.db-wal
 last_orders/last-orders-live-debug.db
 last_orders/last-orders-live-debug.db-shm
 last_orders/last-orders-live-debug.db-wal
-.agents/
+
+# Generated skill metadata
 skills-lock.json
-.scratch/
