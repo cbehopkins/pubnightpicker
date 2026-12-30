@@ -254,7 +254,7 @@ func TestProfilePatchRejectsMalformedJSONBodies(t *testing.T) {
 			mux.ServeHTTP(response, request)
 
 			if response.Code != http.StatusBadRequest {
-				t.Fatalf("status=%d body=%s, want %d", response.Code, response.Body, http.StatusBadRequest)
+				t.Fatalf("TestProfilePatchRejectsMalformedJSONBodies(PATCH body=%q) status = %d, response = %q, want %d", test.body, response.Code, response.Body.String(), http.StatusBadRequest)
 			}
 			var body struct {
 				Error struct {
@@ -263,13 +263,13 @@ func TestProfilePatchRejectsMalformedJSONBodies(t *testing.T) {
 				} `json:"error"`
 			}
 			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-				t.Fatalf("decode error response: %v", err)
+				t.Fatalf("TestProfilePatchRejectsMalformedJSONBodies(PATCH body=%q) json.Unmarshal(response=%q) error = %v, want nil", test.body, response.Body.String(), err)
 			}
 			if body.Error.Code != "malformed_write" || body.Error.Message != "request body must be a JSON object" {
-				t.Errorf("error response = %+v, want malformed_write with object-required message", body.Error)
+				t.Errorf("TestProfilePatchRejectsMalformedJSONBodies(PATCH body=%q) error response = %+v, want code=%q and message=%q", test.body, body.Error, "malformed_write", "request body must be a JSON object")
 			}
 			if repository.publicPatches["owner"] != nil {
-				t.Errorf("malformed request applied patch: %v", repository.publicPatches["owner"])
+				t.Errorf("TestProfilePatchRejectsMalformedJSONBodies(PATCH body=%q) public patches = %v, want none", test.body, repository.publicPatches["owner"])
 			}
 		})
 	}
@@ -515,7 +515,7 @@ func TestPublicProfileOwnerPatch(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
 	if !strings.Contains(response.Body.String(), `"name":"New"`) {
-		t.Fatalf("response body=%s, want updated profile JSON", response.Body)
+		t.Fatalf("TestPublicProfileOwnerPatch(PATCH body=%q) response = %q, want JSON containing %q", `{"name":"New"}`, response.Body.String(), `"name":"New"`)
 	}
 	patch := repository.publicPatches["owner"]
 	if len(patch) != 1 || patch["name"] != "New" {
@@ -557,11 +557,11 @@ func TestPublicProfilePatchReadBackErrorReturnsNoContentAndLogs(t *testing.T) {
 	mux.ServeHTTP(response, request)
 
 	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
-		t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+		t.Fatalf("TestPublicProfilePatchReadBackErrorReturnsNoContentAndLogs(PATCH body=%q) response = (%d, %q), want (%d, %q)", `{"name":"New"}`, response.Code, response.Body.String(), http.StatusNoContent, "")
 	}
-		for _, want := range []string{"public profile read-back failed", `"err":"read-back unavailable"`} {
+	for _, want := range []string{"public profile read-back failed", `"err":"read-back unavailable"`} {
 		if !strings.Contains(logs.String(), want) {
-			t.Errorf("log output %q does not contain %q", logs.String(), want)
+			t.Errorf("TestPublicProfilePatchReadBackErrorReturnsNoContentAndLogs(PATCH body=%q) logs = %q, want substring %q", `{"name":"New"}`, logs.String(), want)
 		}
 	}
 }
@@ -592,11 +592,11 @@ func TestPrivateProfilePatchReadBackErrorReturnsNoContentAndLogs(t *testing.T) {
 	mux.ServeHTTP(response, request)
 
 	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
-		t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+		t.Fatalf("TestPrivateProfilePatchReadBackErrorReturnsNoContentAndLogs(PATCH body=%q) response = (%d, %q), want (%d, %q)", `{"notificationEmail":"new@example.test"}`, response.Code, response.Body.String(), http.StatusNoContent, "")
 	}
-		for _, want := range []string{"private profile read-back failed", `"err":"read-back unavailable"`} {
+	for _, want := range []string{"private profile read-back failed", `"err":"read-back unavailable"`} {
 		if !strings.Contains(logs.String(), want) {
-			t.Errorf("log output %q does not contain %q", logs.String(), want)
+			t.Errorf("TestPrivateProfilePatchReadBackErrorReturnsNoContentAndLogs(PATCH body=%q) logs = %q, want substring %q", `{"notificationEmail":"new@example.test"}`, logs.String(), want)
 		}
 	}
 }
@@ -653,10 +653,10 @@ func TestProfilePatchMissingReadBackReturnsNoContentAndLogs(t *testing.T) {
 			mux.ServeHTTP(response, request)
 
 			if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
-				t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+				t.Fatalf("TestProfilePatchMissingReadBackReturnsNoContentAndLogs(PATCH %s body=%q) response = (%d, %q), want (%d, %q)", test.path, test.body, response.Code, response.Body.String(), http.StatusNoContent, "")
 			}
-						if !strings.Contains(logs.String(), test.wantLog) {
-							t.Errorf("log output %q, want %q", logs.String(), test.wantLog)
+			if !strings.Contains(logs.String(), test.wantLog) {
+				t.Errorf("TestProfilePatchMissingReadBackReturnsNoContentAndLogs(PATCH %s body=%q) logs = %q, want substring %q", test.path, test.body, logs.String(), test.wantLog)
 			}
 		})
 	}
@@ -735,7 +735,7 @@ func TestPrivateProfileOwnerPartialPatch(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
 	if !strings.Contains(response.Body.String(), `"notificationEmail":"new@example.com"`) || !strings.Contains(response.Body.String(), `"globalChat":true`) {
-		t.Fatalf("response body=%s, want updated private profile JSON", response.Body)
+		t.Fatalf("TestPrivateProfileOwnerPartialPatch(PATCH body=%q) response = %q, want updated notification email and globalChat", `{"notificationEmail":"new@example.com","pushPreferences":{"globalChat":true}}`, response.Body.String())
 	}
 	patch := repository.privatePatches["owner"]
 	if patch["notificationEmail"] != "new@example.com" || patch["pushPreferences.globalChat"] != true {

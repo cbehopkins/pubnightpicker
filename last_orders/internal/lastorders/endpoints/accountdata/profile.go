@@ -578,18 +578,7 @@ func (e *Endpoint) patchPublicProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, exists, err := e.Repository.ReadPublic(r.Context(), uid)
-	logger := e.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	if err != nil {
-			logger.ErrorContext(r.Context(), "public profile read-back failed", "err", err)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if !exists {
-			logger.WarnContext(r.Context(), "public profile missing after update")
-		w.WriteHeader(http.StatusNoContent)
+	if e.writeProfileReadBackFallback(w, r, exists, err, "public profile read-back failed", "public profile missing after update") {
 		return
 	}
 	response := projectPublicProfile(data)
@@ -639,22 +628,28 @@ func (e *Endpoint) patchPrivateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, exists, err := e.Repository.ReadPrivate(r.Context(), uid)
+	if e.writeProfileReadBackFallback(w, r, exists, err, "private profile read-back failed", "private profile missing after update") {
+		return
+	}
+	response := projectPrivateProfile(data)
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (e *Endpoint) writeProfileReadBackFallback(w http.ResponseWriter, r *http.Request, exists bool, err error, readFailureMessage, missingMessage string) bool {
+	if err == nil && exists {
+		return false
+	}
 	logger := e.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if err != nil {
-			logger.ErrorContext(r.Context(), "private profile read-back failed", "err", err)
-		w.WriteHeader(http.StatusNoContent)
-		return
+		logger.ErrorContext(r.Context(), readFailureMessage, "err", err)
+	} else {
+		logger.WarnContext(r.Context(), missingMessage)
 	}
-	if !exists {
-			logger.WarnContext(r.Context(), "private profile missing after update")
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	response := projectPrivateProfile(data)
-	writeJSON(w, http.StatusOK, response)
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 func (e *Endpoint) listUsers(w http.ResponseWriter, r *http.Request) {
