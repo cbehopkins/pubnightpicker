@@ -3,6 +3,7 @@ package accountdata
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -20,6 +21,7 @@ type Endpoint struct {
 	Client     *firestore.Client
 	Repository Repository
 	Auth       firebaseauth.Verifier
+	Logger     *slog.Logger
 }
 
 type export struct {

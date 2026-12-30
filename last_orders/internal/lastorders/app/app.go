@@ -1426,7 +1426,7 @@ func configurePublicHTTP(application *App, cfg Config, history emailhistoryendpo
 		}
 		(&chatendpoint.Endpoint{Auth: cfg.AuthVerifier, Authorizer: chatAuthorizer, Profiles: chatProfiles, Meets: chatMeets, Writer: chatWriter, PageReader: pageReader, OlderReader: chatHistory, StreamAdmissions: streamAdmissions, Cursors: application.chatCursorCodec, Hub: application.chatStreamHub, Ready: application.chatStreamReady}).Register(apiMux)
 
-		(&accountdataendpoint.Endpoint{Client: application.firestoreClient}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
+		(&accountdataendpoint.Endpoint{Client: application.firestoreClient, Logger: cfg.Logger}).RegisterWithAuth(apiMux, cfg.AuthVerifier)
 		deletionStore, err := deletionrequestsendpoint.NewFirestoreStore(application.firestoreClient)
 		if err != nil {
 			return err

@@ -1,12 +1,15 @@
 package accountdata
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,20 +29,28 @@ func (testAuthVerifier) Verify(_ context.Context, token string) (firebaseauth.Pr
 }
 
 type testRepository struct {
-	public            map[string]map[string]any
-	private           map[string]map[string]any
-	globalAdmins      map[string]bool
-	publicPatches     map[string]map[string]any
-	privatePatches    map[string]map[string]any
-	mutedMeetChanges  []mutedMeetChange
-	pushRegistrations []PushEndpointRegistration
-	pushDeactivations []string
-	endpointErr       error
-	patchErr          error
-	ensureErr         error
-	ensureCalls       int
-	publicStream      PublicProfileStream
-	publicStreams     []PublicProfileStream
+	public             map[string]map[string]any
+	private            map[string]map[string]any
+	globalAdmins       map[string]bool
+	publicPatches      map[string]map[string]any
+	privatePatches     map[string]map[string]any
+	publicReadResults  []profileReadResult
+	privateReadResults []profileReadResult
+	mutedMeetChanges   []mutedMeetChange
+	pushRegistrations  []PushEndpointRegistration
+	pushDeactivations  []string
+	endpointErr        error
+	patchErr           error
+	ensureErr          error
+	ensureCalls        int
+	publicStream       PublicProfileStream
+	publicStreams      []PublicProfileStream
+}
+
+type profileReadResult struct {
+	data   map[string]any
+	exists bool
+	err    error
 }
 
 type mutedMeetChange struct {
@@ -70,11 +81,21 @@ func (s *testPublicProfileStream) Next() ([]PublicProfileChange, error) {
 func (*testPublicProfileStream) Stop() {}
 
 func (r *testRepository) ReadPublic(_ context.Context, uid string) (map[string]any, bool, error) {
+	if len(r.publicReadResults) > 0 {
+		result := r.publicReadResults[0]
+		r.publicReadResults = r.publicReadResults[1:]
+		return result.data, result.exists, result.err
+	}
 	value, exists := r.public[uid]
 	return value, exists, nil
 }
 
 func (r *testRepository) ReadPrivate(_ context.Context, uid string) (map[string]any, bool, error) {
+	if len(r.privateReadResults) > 0 {
+		result := r.privateReadResults[0]
+		r.privateReadResults = r.privateReadResults[1:]
+		return result.data, result.exists, result.err
+	}
 	value, exists := r.private[uid]
 	return value, exists, nil
 }
@@ -477,6 +498,10 @@ func TestPublicProfileOwnerPatch(t *testing.T) {
 		public:       map[string]map[string]any{"owner": {"name": "Old", "votesVisible": true}},
 		private:      map[string]map[string]any{},
 		globalAdmins: map[string]bool{},
+		publicReadResults: []profileReadResult{
+			{data: map[string]any{"name": "Old", "votesVisible": true}, exists: true},
+			{data: map[string]any{"name": "New", "votesVisible": true}, exists: true},
+		},
 	}
 	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
 	mux := http.NewServeMux()
@@ -489,6 +514,9 @@ func TestPublicProfileOwnerPatch(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
 	}
+	if !strings.Contains(response.Body.String(), `"name":"New"`) {
+		t.Fatalf("response body=%s, want updated profile JSON", response.Body)
+	}
 	patch := repository.publicPatches["owner"]
 	if len(patch) != 1 || patch["name"] != "New" {
 		t.Fatalf("patch=%v, want only name", patch)
@@ -500,6 +528,137 @@ func TestPublicProfileOwnerPatch(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("unsupported status=%d body=%s", response.Code, response.Body)
+	}
+}
+
+func TestPublicProfilePatchReadBackErrorReturnsNoContentAndLogs(t *testing.T) {
+	readError := errors.New("read-back unavailable")
+	repository := &testRepository{
+		publicReadResults: []profileReadResult{
+			{data: map[string]any{"name": "Old"}, exists: true},
+			{err: readError},
+		},
+		public:       map[string]map[string]any{},
+		private:      map[string]map[string]any{},
+		globalAdmins: map[string]bool{},
+	}
+	var logs bytes.Buffer
+	endpoint := &Endpoint{
+		Repository: repository,
+		Auth:       testAuthVerifier{},
+		Logger:     slog.New(slog.NewJSONHandler(&logs, nil)),
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/users/owner/public-profile", strings.NewReader(`{"name":"New"}`))
+	request.Header.Set("Authorization", "Bearer owner")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+	}
+		for _, want := range []string{"public profile read-back failed", `"err":"read-back unavailable"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log output %q does not contain %q", logs.String(), want)
+		}
+	}
+}
+
+func TestPrivateProfilePatchReadBackErrorReturnsNoContentAndLogs(t *testing.T) {
+	readError := errors.New("read-back unavailable")
+	repository := &testRepository{
+		privateReadResults: []profileReadResult{
+			{data: map[string]any{"notificationEmail": "old@example.test"}, exists: true},
+			{err: readError},
+		},
+		public:       map[string]map[string]any{},
+		private:      map[string]map[string]any{},
+		globalAdmins: map[string]bool{},
+	}
+	var logs bytes.Buffer
+	endpoint := &Endpoint{
+		Repository: repository,
+		Auth:       testAuthVerifier{},
+		Logger:     slog.New(slog.NewJSONHandler(&logs, nil)),
+	}
+	mux := http.NewServeMux()
+	endpoint.Register(mux)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/users/owner/private-profile", strings.NewReader(`{"notificationEmail":"new@example.test"}`))
+	request.Header.Set("Authorization", "Bearer owner")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+	}
+		for _, want := range []string{"private profile read-back failed", `"err":"read-back unavailable"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log output %q does not contain %q", logs.String(), want)
+		}
+	}
+}
+
+func TestProfilePatchMissingReadBackReturnsNoContentAndLogs(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		path               string
+		body               string
+		publicReadResults  []profileReadResult
+		privateReadResults []profileReadResult
+		wantLog            string
+	}{
+		{
+			name: "public profile",
+			path: "/api/users/owner/public-profile",
+			body: `{"name":"New"}`,
+			publicReadResults: []profileReadResult{
+				{data: map[string]any{"name": "Old"}, exists: true},
+				{exists: false},
+			},
+			wantLog: "public profile missing after update",
+		},
+		{
+			name: "private profile",
+			path: "/api/users/owner/private-profile",
+			body: `{"notificationEmail":"new@example.test"}`,
+			privateReadResults: []profileReadResult{
+				{data: map[string]any{"notificationEmail": "old@example.test"}, exists: true},
+				{exists: false},
+			},
+			wantLog: "private profile missing after update",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repository := &testRepository{
+				public:            map[string]map[string]any{},
+				private:           map[string]map[string]any{},
+				globalAdmins:      map[string]bool{},
+				publicReadResults: test.publicReadResults, privateReadResults: test.privateReadResults,
+			}
+			var logs bytes.Buffer
+			endpoint := &Endpoint{
+				Repository: repository,
+				Auth:       testAuthVerifier{},
+				Logger:     slog.New(slog.NewJSONHandler(&logs, nil)),
+			}
+			mux := http.NewServeMux()
+			endpoint.Register(mux)
+
+			request := httptest.NewRequest(http.MethodPatch, test.path, strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer owner")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+
+			if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+				t.Fatalf("status=%d body=%q, want 204 with no body", response.Code, response.Body.String())
+			}
+						if !strings.Contains(logs.String(), test.wantLog) {
+							t.Errorf("log output %q, want %q", logs.String(), test.wantLog)
+			}
+		})
 	}
 }
 
@@ -559,6 +718,10 @@ func TestPrivateProfileOwnerPartialPatch(t *testing.T) {
 		public:       map[string]map[string]any{},
 		private:      map[string]map[string]any{"owner": {"notificationEmail": "old@example.com", "notificationEmailEnabled": true, "pushPreferences": map[string]any{"pollOpens": true, "globalChat": false}}},
 		globalAdmins: map[string]bool{},
+		privateReadResults: []profileReadResult{
+			{data: map[string]any{"notificationEmail": "old@example.com", "notificationEmailEnabled": true}, exists: true},
+			{data: map[string]any{"notificationEmail": "new@example.com", "notificationEmailEnabled": true, "pushPreferences": map[string]any{"pollOpens": true, "globalChat": true}}, exists: true},
+		},
 	}
 	endpoint := &Endpoint{Repository: repository, Auth: testAuthVerifier{}}
 	mux := http.NewServeMux()
@@ -570,6 +733,9 @@ func TestPrivateProfileOwnerPartialPatch(t *testing.T) {
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body)
+	}
+	if !strings.Contains(response.Body.String(), `"notificationEmail":"new@example.com"`) || !strings.Contains(response.Body.String(), `"globalChat":true`) {
+		t.Fatalf("response body=%s, want updated private profile JSON", response.Body)
 	}
 	patch := repository.privatePatches["owner"]
 	if patch["notificationEmail"] != "new@example.com" || patch["pushPreferences.globalChat"] != true {

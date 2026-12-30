@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -576,7 +577,21 @@ func (e *Endpoint) patchPublicProfile(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The public profile could not be updated.")
 		return
 	}
-	data, _, _ := e.Repository.ReadPublic(r.Context(), uid)
+	data, exists, err := e.Repository.ReadPublic(r.Context(), uid)
+	logger := e.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if err != nil {
+			logger.ErrorContext(r.Context(), "public profile read-back failed", "err", err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !exists {
+			logger.WarnContext(r.Context(), "public profile missing after update")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	response := projectPublicProfile(data)
 	writeJSON(w, http.StatusOK, response)
 }
@@ -623,7 +638,21 @@ func (e *Endpoint) patchPrivateProfile(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The private profile could not be updated.")
 		return
 	}
-	data, _, _ := e.Repository.ReadPrivate(r.Context(), uid)
+	data, exists, err := e.Repository.ReadPrivate(r.Context(), uid)
+	logger := e.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if err != nil {
+			logger.ErrorContext(r.Context(), "private profile read-back failed", "err", err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !exists {
+			logger.WarnContext(r.Context(), "private profile missing after update")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	response := projectPrivateProfile(data)
 	writeJSON(w, http.StatusOK, response)
 }
