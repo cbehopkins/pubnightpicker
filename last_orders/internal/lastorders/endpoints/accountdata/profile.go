@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -576,7 +577,10 @@ func (e *Endpoint) patchPublicProfile(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The public profile could not be updated.")
 		return
 	}
-	data, _, _ := e.Repository.ReadPublic(r.Context(), uid)
+	data, exists, err := e.Repository.ReadPublic(r.Context(), uid)
+	if e.writeProfileReadBackFallback(w, r, exists, err, "public profile read-back failed", "public profile missing after update") {
+		return
+	}
 	response := projectPublicProfile(data)
 	writeJSON(w, http.StatusOK, response)
 }
@@ -623,9 +627,29 @@ func (e *Endpoint) patchPrivateProfile(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "profile_unavailable", "The private profile could not be updated.")
 		return
 	}
-	data, _, _ := e.Repository.ReadPrivate(r.Context(), uid)
+	data, exists, err := e.Repository.ReadPrivate(r.Context(), uid)
+	if e.writeProfileReadBackFallback(w, r, exists, err, "private profile read-back failed", "private profile missing after update") {
+		return
+	}
 	response := projectPrivateProfile(data)
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (e *Endpoint) writeProfileReadBackFallback(w http.ResponseWriter, r *http.Request, exists bool, err error, readFailureMessage, missingMessage string) bool {
+	if err == nil && exists {
+		return false
+	}
+	logger := e.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if err != nil {
+		logger.ErrorContext(r.Context(), readFailureMessage, "err", err)
+	} else {
+		logger.WarnContext(r.Context(), missingMessage)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return true
 }
 
 func (e *Endpoint) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -800,11 +824,17 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func decodeObject(r *http.Request) (map[string]json.RawMessage, error) {
 	decoder := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
 	var input map[string]json.RawMessage
-	if err := decoder.Decode(&input); err != nil || input == nil {
+	if err := decoder.Decode(&input); err != nil {
 		return nil, err
+	}
+	if input == nil {
+		return nil, errors.New("request body must be a JSON object")
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("request body must contain a single JSON value")
+		}
 		return nil, err
 	}
 	if len(input) == 0 {

@@ -10,7 +10,8 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	moderncsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"cellar/pkg/cellar"
 )
@@ -127,7 +128,7 @@ func insertRequests(tx *sql.Tx, requests []cellar.CellRequest) error {
 			timeOrNil(req.NotBefore),
 		)
 		if err != nil {
-			if isUniqueViolation(err) {
+			if isCellIDPrimaryKeyViolation(err) {
 				return fmt.Errorf("%w: %s", cellar.ErrCellAlreadyExists, req.ID)
 			}
 			return err
@@ -556,8 +557,9 @@ func requestSteps(req cellar.CellRequest) []cellar.CellStep {
 	return req.Steps
 }
 
-func isUniqueViolation(err error) bool {
-	return strings.Contains(strings.ToLower(err.Error()), "unique")
+func isCellIDPrimaryKeyViolation(err error) bool {
+	var sqliteErr *moderncsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
 }
 
 func rollback(tx *sql.Tx) {
@@ -635,11 +637,4 @@ type sqlRowAdapter struct {
 
 func (a sqlRowAdapter) Scan(dest ...any) error {
 	return a.row.Scan(dest...)
-}
-
-func payloadOrEmpty(payload []byte) []byte {
-	if payload == nil {
-		return []byte{}
-	}
-	return payload
 }

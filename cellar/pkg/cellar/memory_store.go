@@ -424,10 +424,6 @@ func cloneTimePtr(t *time.Time) *time.Time {
 	return &clone
 }
 
-func timePtr(t time.Time) *time.Time {
-	return &t
-}
-
 func validateCellRequest(req CellRequest) error {
 	steps := requestSteps(req)
 	if len(steps) == 0 {
