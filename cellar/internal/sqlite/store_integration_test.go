@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"cellar/pkg/cellar"
+	moderncsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestStoreAddPreservesID(t *testing.T) {
@@ -49,6 +52,68 @@ func TestStoreAddRejectsExistingID(t *testing.T) {
 	}
 	if _, err := store.Add([]cellar.CellRequest{request}); !errors.Is(err, cellar.ErrCellAlreadyExists) {
 		t.Fatalf("second Add() error = %v, want ErrCellAlreadyExists", err)
+	}
+}
+
+func TestStoreAddPropagatesUnrelatedUniqueConstraint(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cells.db")
+	store := mustOpenStore(t, dbPath)
+	defer func() { _ = store.Close() }()
+	if _, err := store.DB().Exec(`CREATE UNIQUE INDEX cells_steps_unique ON cells(steps)`); err != nil {
+		t.Fatalf("CREATE UNIQUE INDEX error = %v", err)
+	}
+
+	request := cellar.CellRequest{Steps: []cellar.CellStep{{HandlerName: "worker"}}}
+	if _, err := store.Add([]cellar.CellRequest{{ID: "first", Steps: request.Steps}}); err != nil {
+		t.Fatalf("first Add() error = %v", err)
+	}
+	_, err := store.Add([]cellar.CellRequest{{ID: "second", Steps: request.Steps}})
+	if err == nil {
+		t.Fatal("second Add() error = nil, want unrelated UNIQUE constraint error")
+	}
+	if errors.Is(err, cellar.ErrCellAlreadyExists) {
+		t.Fatalf("second Add() error = %v, want unrelated UNIQUE constraint error", err)
+	}
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		t.Fatalf("second Add() error type = %T, want *sqlite.Error", err)
+	}
+	if sqliteErr.Code() != sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		t.Fatalf("second Add() SQLite code = %d, want %d", sqliteErr.Code(), sqlite3.SQLITE_CONSTRAINT_UNIQUE)
+	}
+}
+
+func TestIsCellIDPrimaryKeyViolationRecognizesWrappedSQLiteError(t *testing.T) {
+	store := mustOpenStore(t, filepath.Join(t.TempDir(), "cells.db"))
+	defer func() { _ = store.Close() }()
+	if _, err := store.Add([]cellar.CellRequest{{ID: "existing", Steps: []cellar.CellStep{{HandlerName: "worker"}}}}); err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+
+	_, err := store.DB().Exec(
+		`INSERT INTO cells (id, steps, current_step, state) VALUES (?, ?, ?, ?)`,
+		"existing", []byte(`[]`), 0, string(cellar.CellStateReady),
+	)
+	if err == nil {
+		t.Fatal("duplicate INSERT error = nil, want primary-key constraint error")
+	}
+	var sqliteErr *moderncsqlite.Error
+	if !errors.As(err, &sqliteErr) {
+		t.Fatalf("duplicate INSERT error type = %T, want *sqlite.Error", err)
+	}
+	if sqliteErr.Code() != sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY {
+		t.Fatalf("duplicate INSERT SQLite code = %d, want %d", sqliteErr.Code(), sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
+	}
+	wrappedErr := fmt.Errorf("insert cell: %w", err)
+	if !isCellIDPrimaryKeyViolation(wrappedErr) {
+		t.Fatalf("isCellIDPrimaryKeyViolation(%v) = false, want true", wrappedErr)
+	}
+}
+
+func TestIsCellIDPrimaryKeyViolationIgnoresMisleadingUniqueText(t *testing.T) {
+	err := errors.New("application rejected value: unique name required")
+	if isCellIDPrimaryKeyViolation(err) {
+		t.Fatalf("isCellIDPrimaryKeyViolation(%v) = true, want false", err)
 	}
 }
 
@@ -240,6 +305,45 @@ func TestStoreCompleteIdentifiedChildCollisionLeavesStateUnchanged(t *testing.T)
 	}
 	if persisted.State != cellar.CellStateClaimed {
 		t.Fatalf("parent state = %q, want %q", persisted.State, cellar.CellStateClaimed)
+	}
+}
+
+func TestStoreApplyResultDuplicateChildIDLeavesStateUnchanged(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cells.db")
+	store := mustOpenStore(t, dbPath)
+	defer func() { _ = store.Close() }()
+
+	if _, err := store.Add([]cellar.CellRequest{{ID: "a-parent", Steps: []cellar.CellStep{{HandlerName: "parent"}}}}); err != nil {
+		t.Fatalf("Add(parent) error = %v", err)
+	}
+	if _, err := store.Add([]cellar.CellRequest{{ID: "z-child", Steps: []cellar.CellStep{{HandlerName: "existing"}}}}); err != nil {
+		t.Fatalf("Add(child) error = %v", err)
+	}
+	parent, ok, err := store.ClaimNext(time.Now())
+	if err != nil || !ok {
+		t.Fatalf("ClaimNext() = (%v, %t, %v), want claimed parent", parent, ok, err)
+	}
+
+	err = store.ApplyResultAt(parent, cellar.Complete{NewCells: []cellar.CellRequest{{
+		ID: "z-child", Steps: []cellar.CellStep{{HandlerName: "replacement"}},
+	}}}, time.Now())
+	if !errors.Is(err, cellar.ErrCellAlreadyExists) {
+		t.Fatalf("ApplyResultAt() error = %v, want ErrCellAlreadyExists", err)
+	}
+
+	persistedParent, err := store.Get(parent.ID)
+	if err != nil {
+		t.Fatalf("Get(parent) error = %v", err)
+	}
+	if persistedParent.State != cellar.CellStateClaimed {
+		t.Fatalf("parent state = %q, want %q", persistedParent.State, cellar.CellStateClaimed)
+	}
+	persistedChild, err := store.Get("z-child")
+	if err != nil {
+		t.Fatalf("Get(child) error = %v", err)
+	}
+	if persistedChild.Steps[0].HandlerName != "existing" {
+		t.Fatalf("child handler = %q, want %q", persistedChild.Steps[0].HandlerName, "existing")
 	}
 }
 
