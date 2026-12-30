@@ -27,6 +27,7 @@ import (
 	"last_orders/internal/lastorders/components/venuecache"
 	"last_orders/internal/lastorders/components/votecache"
 	"last_orders/internal/lastorders/components/winningstats"
+	"last_orders/internal/lastorders/httpjson"
 	"last_orders/internal/lastorders/services/meetwrite"
 )
 
@@ -317,7 +318,7 @@ func (e *Endpoint) candidatePoolPreview(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(pools)
+	httpjson.WriteJSON(w, http.StatusOK, pools)
 }
 
 func (e *Endpoint) autopopulate(w http.ResponseWriter, r *http.Request) {
@@ -398,7 +399,7 @@ func (e *Endpoint) autopopulate(w http.ResponseWriter, r *http.Request) {
 				result.Exhausted = false
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Cache-Control", "no-store")
-				_ = json.NewEncoder(w).Encode(result)
+				httpjson.WriteJSON(w, http.StatusOK, result)
 				return
 			}
 			if added && groupIndex < 3 {
@@ -412,9 +413,8 @@ func (e *Endpoint) autopopulate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		result.Outcome = "complete"
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(result)
+	httpjson.WriteJSON(w, http.StatusOK, result)
 }
 
 func (e *Endpoint) winningStatistics(w http.ResponseWriter, r *http.Request) {
@@ -444,9 +444,8 @@ func (e *Endpoint) winningStatistics(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "winning_statistics_unavailable", "Winning statistics are temporarily unavailable.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(result)
+	httpjson.WriteJSON(w, http.StatusOK, result)
 }
 
 type attendanceUpdateRequest struct {
@@ -474,10 +473,8 @@ func (e *Endpoint) attendanceStatistics(w http.ResponseWriter, r *http.Request) 
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "attendance_statistics_unavailable", "Attendance statistics are temporarily unavailable.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(result)
+	httpjson.WriteJSON(w, http.StatusOK, result)
 }
 
 func (e *Endpoint) patchAttendance(w http.ResponseWriter, r *http.Request) {
@@ -616,10 +613,8 @@ func (e *Endpoint) attendance(w http.ResponseWriter, r *http.Request) {
 		writeAttendanceUnavailable(w)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func (e *Endpoint) groupAttendanceStream(w http.ResponseWriter, r *http.Request) {
@@ -1090,10 +1085,8 @@ func (e *Endpoint) writeMeet(w http.ResponseWriter, statusCode int, meet meetwri
 			return
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(statusCode)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, statusCode, response)
 }
 
 func (e *Endpoint) create(w http.ResponseWriter, r *http.Request) {
@@ -1148,10 +1141,8 @@ func (e *Endpoint) create(w http.ResponseWriter, r *http.Request) {
 		ID: created.ID, GroupID: created.GroupID, Date: created.Date,
 		CandidateVenueIDs: []string{}, PreviousVenueIDs: []string{},
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusCreated, response)
 }
 
 func (e *Endpoint) past(w http.ResponseWriter, r *http.Request) {
@@ -1229,10 +1220,8 @@ func (e *Endpoint) past(w http.ResponseWriter, r *http.Request) {
 		}
 		response.NextCursor = &token
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func parsePastMeetsLimit(r *http.Request) (int, error) {
@@ -1319,10 +1308,8 @@ func (e *Endpoint) current(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to encode the current-Meets snapshot.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func (e *Endpoint) open(w http.ResponseWriter, r *http.Request) {
@@ -1344,10 +1331,8 @@ func (e *Endpoint) open(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to encode the open-Meets snapshot.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func (e *Endpoint) openStream(w http.ResponseWriter, r *http.Request) {
@@ -1721,10 +1706,8 @@ func (e *Endpoint) votes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := e.votingResponse(r.Context(), meetSnapshot.Projection, votes, principal.UID)
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func (e *Endpoint) votingResponse(ctx context.Context, meet meetcache.Projection, votes votecache.Snapshot, uid string) votingSnapshotResponse {
@@ -1836,10 +1819,8 @@ func (e *Endpoint) get(w http.ResponseWriter, r *http.Request) {
 		RestaurantTime:    optionalValue(projection.RestaurantTime),
 		PreviousVenueIDs:  projection.PreviousVenueIDs,
 	}
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func optionalValue(value string) *string {

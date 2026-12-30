@@ -1,7 +1,7 @@
 package version
 
 import (
-	"encoding/json"
+	"last_orders/internal/lastorders/httpjson"
 	"net/http"
 	"runtime/debug"
 )
@@ -44,5 +44,5 @@ func (Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	info, _ := debug.ReadBuildInfo()
-	_ = json.NewEncoder(w).Encode(buildIdentity(Tag, Commit, Build, info))
+	httpjson.WriteJSON(w, http.StatusOK, buildIdentity(Tag, Commit, Build, info))
 }

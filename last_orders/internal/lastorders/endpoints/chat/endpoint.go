@@ -14,6 +14,7 @@ import (
 	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/sse"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 const (
@@ -258,7 +259,7 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	httpjson.WriteJSON(w, http.StatusOK, response)
 }
 
 func (e *Endpoint) stream(w http.ResponseWriter, r *http.Request) {
@@ -546,7 +547,7 @@ func (e *Endpoint) post(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(message)
+	httpjson.WriteJSON(w, http.StatusOK, message)
 }
 
 func (e *Endpoint) delete(w http.ResponseWriter, r *http.Request) {

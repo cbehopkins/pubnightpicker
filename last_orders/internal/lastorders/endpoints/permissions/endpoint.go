@@ -13,6 +13,7 @@ import (
 	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
 	"last_orders/internal/lastorders/components/globaladmin"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 const streamPath = "/api/permissions/stream"
@@ -148,7 +149,7 @@ func (endpoint *Endpoint) listGrants(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(struct {
+	httpjson.WriteJSON(w, http.StatusOK, struct {
 		Grants map[string]map[string]bool `json:"grants"`
 	}{Grants: grants})
 }
