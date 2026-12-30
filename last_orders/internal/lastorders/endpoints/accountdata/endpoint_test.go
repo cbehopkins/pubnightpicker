@@ -1001,3 +1001,41 @@ func contains(value, substring string) bool {
 	}
 	return false
 }
+
+type failingJSONWriter struct {
+	header http.Header
+	status int
+}
+
+func (writer *failingJSONWriter) Header() http.Header {
+	return writer.header
+}
+
+func (writer *failingJSONWriter) WriteHeader(status int) {
+	writer.status = status
+}
+
+func (writer *failingJSONWriter) Write([]byte) (int, error) {
+	return 0, errors.New("connection reset")
+}
+
+func TestWriteJSONHandlesEncodingAndWriteFailures(t *testing.T) {
+	t.Run("encoding failure precedes commitment", func(t *testing.T) {
+		response := httptest.NewRecorder()
+		writeJSON(response, http.StatusOK, map[string]any{"unsupported": make(chan int)})
+		if response.Code != http.StatusInternalServerError {
+			t.Fatalf("status=%d, want %d", response.Code, http.StatusInternalServerError)
+		}
+		if strings.Contains(response.Body.String(), "unsupported") {
+			t.Fatalf("encoding error exposed response content: %s", response.Body)
+		}
+	})
+
+	t.Run("write failure is observed after commitment", func(t *testing.T) {
+		response := &failingJSONWriter{header: make(http.Header)}
+		writeJSON(response, http.StatusOK, map[string]string{"status": "ok"})
+		if response.status != http.StatusOK {
+			t.Fatalf("status=%d, want %d", response.status, http.StatusOK)
+		}
+	})
+}

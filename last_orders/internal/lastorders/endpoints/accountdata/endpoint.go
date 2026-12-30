@@ -2,7 +2,6 @@ package accountdata
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -120,9 +119,7 @@ func (e *Endpoint) serve(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusServiceUnavailable, "export_unavailable", "The account export is temporarily unavailable.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(result)
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (e *Endpoint) build(ctx context.Context, uid string) (export, error) {

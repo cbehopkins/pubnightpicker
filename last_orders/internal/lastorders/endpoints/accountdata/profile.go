@@ -815,10 +815,18 @@ func projectPrivateProfile(data map[string]any) map[string]any {
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to encode the response.")
+		return
+	}
+	encoded = append(encoded, '\n')
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if _, err := w.Write(encoded); err != nil {
+		slog.Default().Error("account data JSON response write failed", "error", err)
+	}
 }
 
 func decodeObject(r *http.Request) (map[string]json.RawMessage, error) {
