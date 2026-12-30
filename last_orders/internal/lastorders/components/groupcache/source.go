@@ -37,7 +37,7 @@ func (s *firestoreChangeStream) Next() ([]Change, error) {
 		if !ok {
 			continue
 		}
-		changes = append(changes, Change{Kind: kind, Doc: Document{ID: change.Doc.Ref.ID, Data: change.Doc.Data()}})
+		changes = append(changes, Change{Kind: kind, Doc: Document{ID: change.Doc.Ref.ID, Data: change.Doc.Data(), UpdateTime: change.Doc.UpdateTime}})
 	}
 	return changes, nil
 }

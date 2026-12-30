@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"time"
 
+	"last_orders/internal/lastorders/components/meetcache"
+
 	"cloud.google.com/go/firestore"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"last_orders/internal/lastorders/components/meetcache"
 )
 
 type Document struct {
@@ -27,7 +28,7 @@ type AuditEntry struct {
 type Source interface {
 	// ListOpenPollsThrough returns open polls with dates within the source's
 	// configured PollsSince floor and on or before observedOn.
-	ListOpenPollsThrough(ctx context.Context, observedOn string) ([]Document, error)
+	ListOpenPollsThrough(ctx context.Context, groupID, observedOn string) ([]Document, error)
 	GetPoll(ctx context.Context, pollID string) (Document, error)
 	GetVotes(ctx context.Context, pollID string) (Document, bool, error)
 	GetVenue(ctx context.Context, venueID string) (Document, bool, error)
@@ -52,7 +53,10 @@ func NewFirestoreSource(client *firestore.Client, pollsSince string) (*Firestore
 	return &FirestoreSource{client: client, pollsSince: pollsSince}, nil
 }
 
-func (s *FirestoreSource) ListOpenPollsThrough(ctx context.Context, observedOn string) ([]Document, error) {
+func (s *FirestoreSource) ListOpenPollsThrough(ctx context.Context, groupID, observedOn string) ([]Document, error) {
+	if groupID == "" {
+		return nil, fmt.Errorf("scheduled Group ID is required")
+	}
 	if _, err := time.Parse(time.DateOnly, observedOn); err != nil {
 		return nil, fmt.Errorf("observed-on date %q must be YYYY-MM-DD: %w", observedOn, err)
 	}
@@ -60,7 +64,7 @@ func (s *FirestoreSource) ListOpenPollsThrough(ctx context.Context, observedOn s
 		return nil, nil
 	}
 	docs, err := s.client.Collection("polls").Where("selected", "==", "").
-		Where("date", ">=", s.pollsSince).Where("date", "<=", observedOn).
+		Where("groupId", "==", groupID).Where("date", ">=", s.pollsSince).Where("date", "<=", observedOn).
 		Documents(ctx).GetAll()
 	if err != nil {
 		return nil, err
@@ -121,7 +125,11 @@ func (s *FirestoreSource) CompletePoll(ctx context.Context, pollID, selectedVenu
 		if meetcache.VotingComplete(pollID, currentSelectedVenueID) {
 			return nil
 		}
-		if err := transaction.Set(pollRef, map[string]any{"selected": selectedVenueID, "completedByUid": firestore.Delete}, firestore.MergeAll); err != nil {
+		if err := transaction.Set(pollRef, map[string]any{
+			"selected":       selectedVenueID,
+			"completed":      firestore.Delete,
+			"completedByUid": firestore.Delete,
+		}, firestore.MergeAll); err != nil {
 			return err
 		}
 		completed = true

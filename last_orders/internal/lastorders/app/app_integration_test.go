@@ -18,6 +18,7 @@ import (
 	"last_orders/internal/lastorders/components/completionactions/completionactionstest"
 	"last_orders/internal/lastorders/components/firebaseidempotency"
 	"last_orders/internal/lastorders/components/firebaseidempotency/firebaseidempotencytest"
+	"last_orders/internal/lastorders/components/groupcache"
 	"last_orders/internal/lastorders/components/groupcache/groupcachetest"
 	"last_orders/internal/lastorders/components/notificationprofile/notificationprofiletest"
 	"last_orders/internal/lastorders/components/pushsources/pushsourcestest"
@@ -73,12 +74,12 @@ type recordingAutocompleteSource struct {
 	observed chan string
 }
 
-func (source *recordingAutocompleteSource) ListOpenPollsThrough(ctx context.Context, observedOn string) ([]autocomplete.Document, error) {
+func (source *recordingAutocompleteSource) ListOpenPollsThrough(ctx context.Context, groupID, observedOn string) ([]autocomplete.Document, error) {
 	source.observed <- observedOn
-	return source.Source.ListOpenPollsThrough(ctx, observedOn)
+	return source.Source.ListOpenPollsThrough(ctx, groupID, observedOn)
 }
 
-func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *testing.T) {
+func TestAutocompleteFreshStartupDoesNotRunLatestDueOccurrence(t *testing.T) {
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +93,7 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "autocomplete-deadline.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	application := newApp(t, cfg)
 	defer application.Close()
 
@@ -112,17 +114,15 @@ func TestAutocompleteStartupAndDeadlineDiscoveryUseLatestDueLondonOccurrence(t *
 
 	select {
 	case observedOn := <-source.observed:
-		if observedOn != "2026-07-03" {
-			t.Fatalf("startup discovery date = %q, want 2026-07-03 before today's 16:00 deadline", observedOn)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("startup discovery did not run")
+		t.Fatalf("fresh startup enqueued latest due occurrence %s before its persisted timer was overdue", observedOn)
+	case <-time.After(100 * time.Millisecond):
 	}
 
 	source.SeedPoll("after-startup", map[string]any{
-		"date":      today,
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId":  "test-default-group",
+		"date":     today,
+		"selected": "",
+		"pubs":     map[string]any{"venue-1": map[string]any{}},
 	})
 	poll, err := source.GetPoll(context.Background(), "after-startup")
 	if err != nil {
@@ -173,21 +173,17 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	cfg := testConfig(t, dbPath, firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	first := newApp(t, cfg)
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	firstDone := make(chan error, 1)
 	go func() { firstDone <- first.Run(firstCtx) }()
 	select {
 	case observedOn := <-source.observed:
-		if observedOn != "2026-07-03" {
-			cancelFirst()
-			_ = first.Close()
-			t.Fatalf("pre-deadline startup date = %q, want 2026-07-03", observedOn)
-		}
-	case <-time.After(5 * time.Second):
 		cancelFirst()
 		_ = first.Close()
-		t.Fatal("pre-deadline startup discovery did not run")
+		t.Fatalf("pre-deadline startup enqueued latest due occurrence %s", observedOn)
+	case <-time.After(100 * time.Millisecond):
 	}
 	cancelFirst()
 	if err := <-firstDone; err != nil {
@@ -198,9 +194,10 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 	}
 
 	source.SeedPoll("created-during-downtime", map[string]any{
-		"date":      "2026-07-04",
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId":  "test-default-group",
+		"date":     "2026-07-04",
+		"selected": "",
+		"pubs":     map[string]any{"venue-1": map[string]any{}},
 	})
 	clock.Set(time.Date(2026, time.July, 4, 16, 1, 0, 0, location))
 	second := newApp(t, cfg)
@@ -256,7 +253,7 @@ func TestAutocompleteStartupRecoversAfterDeadlineWithRetainedDatabase(t *testing
 			t.Fatal(err)
 		}
 		for _, cell := range active {
-			if cell.ID == cellar.CellID("timer:autocomplete.daily") && cell.NotBefore != nil && cell.NotBefore.Equal(nextOccurrence) {
+			if cell.ID == cellar.CellID("timer:autocomplete.group.test-default-group") && cell.NotBefore != nil && cell.NotBefore.Equal(nextOccurrence) {
 				select {
 				case observedOn := <-source.observed:
 					t.Fatalf("startup and timer duplicated discovery for %s", observedOn)
@@ -283,6 +280,7 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "autocomplete-catchup.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Clock = clock
 	cfg.AutocompleteSource = source
+	cfg.GroupSource = autocompleteScheduleGroupSource()
 	application := newApp(t, cfg)
 	defer application.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -311,11 +309,16 @@ func TestAutocompleteCatchupUsesMondayOccurrenceUntilTuesdayDeadline(t *testing.
 			t.Fatalf("discovery for %s did not run", want)
 		}
 	}
-	expectObserved("2026-07-05")
+	select {
+	case observedOn := <-source.observed:
+		t.Fatalf("fresh startup enqueued latest due occurrence %s", observedOn)
+	case <-time.After(100 * time.Millisecond):
+	}
 	source.SeedPoll("tuesday-voting", map[string]any{
-		"date":      "2026-07-07",
-		"completed": false,
-		"pubs":      map[string]any{"venue-1": map[string]any{}},
+		"groupId":  "test-default-group",
+		"date":     "2026-07-07",
+		"selected": "",
+		"pubs":     map[string]any{"venue-1": map[string]any{}},
 	})
 
 	clock.Set(time.Date(2026, time.July, 7, 15, 59, 0, 0, location))
@@ -661,6 +664,22 @@ func mustNewApp(
 // testConfig supplies every external collaborator as a stand-in, so the app wires up
 // without Firestore. Durable Timers are always scheduled, so assertions about
 // application work must use activeWorkCells.
+func autocompleteScheduleGroupSource() *groupcachetest.Source {
+	return groupcachetest.NewWithDocuments(groupcache.Document{
+		ID: "test-default-group",
+		Data: map[string]any{
+			"name":       "ampubnight",
+			"visibility": "public",
+			"automatic_meet_completion_schedule": map[string]any{
+				"frequency": "daily",
+				"interval":  int64(1),
+				"time":      "16:00",
+				"timezone":  "Europe/London",
+			},
+		},
+	})
+}
+
 func testConfig(t *testing.T, dbPath string, remote firebaseidempotency.Remote) app.Config {
 	t.Helper()
 

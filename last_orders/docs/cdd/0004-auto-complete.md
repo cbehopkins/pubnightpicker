@@ -206,7 +206,7 @@ falls within the persisted processing floor and through the Truth's
 `ObservedOn` date:
 
 ```text
-completed == false
+selected == ""
 date >= PollsSince
 date <= DailyPollAutoCompleteDue.ObservedOn
 ```
@@ -301,17 +301,17 @@ completed.
 Conceptually:
 
 ```text
-IF completed == false
+IF selected == ""
 THEN
-    completed = true
     selected = selectedVenueId
+    remove legacy completed field if present
 ELSE
     leave the poll unchanged
 ```
 
 The service-owned Firestore access performs the strongest appropriate
-transactional or compare-and-swap operation, with `completed == false` as the
-condition. The write updates only `completed` and `selected`; it must preserve
+transactional or compare-and-swap operation, with `selected == ""` as the
+condition. The write updates only `selected` and removes the legacy `completed` field if present; it must preserve
 unrelated poll fields. Restaurant selection is not part of this CDD.
 
 If the current poll is already completed, Close succeeds without mutation. This
@@ -327,7 +327,7 @@ Candidate selects Venue A
 Human or automatic writer completes the Meet
     |
     v
-Close observes completed == true
+Close observes selected != ""
     |
     v
 successful no-op; the first committed selection remains selected
@@ -343,7 +343,7 @@ not claimed across that transition interval.
 ### 7.2 Duplicate Close Work
 
 A Candidate or Close Cell may be replayed. More than one Close attempt may
-therefore exist, but only the attempt which sees `completed == false` can make
+therefore exist, but only the attempt which sees `selected == ""` can make
 the transition. Every later attempt sees a completed poll and succeeds as a
 no-op.
 
@@ -372,8 +372,8 @@ The poll remains open for manual action.
 
 ## 9. Downstream Events, Audit, and Metrics
 
-A successful conditional transition from `completed: false` to `completed: true`
-with `selected` set produces the normal completed-poll observation flow.
+A successful conditional transition from `selected: ""` to a non-empty
+`selected` venue produces the normal completed-poll observation flow.
 Auto-completion does not directly implement completion email, completion push,
 reschedule notification, or other post-completion actions.
 

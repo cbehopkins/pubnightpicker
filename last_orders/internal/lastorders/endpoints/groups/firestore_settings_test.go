@@ -69,7 +69,13 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 		t.Fatalf("global admin allowed=%v err=%v", allowed, err)
 	}
 
-	updated, err := store.Patch(ctx, "group-a", SettingsPatch{MeetCompleteTemplate: ptr("New template"), DefaultLocationID: ptr("location-active")})
+	updated, err := store.Patch(ctx, "group-a", SettingsPatch{
+		MeetCompleteTemplate: ptr("New template"),
+		DefaultLocationID:    ptr("location-active"),
+		AutomaticMeetCompletionSchedule: &AutomaticMeetCompletionSchedule{
+			Frequency: "monthly", Interval: 1, Time: "17:15", Timezone: "UTC", MonthDay: intPtr(28),
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +84,9 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	}
 	if updated.DefaultLocationID == nil || *updated.DefaultLocationID != "location-active" {
 		t.Fatalf("default location = %#v", updated.DefaultLocationID)
+	}
+	if updated.AutomaticMeetCompletionSchedule == nil || updated.AutomaticMeetCompletionSchedule.MonthDay == nil || *updated.AutomaticMeetCompletionSchedule.MonthDay != 28 {
+		t.Fatalf("updated schedule = %#v", updated.AutomaticMeetCompletionSchedule)
 	}
 	resolved, err := store.GetDefaultLocation(ctx, "group-a")
 	if err != nil || resolved == nil || *resolved != "location-active" {
@@ -95,7 +104,7 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 			t.Fatalf("invalid Location %q error=%v, want %v", invalidID, err, ErrInvalidLocationReference)
 		}
 	}
-	cleared, err := store.Patch(ctx, "group-a", SettingsPatch{ClearMeetCompleteTemplate: true, ClearDefaultLocation: true})
+	cleared, err := store.Patch(ctx, "group-a", SettingsPatch{ClearMeetCompleteTemplate: true, ClearDefaultLocation: true, ClearAutomaticMeetCompletionSchedule: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +113,9 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	}
 	if cleared.DefaultLocationID != nil {
 		t.Fatalf("cleared default = %#v, want omitted", cleared.DefaultLocationID)
+	}
+	if cleared.AutomaticMeetCompletionSchedule != nil {
+		t.Fatalf("cleared schedule = %#v, want omitted", cleared.AutomaticMeetCompletionSchedule)
 	}
 
 	data, err := group.Get(ctx)
@@ -116,6 +128,9 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	if _, exists := data.Data()["meet_complete_template"]; exists {
 		t.Fatalf("cleared template remains in Firestore: %#v", data.Data())
 	}
+	if _, exists := data.Data()[automaticMeetCompletionScheduleField]; exists {
+		t.Fatalf("cleared schedule remains in Firestore: %#v", data.Data())
+	}
 	otherData, err := other.Get(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -123,4 +138,8 @@ func TestFirestoreSettingsPatchClearsAndPreservesOtherFields(t *testing.T) {
 	if otherData.Data()["meet_complete_template"] != "Other template" {
 		t.Fatalf("other Group changed: %#v", otherData.Data())
 	}
+}
+
+func intPtr(value int) *int {
+	return &value
 }

@@ -35,13 +35,17 @@ func (s *Source) SeedPoll(pollID string, data map[string]any) {
 	s.Polls[pollID] = data
 }
 
-func (s *Source) ListOpenPollsThrough(_ context.Context, observedOn string) ([]autocomplete.Document, error) {
+func (s *Source) ListOpenPollsThrough(_ context.Context, groupID, observedOn string) ([]autocomplete.Document, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	open := make([]autocomplete.Document, 0, len(s.Polls))
 	for pollID, data := range s.Polls {
-		selected, _ := data["selected"].(string)
-		if selected != "" {
+		selectedVenueID, _ := data["selected"].(string)
+		if selectedVenueID != "" {
+			continue
+		}
+		pollGroupID, _ := data["groupId"].(string)
+		if pollGroupID != groupID {
 			continue
 		}
 		if pollDate, _ := data["date"].(string); pollDate < s.PollsSince || pollDate > observedOn {
@@ -93,11 +97,12 @@ func (s *Source) CompletePoll(_ context.Context, pollID, selectedVenueID string)
 	if !ok {
 		return false, fmt.Errorf("autocompletetest: poll %q not seeded", pollID)
 	}
-	selected, _ := data["selected"].(string)
-	if selected != "" {
+	currentSelectedVenueID, _ := data["selected"].(string)
+	if currentSelectedVenueID != "" {
 		return false, nil
 	}
 	data["selected"] = selectedVenueID
+	delete(data, "completed")
 	delete(data, "completedByUid")
 	return true, nil
 }

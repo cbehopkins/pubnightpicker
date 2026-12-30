@@ -1,12 +1,14 @@
 package groups
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"last_orders/internal/lastorders/components/deletionguard"
 	"last_orders/internal/lastorders/components/firebaseauth"
@@ -21,9 +23,22 @@ type membershipWriter interface {
 	EnsureMember(context.Context, string, string) error
 }
 
+type AutomaticMeetCompletionSchedule struct {
+	Frequency string `json:"frequency"`
+	Interval  int    `json:"interval"`
+	Time      string `json:"time"`
+	Timezone  string `json:"timezone"`
+	Weekdays  []int  `json:"weekdays,omitempty"`
+	MonthDay  *int   `json:"month_day,omitempty"`
+	Weekday   *int   `json:"weekday,omitempty"`
+	Nth       *int   `json:"nth,omitempty"`
+	Month     *int   `json:"month,omitempty"`
+}
+
 type Settings struct {
-	MeetCompleteTemplate *string `json:"meet_complete_template,omitempty"`
-	DefaultLocationID    *string `json:"default_location_id,omitempty"`
+	MeetCompleteTemplate            *string                          `json:"meet_complete_template,omitempty"`
+	DefaultLocationID               *string                          `json:"default_location_id,omitempty"`
+	AutomaticMeetCompletionSchedule *AutomaticMeetCompletionSchedule `json:"automatic_meet_completion_schedule,omitempty"`
 }
 
 var ErrSettingsNotFound = errors.New("group settings not found")
@@ -31,10 +46,12 @@ var ErrInvalidLocationReference = errors.New("default Location reference is unkn
 var ErrInvalidSettingsPatch = errors.New("group settings patch must contain a supported field")
 
 type SettingsPatch struct {
-	MeetCompleteTemplate      *string
-	ClearMeetCompleteTemplate bool
-	DefaultLocationID         *string
-	ClearDefaultLocation      bool
+	MeetCompleteTemplate                 *string
+	ClearMeetCompleteTemplate            bool
+	DefaultLocationID                    *string
+	ClearDefaultLocation                 bool
+	AutomaticMeetCompletionSchedule      *AutomaticMeetCompletionSchedule
+	ClearAutomaticMeetCompletionSchedule bool
 }
 
 type settingsStore interface {
@@ -198,7 +215,7 @@ func decodeSettingsPatch(r *http.Request) (SettingsPatch, error) {
 		return SettingsPatch{}, ErrInvalidSettingsPatch
 	}
 	for field := range input {
-		if field != "meet_complete_template" && field != "default_location_id" {
+		if field != "meet_complete_template" && field != "default_location_id" && field != "automatic_meet_completion_schedule" {
 			return SettingsPatch{}, ErrInvalidSettingsPatch
 		}
 	}
@@ -226,7 +243,171 @@ func decodeSettingsPatch(r *http.Request) (SettingsPatch, error) {
 			patch.DefaultLocationID = &locationID
 		}
 	}
+	if raw, exists := input["automatic_meet_completion_schedule"]; exists {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			patch.ClearAutomaticMeetCompletionSchedule = true
+		} else {
+			schedule, err := decodeAutomaticMeetCompletionSchedule(raw)
+			if err != nil {
+				return SettingsPatch{}, err
+			}
+			patch.AutomaticMeetCompletionSchedule = &schedule
+		}
+	}
 	return patch, nil
+}
+
+func decodeAutomaticMeetCompletionSchedule(raw json.RawMessage) (AutomaticMeetCompletionSchedule, error) {
+	var input map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &input); err != nil || input == nil {
+		return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule must be an object or null")
+	}
+	allowed := map[string]bool{
+		"frequency": true, "interval": true, "time": true, "timezone": true,
+		"weekdays": true, "month_day": true, "weekday": true, "nth": true, "month": true,
+	}
+	for field := range input {
+		if !allowed[field] {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule contains unknown field " + field)
+		}
+	}
+
+	var schedule AutomaticMeetCompletionSchedule
+	if err := json.Unmarshal(input["frequency"], &schedule.Frequency); err != nil || schedule.Frequency == "" {
+		return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.frequency is required")
+	}
+	schedule.Interval = 1
+	if rawInterval, exists := input["interval"]; exists {
+		if err := json.Unmarshal(rawInterval, &schedule.Interval); err != nil || schedule.Interval < 1 {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.interval must be an integer at least 1")
+		}
+	}
+	if err := json.Unmarshal(input["time"], &schedule.Time); err != nil || !validWallClockTime(schedule.Time) {
+		return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.time must be a 24-hour HH:MM value")
+	}
+	if err := json.Unmarshal(input["timezone"], &schedule.Timezone); err != nil || !validIANATimezone(schedule.Timezone) {
+		return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.timezone must be a valid IANA timezone")
+	}
+
+	_, hasWeekdays := input["weekdays"]
+	if rawWeekdays, exists := input["weekdays"]; exists {
+		if bytes.Equal(bytes.TrimSpace(rawWeekdays), []byte("null")) {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.weekdays must be an integer array")
+		}
+		if err := json.Unmarshal(rawWeekdays, &schedule.Weekdays); err != nil {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.weekdays must be an integer array")
+		}
+	}
+	_, hasMonthDay := input["month_day"]
+	if rawMonthDay, exists := input["month_day"]; exists {
+		value, err := decodeScheduleInt(rawMonthDay)
+		if err != nil {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.month_day must be an integer")
+		}
+		schedule.MonthDay = &value
+	}
+	_, hasWeekday := input["weekday"]
+	if rawWeekday, exists := input["weekday"]; exists {
+		value, err := decodeScheduleInt(rawWeekday)
+		if err != nil {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.weekday must be an integer")
+		}
+		schedule.Weekday = &value
+	}
+	_, hasNth := input["nth"]
+	if rawNth, exists := input["nth"]; exists {
+		value, err := decodeScheduleInt(rawNth)
+		if err != nil {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.nth must be an integer")
+		}
+		schedule.Nth = &value
+	}
+	_, hasMonth := input["month"]
+	if rawMonth, exists := input["month"]; exists {
+		value, err := decodeScheduleInt(rawMonth)
+		if err != nil {
+			return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.month must be an integer")
+		}
+		schedule.Month = &value
+	}
+
+	switch schedule.Frequency {
+	case "daily":
+		if hasWeekdays || hasMonthDay || hasWeekday || hasNth || hasMonth {
+			return AutomaticMeetCompletionSchedule{}, errors.New("daily schedule cannot contain weekday or month fields")
+		}
+	case "weekly":
+		if len(schedule.Weekdays) == 0 {
+			return AutomaticMeetCompletionSchedule{}, errors.New("weekly schedule requires weekdays")
+		}
+		seen := map[int]bool{}
+		for _, weekday := range schedule.Weekdays {
+			if weekday < 0 || weekday > 6 || seen[weekday] {
+				return AutomaticMeetCompletionSchedule{}, errors.New("weekdays must contain unique integers from 0 through 6")
+			}
+			seen[weekday] = true
+		}
+		if hasMonthDay || hasWeekday || hasNth || hasMonth {
+			return AutomaticMeetCompletionSchedule{}, errors.New("weekly schedule has invalid month or weekday fields")
+		}
+	case "monthly":
+		if schedule.MonthDay != nil {
+			if *schedule.MonthDay < 1 || *schedule.MonthDay > 31 || schedule.Weekday != nil || schedule.Nth != nil || schedule.Month != nil {
+				return AutomaticMeetCompletionSchedule{}, errors.New("monthly schedule requires month_day or weekday plus nth")
+			}
+		} else {
+			if schedule.Weekday == nil || schedule.Nth == nil || *schedule.Weekday < 0 || *schedule.Weekday > 6 || (*schedule.Nth != -1 && (*schedule.Nth < 1 || *schedule.Nth > 5)) || schedule.Month != nil {
+				return AutomaticMeetCompletionSchedule{}, errors.New("monthly schedule requires month_day or weekday plus nth")
+			}
+		}
+		if hasWeekdays {
+			return AutomaticMeetCompletionSchedule{}, errors.New("monthly schedule cannot contain weekdays")
+		}
+	case "yearly":
+		if schedule.Month == nil || *schedule.Month < 1 || *schedule.Month > 12 {
+			return AutomaticMeetCompletionSchedule{}, errors.New("yearly schedule requires month from 1 through 12")
+		}
+		if hasWeekdays {
+			return AutomaticMeetCompletionSchedule{}, errors.New("yearly schedule cannot contain weekdays")
+		}
+		if schedule.MonthDay != nil {
+			if *schedule.MonthDay < 1 || *schedule.MonthDay > 31 || schedule.Weekday != nil || schedule.Nth != nil {
+				return AutomaticMeetCompletionSchedule{}, errors.New("yearly schedule requires month_day or weekday plus nth")
+			}
+		} else if schedule.Weekday == nil || schedule.Nth == nil || *schedule.Weekday < 0 || *schedule.Weekday > 6 || (*schedule.Nth != -1 && (*schedule.Nth < 1 || *schedule.Nth > 5)) {
+			return AutomaticMeetCompletionSchedule{}, errors.New("yearly schedule requires month_day or weekday plus nth")
+		}
+	default:
+		return AutomaticMeetCompletionSchedule{}, errors.New("automatic_meet_completion_schedule.frequency must be daily, weekly, monthly or yearly")
+	}
+	return schedule, nil
+}
+
+func decodeScheduleInt(raw json.RawMessage) (int, error) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return 0, errors.New("schedule integer cannot be null")
+	}
+	var value int
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return 0, err
+	}
+	return value, nil
+}
+
+func validWallClockTime(value string) bool {
+	if len(value) != 5 || value[2] != ':' {
+		return false
+	}
+	parsed, err := time.Parse("15:04", value)
+	return err == nil && parsed.Format("15:04") == value
+}
+
+func validIANATimezone(value string) bool {
+	if value == "" || value == "Local" || strings.Contains(value, "\\") {
+		return false
+	}
+	_, err := time.LoadLocation(value)
+	return err == nil
 }
 
 func writeSettingsJSON(w http.ResponseWriter, status int, settings Settings) {

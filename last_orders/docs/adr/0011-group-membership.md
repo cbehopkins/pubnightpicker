@@ -231,7 +231,7 @@ V1 implementation surfaces are:
 
 1. `default_location_id`
 2. Automatic Meet creation schedule
-3. Automatic Meet completion schedule
+3. `automatic_meet_completion_schedule`
 4. Mailing-list address for notifications
 
 The future-facing property inventory is extensible rather than fully implemented:
@@ -265,9 +265,9 @@ Illustrative shape:
 }
 ```
 
-The schedule fields are placeholders until their exact schema has been checked against existing behaviour and requirements.
+The implemented automatic Meet completion schedule is a typed object stored on the Group document under `automatic_meet_completion_schedule`. It supports daily, weekly, monthly and yearly recurrence, an interval, an `HH:MM` wall-clock time and an IANA timezone. `null` removes the stored field and disables auto-completion for that Group; omitted properties remain unchanged under merge-patch semantics. Settings writes reconcile durable `autocomplete.group.{group_id}` timers but do not trigger immediate discovery or poll completion. Existing schedules are manual rollout seeds; a missing schedule is disabled, and the implementation must not add a global timer after rollout.
 
-V1 uses `Europe/London` as the Meet date boundary. Per-Group timezone configuration is explicitly deferred to V3 or a similarly distant future iteration.
+V1 uses `Europe/London` as the Meet date boundary. Each configured Group schedule may override the wall-clock timezone for auto-completion deadlines.
 
 The API must validate `default_location_id` against an existing, non-tombstoned
 Location. A Group's default Location is a preference for Venue discovery and

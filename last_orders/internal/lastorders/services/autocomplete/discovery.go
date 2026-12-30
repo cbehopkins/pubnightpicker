@@ -20,20 +20,20 @@ type DiscoveryHandler struct {
 	Logger *slog.Logger
 }
 
-func (handler DiscoveryHandler) Handle(ctx context.Context, truth truths.DailyPollAutoCompleteDue) cellar.Result {
+func (handler DiscoveryHandler) Handle(ctx context.Context, truth truths.ScheduledPollAutoCompleteDiscovery) cellar.Result {
 	if handler.Source == nil {
 		return cellar.ErrorResult{Message: "autocomplete source is nil"}
 	}
-	if truth.ObservedOn == "" {
+	if truth.GroupID == "" || truth.ObservedOn == "" {
 		return cellar.Complete{}
 	}
-	docs, err := handler.Source.ListOpenPollsThrough(ctx, truth.ObservedOn)
+	docs, err := handler.Source.ListOpenPollsThrough(ctx, truth.GroupID, truth.ObservedOn)
 	if err != nil {
 		return cellar.ErrorResult{Message: "list eligible polls", Err: err}
 	}
 	requests := make([]cellar.CellRequest, 0, len(docs))
 	for _, doc := range docs {
-		pollTruth, err := discoveredTruth(doc, truth.ObservedOn)
+		pollTruth, err := discoveredTruth(doc, truth.GroupID, truth.ObservedOn)
 		if err != nil {
 			return cellar.ErrorResult{Message: "decode eligible poll", Err: err}
 		}
@@ -53,7 +53,7 @@ func (handler DiscoveryHandler) Handle(ctx context.Context, truth truths.DailyPo
 	return cellar.Complete{NewCells: requests}
 }
 
-func discoveredTruth(doc Document, observedOn string) (truths.PollAutoCompletionDue, error) {
+func discoveredTruth(doc Document, groupID, observedOn string) (truths.PollAutoCompletionDue, error) {
 	if doc.ID == "" {
 		return truths.PollAutoCompletionDue{}, fmt.Errorf("poll document is nil")
 	}
@@ -67,6 +67,6 @@ func discoveredTruth(doc Document, observedOn string) (truths.PollAutoCompletion
 		return truths.PollAutoCompletionDue{}, fmt.Errorf("poll %q is already complete", doc.ID)
 	}
 	return truths.PollAutoCompletionDue{Poll: truths.PollAutoCompletionSnapshot{
-		PollID: doc.ID, PollDate: date, Completed: completed, VenueIDs: venueIDs(doc.Data["pubs"]), ObservedOn: observedOn,
+		GroupID: groupID, PollID: doc.ID, PollDate: date, Completed: completed, VenueIDs: venueIDs(doc.Data["pubs"]), ObservedOn: observedOn,
 	}}, nil
 }

@@ -32,6 +32,12 @@ func (store *settingsTestStore) Patch(_ context.Context, _ string, patch Setting
 	if patch.MeetCompleteTemplate != nil {
 		store.settings.MeetCompleteTemplate = patch.MeetCompleteTemplate
 	}
+	if patch.AutomaticMeetCompletionSchedule != nil {
+		store.settings.AutomaticMeetCompletionSchedule = patch.AutomaticMeetCompletionSchedule
+	}
+	if patch.ClearAutomaticMeetCompletionSchedule {
+		store.settings.AutomaticMeetCompletionSchedule = nil
+	}
 	if patch.DefaultLocationID != nil {
 		store.settings.DefaultLocationID = patch.DefaultLocationID
 	}
@@ -119,6 +125,103 @@ func TestGroupSettingsPatchSetsDefaultLocationAndPreservesTemplate(t *testing.T)
 	}
 	if got.MeetCompleteTemplate == nil || *got.MeetCompleteTemplate != "Existing template" {
 		t.Fatalf("template = %#v, want preserved template", got.MeetCompleteTemplate)
+	}
+}
+
+func TestGroupSettingsPatchSetsWeeklyAutomaticCompletionSchedule(t *testing.T) {
+	store := &settingsTestStore{allowed: true}
+	mux := http.NewServeMux()
+	(&Endpoint{Settings: store, Auth: settingsTestVerifier{}}).Register(mux)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/groups/group-a/settings", strings.NewReader(`{"automatic_meet_completion_schedule":{"frequency":"weekly","interval":2,"weekdays":[0,2],"time":"16:30","timezone":"Europe/London"}}`))
+	request.Header.Set("Authorization", "Bearer test-token")
+	request.Header.Set("Content-Type", "application/merge-patch+json")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	var got Settings
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AutomaticMeetCompletionSchedule == nil {
+		t.Fatal("automatic_meet_completion_schedule = nil, want schedule")
+	}
+	schedule := got.AutomaticMeetCompletionSchedule
+	if schedule.Frequency != "weekly" || schedule.Interval != 2 || schedule.Time != "16:30" || schedule.Timezone != "Europe/London" {
+		t.Fatalf("schedule = %#v", schedule)
+	}
+	if len(schedule.Weekdays) != 2 || schedule.Weekdays[0] != 0 || schedule.Weekdays[1] != 2 {
+		t.Fatalf("weekdays = %#v, want [0 2]", schedule.Weekdays)
+	}
+}
+
+func TestGroupSettingsPatchRemovesScheduleAndPreservesTemplate(t *testing.T) {
+	store := &settingsTestStore{
+		allowed: true,
+		settings: Settings{
+			MeetCompleteTemplate: ptr("Existing template"),
+			AutomaticMeetCompletionSchedule: &AutomaticMeetCompletionSchedule{
+				Frequency: "daily", Interval: 1, Time: "16:00", Timezone: "Europe/London",
+			},
+		},
+	}
+	mux := http.NewServeMux()
+	(&Endpoint{Settings: store, Auth: settingsTestVerifier{}}).Register(mux)
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/groups/group-a/settings", strings.NewReader(`{"automatic_meet_completion_schedule":null}`))
+	request.Header.Set("Authorization", "Bearer test-token")
+	request.Header.Set("Content-Type", "application/merge-patch+json")
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body.String())
+	}
+	var got Settings
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AutomaticMeetCompletionSchedule != nil {
+		t.Fatalf("automatic_meet_completion_schedule = %#v, want omitted", got.AutomaticMeetCompletionSchedule)
+	}
+	if got.MeetCompleteTemplate == nil || *got.MeetCompleteTemplate != "Existing template" {
+		t.Fatalf("template = %#v, want preserved", got.MeetCompleteTemplate)
+	}
+}
+
+func TestGroupSettingsPatchRejectsInvalidAutomaticCompletionSchedules(t *testing.T) {
+	cases := map[string]string{
+		"unknown field":                 `{"automatic_meet_completion_schedule":{"frequency":"daily","time":"16:00","timezone":"UTC","start_date":"2026-01-01"}}`,
+		"invalid frequency":             `{"automatic_meet_completion_schedule":{"frequency":"hourly","time":"16:00","timezone":"UTC"}}`,
+		"invalid time":                  `{"automatic_meet_completion_schedule":{"frequency":"daily","time":"24:00","timezone":"UTC"}}`,
+		"invalid timezone":              `{"automatic_meet_completion_schedule":{"frequency":"daily","time":"16:00","timezone":"Mars/Olympus"}}`,
+		"weekly missing weekdays":       `{"automatic_meet_completion_schedule":{"frequency":"weekly","time":"16:00","timezone":"UTC"}}`,
+		"daily extra weekday":           `{"automatic_meet_completion_schedule":{"frequency":"daily","time":"16:00","timezone":"UTC","weekdays":[0]}}`,
+		"monthly missing selector":      `{"automatic_meet_completion_schedule":{"frequency":"monthly","time":"16:00","timezone":"UTC"}}`,
+		"monthly conflicting selectors": `{"automatic_meet_completion_schedule":{"frequency":"monthly","time":"16:00","timezone":"UTC","month_day":15,"weekday":0,"nth":1}}`,
+		"yearly missing month":          `{"automatic_meet_completion_schedule":{"frequency":"yearly","time":"16:00","timezone":"UTC","month_day":15}}`,
+	}
+
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := &settingsTestStore{allowed: true}
+			mux := http.NewServeMux()
+			(&Endpoint{Settings: store, Auth: settingsTestVerifier{}}).Register(mux)
+			request := httptest.NewRequest(http.MethodPatch, "/api/groups/group-a/settings", strings.NewReader(body))
+			request.Header.Set("Authorization", "Bearer test-token")
+			request.Header.Set("Content-Type", "application/merge-patch+json")
+			response := httptest.NewRecorder()
+			mux.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body=%s", response.Code, response.Body.String())
+			}
+			if !strings.Contains(response.Body.String(), `"code":"invalid_settings"`) {
+				t.Fatalf("body = %s, want invalid_settings", response.Body.String())
+			}
+		})
 	}
 }
 
