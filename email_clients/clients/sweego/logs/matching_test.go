@@ -1,7 +1,6 @@
 package logs
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
@@ -151,7 +150,7 @@ func TestHeaderValue(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			got, ok := HeaderValue(test.headers, sweego.PubnightMessageIDHeader)
-			if !reflect.DeepEqual([]any{got, ok}, []any{test.want, test.wantOK}) {
+			if got != test.want || ok != test.wantOK {
 				t.Fatalf("HeaderValue() = %q, %v; want %q, %v", got, ok, test.want, test.wantOK)
 			}
 		})

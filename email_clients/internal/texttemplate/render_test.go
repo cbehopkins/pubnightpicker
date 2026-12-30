@@ -2,7 +2,6 @@ package texttemplate
 
 import (
 	"maps"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -14,7 +13,7 @@ func TestRender(t *testing.T) {
 	if err != nil || got != "A&B <Guest> A&B <Guest> 3 true" {
 		t.Fatalf("Render = %q, %v", got, err)
 	}
-	if !reflect.DeepEqual(variables, before) {
+	if !maps.Equal(variables, before) {
 		t.Fatal("rendering changed variables")
 	}
 	if got, err := Render("literal text", nil); err != nil || got != "literal text" {

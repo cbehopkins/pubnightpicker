@@ -1,7 +1,8 @@
 package clients
 
 import (
-	"reflect"
+	"maps"
+	"slices"
 	"testing"
 )
 
@@ -49,11 +50,39 @@ func TestPrepareDryRun(t *testing.T) {
 			if email.Headers["x-dry-run"] != "false" || email.Headers[DryRunHeader] != "" || email.Variables[NotificationPrefixVariable] != "wrong" || email.To[0].Variables[NotificationPrefixVariable] != "override" {
 				t.Fatal("caller input mutated")
 			}
-			if again := PrepareDryRun(prepared, dryRun); !reflect.DeepEqual(again, prepared) {
+			if again := PrepareDryRun(prepared, dryRun); !emailsEqual(again, prepared) {
 				t.Fatal("preparation is not idempotent")
 			}
 		}
 	}
+}
+
+func anyVariablesEqual(left, right map[string]any) bool {
+	return maps.EqualFunc(left, right, func(leftValue, rightValue any) bool {
+		if leftString, ok := leftValue.(string); ok {
+			rightString, rightOK := rightValue.(string)
+			return rightOK && leftString == rightString
+		}
+		if leftBool, ok := leftValue.(bool); ok {
+			rightBool, rightOK := rightValue.(bool)
+			return rightOK && leftBool == rightBool
+		}
+		return leftValue == rightValue
+	})
+}
+
+func recipientsEqual(left, right Recipient) bool {
+	return left.Address == right.Address && anyVariablesEqual(left.Variables, right.Variables)
+}
+
+func emailsEqual(left, right Email) bool {
+	return left.From == right.From &&
+		slices.EqualFunc(left.To, right.To, recipientsEqual) &&
+		left.Subject == right.Subject &&
+		left.TemplateID == right.TemplateID &&
+		left.Text == right.Text &&
+		anyVariablesEqual(left.Variables, right.Variables) &&
+		maps.Equal(left.Headers, right.Headers)
 }
 
 func TestPrepareDryRunPreservesRawEndpointSelection(t *testing.T) {
@@ -63,7 +92,7 @@ func TestPrepareDryRunPreservesRawEndpointSelection(t *testing.T) {
 		if len(prepared.Variables) != 0 || len(prepared.To[0].Variables) != 0 {
 			t.Fatal("raw send gained template variables")
 		}
-		if !dryRun && !reflect.DeepEqual(prepared, email) {
+		if !dryRun && !emailsEqual(prepared, email) {
 			t.Fatal("normal raw email changed")
 		}
 	}
