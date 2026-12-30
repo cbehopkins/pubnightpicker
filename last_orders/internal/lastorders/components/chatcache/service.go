@@ -35,6 +35,9 @@ type Service struct {
 	hub                    *sse.Hub
 	lifecycle              *projectionlifecycle.Lifecycle[chatScope, chatLifecycleChange]
 	mu                     sync.Mutex
+	streamDone             chan struct{}
+	closeDone              chan struct{}
+	streamCleanup          sync.WaitGroup
 	streamCount            int
 	streamCounts           map[string]int
 	closed                 bool
@@ -57,6 +60,7 @@ func NewService(store *Store, source Source, hub *sse.Hub, logger *slog.Logger, 
 	}
 	service := &Service{
 		store: store, logger: logger, now: now, hub: hub,
+		streamDone: make(chan struct{}), closeDone: make(chan struct{}),
 		streamCounts: make(map[string]int), capacityApproachLogged: make(map[string]bool),
 	}
 	lifecycle, err := projectionlifecycle.New(projectionlifecycle.Config[chatScope, chatLifecycleChange]{
@@ -211,27 +215,23 @@ func (s *Service) AcceptStream(ctx context.Context, scopeType, scopeID string) e
 	s.streamCount++
 	s.streamCounts[owner]++
 	count := s.streamCount
+	s.streamCleanup.Add(1)
 	s.mu.Unlock()
 	if !entry.Touch() {
-		s.rollbackStream(owner)
+		s.releaseStream(scope, owner)
+		s.streamCleanup.Done()
 		return ErrUnavailable
 	}
 	s.logCapacityApproach("stream", StreamLimit, count)
-	go func() { <-ctx.Done(); s.ReleaseStream(scopeType, scopeID, owner) }()
+	go func() {
+		defer s.streamCleanup.Done()
+		select {
+		case <-ctx.Done():
+		case <-s.streamDone:
+		}
+		s.releaseStream(scope, owner)
+	}()
 	return nil
-}
-
-func (s *Service) rollbackStream(owner string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.streamCounts[owner] > 1 {
-		s.streamCounts[owner]--
-	} else {
-		delete(s.streamCounts, owner)
-	}
-	if s.streamCount > 0 {
-		s.streamCount--
-	}
 }
 
 func (s *Service) logCapacityApproach(resource string, limit, count int) {
@@ -257,7 +257,7 @@ func (s *Service) logCapacityApproach(resource string, limit, count int) {
 	s.logger.Warn("chat capacity approaching", "resource", resource, "limit", limit, "current_count", count)
 }
 
-func (s *Service) ReleaseStream(scopeType, scopeID, owner string) {
+func (s *Service) releaseStream(scope chatScope, owner string) {
 	s.mu.Lock()
 	count := s.streamCounts[owner]
 	if count == 0 {
@@ -273,9 +273,10 @@ func (s *Service) ReleaseStream(scopeType, scopeID, owner string) {
 	} else {
 		s.streamCounts[owner] = count - 1
 	}
+	touch := last && !s.closed
 	s.mu.Unlock()
-	if last {
-		entry, ok := s.lifecycle.Lookup(chatScope{scopeType: scopeType, scopeID: scopeID})
+	if touch {
+		entry, ok := s.lifecycle.Lookup(scope)
 		if ok && entry.Owner() == owner {
 			entry.Touch()
 		}
@@ -289,14 +290,17 @@ func (s *Service) EvictExpired(ctx context.Context, now time.Time) error {
 func (s *Service) Close() {
 	s.mu.Lock()
 	if s.closed {
+		closeDone := s.closeDone
 		s.mu.Unlock()
+		<-closeDone
 		return
 	}
 	s.closed = true
-	s.streamCount = 0
-	s.streamCounts = make(map[string]int)
+	close(s.streamDone)
 	s.mu.Unlock()
+	s.streamCleanup.Wait()
 	s.lifecycle.Close()
+	close(s.closeDone)
 }
 
 type chatLifecycleSource struct{ source Source }

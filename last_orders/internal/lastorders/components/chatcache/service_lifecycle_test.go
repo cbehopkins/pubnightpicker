@@ -96,11 +96,8 @@ func TestChatScopeExpiryIsFixedAtSixHours(t *testing.T) {
 	if err := service.AcceptStream(streamContext, "global", "main"); err != nil {
 		t.Fatalf("accept stream before fixed expiry: %v", err)
 	}
-	entry, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: "main"})
-	if !ok {
-		t.Fatal("admitted scope was not found")
-	}
-	service.ReleaseStream("global", "main", entry.Owner())
+	cancelStream()
+	waitForStreamCleanup(t, service)
 	if _, _, _, err := service.Newest(ctx, "global", "main"); err != nil {
 		t.Fatalf("read scope before its fixed expiry: %v", err)
 	}
@@ -294,12 +291,8 @@ func TestFinalStreamDisconnectUpdatesScopeRecency(t *testing.T) {
 	}
 
 	instant = time.Date(2026, 12, 2, 13, 0, 0, 0, time.UTC)
-	entry, ok := service.lifecycle.Lookup(chatScope{scopeType: "global", scopeID: scopeID(0)})
-	if !ok {
-		t.Fatal("streamed scope was not found before disconnect")
-	}
-	service.ReleaseStream("global", scopeID(0), entry.Owner())
 	cancelStream()
+	waitForStreamCleanup(t, service)
 
 	instant = instant.Add(time.Second)
 	if _, _, _, err := service.Newest(t.Context(), "global", scopeID(ScopeLimit)); err != nil {
@@ -353,6 +346,124 @@ func TestStreamLimitRejectsConnection101(t *testing.T) {
 	}
 	for _, cancelStream := range cancels {
 		cancelStream()
+	}
+	waitForStreamCleanup(t, service)
+}
+
+func TestCloseCleansAcceptedStreamsWithoutRequestCancellation(t *testing.T) {
+	service := newLifecycleTestService(t, fixedBaselineSource{})
+	if _, _, _, err := service.Newest(t.Context(), "global", "main"); err != nil {
+		t.Fatalf("admit chat scope: %v", err)
+	}
+
+	streamContext, cancelStream := context.WithCancel(t.Context())
+	t.Cleanup(cancelStream)
+	for range 2 {
+		if err := service.AcceptStream(streamContext, "global", "main"); err != nil {
+			t.Fatalf("accept stream: %v", err)
+		}
+	}
+
+	service.Close()
+	if err := streamContext.Err(); err != nil {
+		t.Fatalf("service close cancelled request context: %v", err)
+	}
+	waitForStreamCleanup(t, service)
+	if service.streamCount != 0 {
+		t.Errorf("stream count after close=%d, want 0", service.streamCount)
+	}
+}
+
+func TestConcurrentStreamAdmissionAndClose(t *testing.T) {
+	service := newLifecycleTestService(t, fixedBaselineSource{})
+	if _, _, _, err := service.Newest(t.Context(), "global", "main"); err != nil {
+		t.Fatalf("admit chat scope: %v", err)
+	}
+
+	const admissions = 20
+	start := make(chan struct{})
+	results := make(chan error, admissions)
+	var callers sync.WaitGroup
+	for range admissions {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			<-start
+			results <- service.AcceptStream(t.Context(), "global", "main")
+		}()
+	}
+	close(start)
+	service.Close()
+	callers.Wait()
+	close(results)
+	for err := range results {
+		if err != nil && !errors.Is(err, ErrUnavailable) {
+			t.Errorf("AcceptStream during close error=%v, want nil or unavailable", err)
+		}
+	}
+	waitForStreamCleanup(t, service)
+	if service.streamCount != 0 {
+		t.Errorf("stream count after concurrent close=%d, want 0", service.streamCount)
+	}
+}
+
+func TestMultipleStreamsForOwnerAreReleasedByCancellation(t *testing.T) {
+	service := newLifecycleTestService(t, fixedBaselineSource{})
+	if _, _, _, err := service.Newest(t.Context(), "global", "main"); err != nil {
+		t.Fatalf("admit chat scope: %v", err)
+	}
+
+	cancels := make([]context.CancelFunc, 0, 2)
+	for range 2 {
+		streamContext, cancelStream := context.WithCancel(t.Context())
+		cancels = append(cancels, cancelStream)
+		if err := service.AcceptStream(streamContext, "global", "main"); err != nil {
+			t.Fatalf("accept stream: %v", err)
+		}
+	}
+	for _, cancelStream := range cancels {
+		cancelStream()
+	}
+	waitForStreamCleanup(t, service)
+	if service.streamCount != 0 {
+		t.Errorf("stream count after cancelling both admissions=%d, want 0", service.streamCount)
+	}
+}
+
+func newLifecycleTestService(t *testing.T, source Source) *Service {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	base, err := basestore.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewService(store, source, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(service.Close)
+	return service
+}
+
+func waitForStreamCleanup(t *testing.T, service *Service) {
+	t.Helper()
+	cleaned := make(chan struct{})
+	go func() {
+		service.streamCleanup.Wait()
+		close(cleaned)
+	}()
+	select {
+	case <-cleaned:
+	case <-time.After(time.Second):
+		t.Fatal("accepted stream cleanup did not finish")
 	}
 }
 
