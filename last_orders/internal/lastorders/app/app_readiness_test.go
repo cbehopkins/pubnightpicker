@@ -109,7 +109,7 @@ func (source *neverReadySource) WatchEndpoints(ctx context.Context) (notificatio
 	return blockedStream{ctx: ctx}, nil
 }
 
-func (neverReadySource) DeactivateEndpoint(context.Context, string, string) error { return nil }
+func (*neverReadySource) DeactivateEndpoint(context.Context, string, string) error { return nil }
 
 type blockedStream struct{ ctx context.Context }
 
@@ -120,9 +120,9 @@ func (s blockedStream) Next() ([]notificationprofile.Change, error) {
 
 func (blockedStream) Stop() {}
 
-type persistenceFailureSource struct{ neverReadySource }
+type persistenceFailureSource struct{ *neverReadySource }
 
-func (persistenceFailureSource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+func (*persistenceFailureSource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
 	return &projectionRemovalStream{blockedStream: blockedStream{ctx: ctx}}, nil
 }
 
@@ -145,7 +145,7 @@ func (stream *projectionRemovalStream) Next() ([]notificationprofile.Change, err
 func TestRunFailsOnProjectionPersistenceErrorBeforeReadiness(t *testing.T) {
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "projection-failure.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Logger = testLogger()
-	cfg.NotificationProfileSource = &persistenceFailureSource{}
+	cfg.NotificationProfileSource = &persistenceFailureSource{neverReadySource: &neverReadySource{}}
 	application := newApp(t, cfg)
 	defer application.Close()
 	db, err := sql.Open("sqlite", cfg.DBPath)
