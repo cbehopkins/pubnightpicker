@@ -161,7 +161,7 @@ func main() {
 		}
 		logger.Info("local SQLite database reset complete", "db_path", *dbPath)
 	}
-	application, err := app.New(app.Config{
+	application, err := app.NewWithContext(ctx, app.Config{
 		Component:               component,
 		DBPath:                  *dbPath,
 		PollDelay:               *pollDelay,

@@ -280,7 +280,23 @@ type App struct {
 	acceptingWork               bool
 }
 
+// New constructs an application using a background context for startup.
 func New(cfg Config) (application *App, err error) {
+	return NewWithContext(context.Background(), cfg)
+}
+
+func startupContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("app startup: %w", err)
+	}
+	return nil
+}
+
+// NewWithContext constructs an application using ctx for startup operations.
+func NewWithContext(ctx context.Context, cfg Config) (application *App, err error) {
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
+	}
 	if cfg.Component == "" {
 		cfg.Component = "all"
 	}
@@ -363,7 +379,7 @@ func New(cfg Config) (application *App, err error) {
 			return nil, err
 		}
 		if cfg.AuthVerifier == nil {
-			cfg.AuthVerifier, err = firebaseauth.New(context.Background(), cfg.AuthProjectID, cfg.AllowAuthEmulator, firebaseOptions...)
+			cfg.AuthVerifier, err = firebaseauth.New(ctx, cfg.AuthProjectID, cfg.AllowAuthEmulator, firebaseOptions...)
 			if err != nil {
 				return nil, err
 			}
@@ -406,7 +422,7 @@ func New(cfg Config) (application *App, err error) {
 			firestoreOptions = append(firestoreOptions, option.WithGRPCDialOption(grpc.WithContextDialer(dialFirestoreIPv4)))
 			cfg.Logger.Info("forcing Firestore gRPC connections to IPv4", "network", "tcp4")
 		}
-		firestoreClient, err = firestore.NewClient(context.Background(), cfg.FirestoreProjectID, firestoreOptions...)
+		firestoreClient, err = firestore.NewClient(ctx, cfg.FirestoreProjectID, firestoreOptions...)
 		if err != nil {
 			return nil, fmt.Errorf("init firestore client: %w", err)
 		}
@@ -654,6 +670,9 @@ func New(cfg Config) (application *App, err error) {
 			application = nil
 			return nil, err
 		}
+		if err := startupContextError(ctx); err != nil {
+			return nil, err
+		}
 		cleanup = nil
 		return application, nil
 	}
@@ -742,7 +761,7 @@ func New(cfg Config) (application *App, err error) {
 		if err != nil {
 			return nil, err
 		}
-		resolveCtx, cancelResolve := context.WithTimeout(context.Background(), 30*time.Second)
+		resolveCtx, cancelResolve := context.WithTimeout(ctx, 30*time.Second)
 		fallbackDate := cfg.Clock.Now().In(recurrenceService.Location()).Format(time.DateOnly)
 		pollsSince, err = scope.ResolvePollsSince(resolveCtx, cfg.PollsSince, fallbackDate)
 		cancelResolve()
@@ -859,7 +878,7 @@ func New(cfg Config) (application *App, err error) {
 	if adminDeleteRepository != nil {
 		adminDeleteAuth := cfg.AdminDeleteAuthClient
 		if cfg.AdminDeleteEnabled && !cfg.AdminDeleteDryRun && cfg.EnableRealAuthDelete && adminDeleteAuth == nil {
-			adminDeleteAuth, err = admindeletesvc.NewFirebaseAuthClient(context.Background(), cfg.AuthProjectID, cfg.AllowAuthEmulator, firebaseOptions...)
+			adminDeleteAuth, err = admindeletesvc.NewFirebaseAuthClient(ctx, cfg.AuthProjectID, cfg.AllowAuthEmulator, firebaseOptions...)
 			if err != nil {
 				return nil, err
 			}
@@ -940,6 +959,9 @@ func New(cfg Config) (application *App, err error) {
 		if err := check(baseStore); err != nil {
 			return nil, fmt.Errorf("startup component check failed: %w", err)
 		}
+	}
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
 	}
 
 	truths.PollOpenedRegistry.Register(polls.HandlerPollOpened)
@@ -1311,6 +1333,9 @@ func New(cfg Config) (application *App, err error) {
 		}
 	}
 
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
+	}
 	cleanup = nil
 	return application, nil
 }
@@ -2219,7 +2244,7 @@ func (a *App) awaitGroupProjection(ctx context.Context) error {
 	a.groupCacheStartMu.Lock()
 	var startErr error
 	if !a.groupCacheStarted {
-		startErr = a.groupCacheListener.Start(context.Background())
+		startErr = a.groupCacheListener.Start(ctx)
 		if startErr == nil {
 			a.groupCacheStarted = true
 		}
