@@ -3,6 +3,8 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/app"
+	"last_orders/internal/lastorders/basestore"
 	"last_orders/internal/lastorders/components/firebaseidempotency/firebaseidempotencytest"
 	"last_orders/internal/lastorders/components/notificationprofile"
 
@@ -78,6 +81,32 @@ func TestFirebaseClientCredentials(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNewWithContextHonorsCancellationDuringConstructionAndCleansUp(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cancelled-startup.db")
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg := testConfig(t, dbPath, firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
+	cfg.StartupComponentChecks = []func(*basestore.Store) error{
+		func(*basestore.Store) error {
+			cancel()
+			return nil
+		},
+	}
+
+	application, err := app.NewWithContext(ctx, cfg)
+	if err == nil {
+		if closeErr := application.Close(); closeErr != nil {
+			t.Fatalf("close unexpectedly constructed app: %v", closeErr)
+		}
+		t.Fatal("NewWithContext() error = nil, want startup cancellation")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("NewWithContext() error = %v, want context.Canceled", err)
+	}
+	if err := os.Remove(dbPath); err != nil {
+		t.Fatalf("remove database after cancelled construction: %v", err)
 	}
 }
 
