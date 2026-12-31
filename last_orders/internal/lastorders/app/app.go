@@ -285,10 +285,17 @@ func New(cfg Config) (application *App, err error) {
 	return NewWithContext(context.Background(), cfg)
 }
 
+func startupContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("app startup: %w", err)
+	}
+	return nil
+}
+
 // NewWithContext constructs an application using ctx for startup operations.
 func NewWithContext(ctx context.Context, cfg Config) (application *App, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("app startup: %w", err)
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
 	}
 	if cfg.Component == "" {
 		cfg.Component = "all"
@@ -663,8 +670,8 @@ func NewWithContext(ctx context.Context, cfg Config) (application *App, err erro
 			application = nil
 			return nil, err
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("app startup: %w", err)
+		if err := startupContextError(ctx); err != nil {
+			return nil, err
 		}
 		cleanup = nil
 		return application, nil
@@ -953,8 +960,8 @@ func NewWithContext(ctx context.Context, cfg Config) (application *App, err erro
 			return nil, fmt.Errorf("startup component check failed: %w", err)
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("app startup: %w", err)
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
 	}
 
 	truths.PollOpenedRegistry.Register(polls.HandlerPollOpened)
@@ -1326,8 +1333,8 @@ func NewWithContext(ctx context.Context, cfg Config) (application *App, err erro
 		}
 	}
 
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("app startup: %w", err)
+	if err := startupContextError(ctx); err != nil {
+		return nil, err
 	}
 	cleanup = nil
 	return application, nil
