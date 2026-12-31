@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,7 +40,7 @@ func TestSendInvokesCallbacksAndReturnsDistinctPMUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := []string{calls[0].email, calls[1].email}, []string{"alice@example.com", "bob@example.com"}; !reflect.DeepEqual(got, want) {
+	if got, want := []string{calls[0].email, calls[1].email}, []string{"alice@example.com", "bob@example.com"}; !slices.Equal(got, want) {
 		t.Fatalf("callback order = %v, want %v", got, want)
 	}
 	for _, call := range calls {
@@ -115,7 +115,7 @@ func TestSendSuppressionSnapshotsBatchAndPreservesSimulation(t *testing.T) {
 					prefix = clients.DryRunSubjectPrefix
 				}
 			}
-			if !reflect.DeepEqual(messages, []string{prefix + "Hello Alice", prefix + "Hello Guest"}) || headers[0][clients.DryRunHeader] != marker || headers[1][clients.DryRunHeader] != marker {
+			if !slices.Equal(messages, []string{prefix + "Hello Alice", prefix + "Hello Guest"}) || headers[0][clients.DryRunHeader] != marker || headers[1][clients.DryRunHeader] != marker {
 				t.Fatalf("messages=%v headers=%v", messages, headers)
 			}
 			verified, err := client.Verify(context.Background(), clients.VerifyRequest{CorrelationID: email.Headers[clients.CorrelationHeader], Recipient: "alice@example.com"})
@@ -159,7 +159,7 @@ func TestSendRendersTemplateWithMergedVariables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Hello Alice at The Crown", "Hello Bob at The Crown"}; !reflect.DeepEqual(messages, want) {
+	if want := []string{"Hello Alice at The Crown", "Hello Bob at The Crown"}; !slices.Equal(messages, want) {
 		t.Fatalf("messages = %v, want %v", messages, want)
 	}
 }
@@ -181,7 +181,7 @@ func TestSendSubstitutesMessageTextLikeSweego(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"nospace=Alice spaced=Alice date=Friday"}; !reflect.DeepEqual(messages, want) {
+	if want := []string{"nospace=Alice spaced=Alice date=Friday"}; !slices.Equal(messages, want) {
 		t.Fatalf("messages = %v, want %v", messages, want)
 	}
 }
@@ -226,7 +226,7 @@ func TestSendPropagatesErrorsAndCancellation(t *testing.T) {
 	if _, err := client.Send(context.Background(), email); !errors.Is(err, callbackErr) {
 		t.Fatalf("callback error = %v", err)
 	}
-	if want := []string{"alice@example.com", "bob@example.com"}; !reflect.DeepEqual(recipients, want) {
+	if want := []string{"alice@example.com", "bob@example.com"}; !slices.Equal(recipients, want) {
 		t.Fatalf("callback recipients = %v, want %v", recipients, want)
 	}
 
@@ -265,7 +265,7 @@ func TestSendRefusalAbortsRemainingRecipients(t *testing.T) {
 	if len(result.Recipients) != 0 {
 		t.Fatalf("result = %#v, want empty on refusal", result)
 	}
-	if want := []string{"alice@example.com", "bob@example.com"}; !reflect.DeepEqual(recipients, want) {
+	if want := []string{"alice@example.com", "bob@example.com"}; !slices.Equal(recipients, want) {
 		t.Fatalf("callback recipients = %v, want %v", recipients, want)
 	}
 }
@@ -531,7 +531,7 @@ func TestOnAcceptedRunsHooksInOrderForAcceptedRecipients(t *testing.T) {
 		t.Fatalf("result = %+v, want empty on failure", result)
 	}
 	want := []string{"first:alice@example.com", "second:alice@example.com", "first:bob@example.com", "second:bob@example.com"}
-	if !reflect.DeepEqual(calls, want) {
+	if !slices.Equal(calls, want) {
 		t.Fatalf("hook calls = %v, want %v", calls, want)
 	}
 	first := accepted[0]
@@ -639,7 +639,7 @@ func TestDelayedWebhookFiresAfterRecords(t *testing.T) {
 		synctest.Wait()
 		mu.Lock()
 		defer mu.Unlock()
-		if want := []string{result.Recipients[0].PMUID}; !reflect.DeepEqual(delivered, want) {
+		if want := []string{result.Recipients[0].PMUID}; !slices.Equal(delivered, want) {
 			t.Fatalf("webhook deliveries = %v, want %v", delivered, want)
 		}
 	})

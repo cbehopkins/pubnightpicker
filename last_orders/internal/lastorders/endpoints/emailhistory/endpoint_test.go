@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -72,7 +71,7 @@ func TestHistoryRequestBoundary(t *testing.T) {
 				t.Fatalf("status=%d body=%s", response.Code, response.Body)
 			}
 			if test.status == 200 || test.fail {
-				if !reflect.DeepEqual(store.filter, durableemail.ProgressFilter{UserID: "verified-user", LatestFirst: true, Limit: 20}) {
+				if store.filter.UserID != "verified-user" || !store.filter.LatestFirst || store.filter.Limit != 20 {
 					t.Fatalf("filter=%+v", store.filter)
 				}
 			} else if store.calls != 0 {

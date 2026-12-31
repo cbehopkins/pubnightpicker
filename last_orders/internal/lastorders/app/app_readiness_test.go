@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,21 +82,34 @@ func TestFirebaseClientCredentials(t *testing.T) {
 }
 
 // neverReadySource models Firestore not delivering an initial snapshot.
-type neverReadySource struct{}
+type neverReadySource struct {
+	started chan struct{}
+	once    sync.Once
+}
 
-func (neverReadySource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+func (source *neverReadySource) markStarted() {
+	if source.started == nil {
+		return
+	}
+	source.once.Do(func() { close(source.started) })
+}
+
+func (source *neverReadySource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+	source.markStarted()
 	return blockedStream{ctx: ctx}, nil
 }
 
-func (neverReadySource) WatchPublicUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+func (source *neverReadySource) WatchPublicUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+	source.markStarted()
 	return blockedStream{ctx: ctx}, nil
 }
 
-func (neverReadySource) WatchEndpoints(ctx context.Context) (notificationprofile.ChangeStream, error) {
+func (source *neverReadySource) WatchEndpoints(ctx context.Context) (notificationprofile.ChangeStream, error) {
+	source.markStarted()
 	return blockedStream{ctx: ctx}, nil
 }
 
-func (neverReadySource) DeactivateEndpoint(context.Context, string, string) error { return nil }
+func (*neverReadySource) DeactivateEndpoint(context.Context, string, string) error { return nil }
 
 type blockedStream struct{ ctx context.Context }
 
@@ -106,9 +120,9 @@ func (s blockedStream) Next() ([]notificationprofile.Change, error) {
 
 func (blockedStream) Stop() {}
 
-type persistenceFailureSource struct{ neverReadySource }
+type persistenceFailureSource struct{ *neverReadySource }
 
-func (persistenceFailureSource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
+func (*persistenceFailureSource) WatchUsers(ctx context.Context) (notificationprofile.ChangeStream, error) {
 	return &projectionRemovalStream{blockedStream: blockedStream{ctx: ctx}}, nil
 }
 
@@ -131,7 +145,7 @@ func (stream *projectionRemovalStream) Next() ([]notificationprofile.Change, err
 func TestRunFailsOnProjectionPersistenceErrorBeforeReadiness(t *testing.T) {
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "projection-failure.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Logger = testLogger()
-	cfg.NotificationProfileSource = persistenceFailureSource{}
+	cfg.NotificationProfileSource = &persistenceFailureSource{neverReadySource: &neverReadySource{}}
 	application := newApp(t, cfg)
 	defer application.Close()
 	db, err := sql.Open("sqlite", cfg.DBPath)
@@ -168,7 +182,8 @@ func TestRunWaitsForNotificationProfileBeforeProcessingWork(t *testing.T) {
 
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "not-ready.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Logger = testLogger()
-	cfg.NotificationProfileSource = neverReadySource{}
+	source := &neverReadySource{started: make(chan struct{})}
+	cfg.NotificationProfileSource = source
 	a := newApp(t, cfg)
 	defer a.Close()
 
@@ -180,7 +195,11 @@ func TestRunWaitsForNotificationProfileBeforeProcessingWork(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.Run(ctx) }()
 
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-source.started:
+	case <-time.After(time.Second):
+		t.Fatal("notification profile watch did not start")
+	}
 	if active := activeWorkCells(t, a.CellarStore()); len(active) != 1 {
 		t.Fatalf("active work cells = %d, want the queued cell untouched before readiness", len(active))
 	}
@@ -201,13 +220,18 @@ func TestCloseReleasesRunWaitingForNotificationProfile(t *testing.T) {
 
 	cfg := testConfig(t, filepath.Join(t.TempDir(), "close-not-ready.db"), firebaseidempotencytest.NewInMemoryRemoteStandIn(true))
 	cfg.Logger = testLogger()
-	cfg.NotificationProfileSource = neverReadySource{}
+	source := &neverReadySource{started: make(chan struct{})}
+	cfg.NotificationProfileSource = source
 	a := newApp(t, cfg)
 
 	done := make(chan error, 1)
 	go func() { done <- a.Run(context.Background()) }()
 
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-source.started:
+	case <-time.After(time.Second):
+		t.Fatal("notification profile watch did not start")
+	}
 	if err := a.Close(); err != nil {
 		t.Fatalf("close app: %v", err)
 	}

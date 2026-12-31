@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -253,37 +254,42 @@ func TestUseReadyReturnsContextErrorBeforeBaseline(t *testing.T) {
 }
 
 func TestAcquireAndWithReadyShareOneRequestWaitBudget(t *testing.T) {
-	source := &testSource{started: make(chan struct{}, 1), release: make(chan struct{})}
-	lifecycle, err := New(Config[string, string]{
-		Source: source,
-		Admit: func(context.Context, string, string, time.Time) error {
-			time.Sleep(3 * time.Second)
-			return nil
-		},
-		Apply:  func(context.Context, string, string, string) error { return nil },
-		Delete: func(context.Context, string, string) error { return nil },
+	synctest.Test(t, func(t *testing.T) {
+		source := &testSource{started: make(chan struct{}, 1), release: make(chan struct{})}
+		lifecycle, err := New(Config[string, string]{
+			Source: source,
+			Admit: func(context.Context, string, string, time.Time) error {
+				time.Sleep(3 * time.Second)
+				return nil
+			},
+			Apply:  func(context.Context, string, string, string) error { return nil },
+			Delete: func(context.Context, string, string) error { return nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(lifecycle.Close)
+
+		entry, err := lifecycle.Acquire(t.Context(), "meet-a")
+		if err != nil {
+			t.Fatalf("admit projection: %v", err)
+		}
+		synctest.Wait()
+		select {
+		case <-source.started:
+		default:
+			t.Fatal("source watch did not start after admission")
+		}
+
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		close(source.release)
+
+		err = entry.WithReady(t.Context(), func(string) error { return nil })
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("wait across admission and baseline error=%v, want the shared five-second budget to expire", err)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(lifecycle.Close)
-
-	entry, err := lifecycle.Acquire(t.Context(), "meet-a")
-	if err != nil {
-		t.Fatalf("admit projection: %v", err)
-	}
-	select {
-	case <-source.started:
-	case <-time.After(time.Second):
-		t.Fatal("source watch did not start after admission")
-	}
-	baselineTimer := time.AfterFunc(3*time.Second, func() { close(source.release) })
-	t.Cleanup(func() { baselineTimer.Stop() })
-
-	err = entry.WithReady(t.Context(), func(string) error { return nil })
-	if !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("wait across admission and baseline error=%v, want the shared five-second budget to expire", err)
-	}
 }
 
 func TestSweepUsesFixedExpiryAndResetsBeforeStoppingAndDeleting(t *testing.T) {

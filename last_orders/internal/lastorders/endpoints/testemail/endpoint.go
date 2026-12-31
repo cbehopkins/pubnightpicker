@@ -2,7 +2,6 @@ package testemail
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"last_orders/internal/lastorders/components/apirequest"
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/httpjson"
 
 	"github.com/google/uuid"
 )
@@ -197,7 +197,7 @@ func writeOutcome(w http.ResponseWriter, status int, requestID string, outcome O
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(struct {
+	httpjson.WriteJSON(w, http.StatusOK, struct {
 		Status    Outcome `json:"status"`
 		RequestID string  `json:"request_id"`
 	}{outcome, requestID})

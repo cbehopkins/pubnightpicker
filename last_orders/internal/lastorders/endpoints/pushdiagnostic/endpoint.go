@@ -2,7 +2,6 @@ package pushdiagnostic
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -11,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 	"last_orders/internal/lastorders/components/apirequest"
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 type Outcome string
@@ -100,7 +100,7 @@ func (admins FirestoreAdmins) IsGlobalAdmin(ctx context.Context, userID string) 
 func writeOutcome(w http.ResponseWriter, outcome Outcome) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(struct {
+	httpjson.WriteJSON(w, http.StatusOK, struct {
 		Status Outcome `json:"status"`
 	}{Status: outcome})
 }

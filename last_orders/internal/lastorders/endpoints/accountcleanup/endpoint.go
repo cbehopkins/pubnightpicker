@@ -2,10 +2,10 @@ package accountcleanup
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/httpjson"
 	"last_orders/internal/lastorders/services/votecleanup"
 )
 
@@ -58,5 +58,5 @@ func (e *Endpoint) runCleanup(w http.ResponseWriter, r *http.Request, cleaner Cl
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(result)
+	httpjson.WriteJSON(w, http.StatusOK, result)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	durableemail "durable_email"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 const EmailHistoryPath = "/internal/v1/email-history"
@@ -64,7 +65,7 @@ func (h EmailHistoryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(historyResponse{Entries: entries})
+	httpjson.WriteJSON(w, http.StatusOK, historyResponse{Entries: entries})
 }
 
 func (c *EmailHistoryClient) QueryProgress(ctx context.Context, filter durableemail.ProgressFilter) ([]durableemail.ProgressRow, error) {

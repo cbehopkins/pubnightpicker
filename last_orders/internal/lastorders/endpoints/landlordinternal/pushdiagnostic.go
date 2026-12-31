@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/endpoints/pushdiagnostic"
+	"last_orders/internal/lastorders/httpjson"
 
 	"github.com/google/uuid"
 )
@@ -78,7 +79,7 @@ func (handler PushDiagnosticHandler) ServeHTTP(w http.ResponseWriter, r *http.Re
 	case pushdiagnostic.OutcomeAccepted, pushdiagnostic.OutcomeSuppressed, pushdiagnostic.OutcomeNoEndpoints:
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(pushDiagnosticResponse{Status: outcome})
+		httpjson.WriteJSON(w, http.StatusOK, pushDiagnosticResponse{Status: outcome})
 	default:
 		http.Error(w, "push diagnostic unavailable", http.StatusServiceUnavailable)
 	}

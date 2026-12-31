@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -118,7 +117,7 @@ func TestSendPersonalisationAndImmutableOptions(t *testing.T) {
 	if _, err := configured.Send(context.Background(), email); err != nil {
 		t.Fatal(err)
 	}
-	if client.sendOptions.Category != "" || !reflect.DeepEqual(email.Variables, before) {
+	if client.sendOptions.Category != "" || len(email.Variables) != len(before) || email.Variables["name"] != before["name"] || email.Variables["event"] != before["event"] {
 		t.Fatal("configuration or variables mutated")
 	}
 	for index, name := range []string{"Alice", "Guest"} {
@@ -126,7 +125,7 @@ func TestSendPersonalisationAndImmutableOptions(t *testing.T) {
 		if message.Subject != "Hi "+name || message.Text != name+": Friday & <literal>" || message.Category != "Pub notification" {
 			t.Errorf("message = %+v", message)
 		}
-		if !reflect.DeepEqual(message.Headers, email.Headers) || message.CustomVariables[CorrelationVariable] != "pn-1" || len(message.CustomVariables) != 1 {
+		if !maps.Equal(message.Headers, email.Headers) || message.CustomVariables[CorrelationVariable] != "pn-1" || len(message.CustomVariables) != 1 {
 			t.Errorf("metadata = %+v", message)
 		}
 	}

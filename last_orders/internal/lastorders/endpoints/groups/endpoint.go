@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -150,10 +151,7 @@ func (e *Endpoint) getDefaultLocation(w http.ResponseWriter, r *http.Request) {
 		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to read the default Location.")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(struct {
+	writeJSON(w, http.StatusOK, struct {
 		LocationID *string `json:"location_id"`
 	}{LocationID: locationID})
 }
@@ -410,11 +408,24 @@ func validIANATimezone(value string) bool {
 	return err == nil
 }
 
-func writeSettingsJSON(w http.ResponseWriter, status int, settings Settings) {
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		slog.Default().Error("group JSON response encoding failed", "error", err)
+		firebaseauth.WriteError(w, http.StatusInternalServerError, "internal_error", "Unable to encode the response.")
+		return
+	}
+	encoded = append(encoded, '\n')
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(settings)
+	if _, err := w.Write(encoded); err != nil {
+		slog.Default().Error("group JSON response write failed", "error", err)
+	}
+}
+
+func writeSettingsJSON(w http.ResponseWriter, status int, settings Settings) {
+	writeJSON(w, status, settings)
 }
 
 func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
@@ -437,8 +448,5 @@ func (e *Endpoint) list(w http.ResponseWriter, r *http.Request) {
 	for _, item := range groups {
 		response.Groups = append(response.Groups, group{ID: item.ID, Name: item.Name, Visibility: item.Visibility})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(response)
+	writeJSON(w, http.StatusOK, response)
 }

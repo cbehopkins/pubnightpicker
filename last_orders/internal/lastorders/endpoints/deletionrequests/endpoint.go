@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 const recentAuthenticationWindow = 5 * time.Minute
@@ -167,5 +168,5 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpjson.WriteJSON(w, status, value)
 }

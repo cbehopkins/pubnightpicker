@@ -28,10 +28,8 @@
   "overrides": {
     "@grpc/grpc-js": "^1.13.6",
     "deepmerge": "4.1.2",
-    "glob": {
-      ".": "^14.0.2",
-      "minimatch": "^11.0.10"
-    }
+    "glob": "15.0.20",
+    "minimatch": "^11.0.10"
   },
   "scripts": {
     "start": "vite",

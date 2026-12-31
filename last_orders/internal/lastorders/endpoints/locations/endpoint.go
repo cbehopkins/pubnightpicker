@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"last_orders/internal/lastorders/components/firebaseauth"
+	"last_orders/internal/lastorders/httpjson"
 )
 
 var ErrNotFound = errors.New("location not found")
@@ -265,7 +266,7 @@ func (endpoint *Endpoint) writeStoreError(w http.ResponseWriter, err error) {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpjson.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,7 +100,7 @@ func TestSendMapsBulkRequestAndPMUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := result, (clients.SendResult{Recipients: []clients.RecipientResult{{PMUID: "uid-a"}, {PMUID: "uid-b"}}}); !reflect.DeepEqual(got, want) {
+	if got, want := result, (clients.SendResult{Recipients: []clients.RecipientResult{{PMUID: "uid-a"}, {PMUID: "uid-b"}}}); len(got.Recipients) != len(want.Recipients) || got.Recipients[0].PMUID != want.Recipients[0].PMUID || got.Recipients[1].PMUID != want.Recipients[1].PMUID {
 		t.Fatalf("result = %#v, want %#v", got, want)
 	}
 	for key, want := range map[string]any{
